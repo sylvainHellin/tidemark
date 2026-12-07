@@ -1,5 +1,15 @@
 # Decision log
 
+## 2026-12-07 - Tidemark moves to tidemark.hellin.me on the tailnet only, and gets an agent page CLI, live reload, round history and permanent links
+Why: two tailnet ports for one server are history of the 2026-11-11 merge; agents and subagents need to edit big canvas pages section by section without reading the whole HTML.
+Rule: the address is tidemark.hellin.me, an OVH A record to the home server's tailnet IP, with a Let's Encrypt certificate by DNS-01 through an OVH API key; no public port and no Funnel.
+Rule: ports 15443 and 16443 redirect to the same path on the new address, and links in the vault and synced files are rewritten.
+Rule: `tidemark page` addresses a section by an id the CLI writes from the heading text on first touch and keeps through renames, a question card by its data-id and an item by its data-item-id; a write checks a short content hash of the part it replaces.
+Rule: pages stay HTML files; the CLI, live reload, round history and permanent links add to the server and CLI without a rewrite.
+Rejected: a public address with a login (the server trusts whoever reaches it and Send to agent starts agents); a Tailscale Services name (needs a tagged host); an extra Tailscale node (keeps the tail2702a7 name); headings whose address changes with their text.
+Source: comment export of .sync/2026-12-07_how-tidemark-works.html, 2026-12-07.
+Status: accepted
+
 ## 2026-12-05 - Pages are driven by keyboard: one command list, a Cmd+K palette, Space as leader and Vim motions under the Vim keys setting
 Why: Sylvain reads and answers pages without the mouse and wants LazyVim-style control of the page and the app.
 Rule: every page command lives in `bn.commands` (name, keys, availability, action); the palette (Cmd+K everywhere, `:` in Vim normal mode) and the ? dialog are built from it, and a command is reachable exactly when its button is.
