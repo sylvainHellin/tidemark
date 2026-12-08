@@ -12,7 +12,7 @@
    #/l/<slug>, the old lesson reader's route, goes on to the page (LessonRedirect).
    "Download for offline" saves the page with its template files and images in the service worker's cache. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRightIcon, ChevronLeftIcon, CloudDownloadIcon, LinkIcon, MoreHorizontalIcon } from 'lucide-react'
+import { ArrowUpRightIcon, CloudDownloadIcon, HouseIcon, LinkIcon, MoreHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { rootUrl, SETTABLE, STATUSES, type Item, type Status } from '@/lib/api'
 import { copyText, useIsDesktop } from '@/lib/hooks'
@@ -31,7 +31,7 @@ import { NotFound } from '@/components/lessons'
 import { ThemeMenuItem } from '@/components/theme-toggle'
 
 const ICON = {
-  back: '<path d="m15 18-6-6 6-6"/>',
+  back: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', // lucide house
   alone: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
   download: '<path d="M12 13v8l-4-4"/><path d="m12 21 4-4"/><path d="M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284"/>',
   hide: '<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>',
@@ -618,7 +618,7 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
         <IconTip label="Back to the list" side="bottom">
           <Button variant="ghost" size="icon" asChild className="absolute top-[calc(var(--safe-top)+0.5rem)] left-1.5 z-30 desk:size-7">
             <a href={backHash} aria-label="Back to the list">
-              <ChevronLeftIcon className="size-5 desk:size-4" />
+              <HouseIcon className="size-5 desk:size-4" />
             </a>
           </Button>
         </IconTip>
@@ -629,7 +629,7 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
           <IconTip label="Back to the list" side="bottom">
             <Button variant="ghost" size="icon" asChild className="shrink-0 desk:size-7">
               <a href={backHash} aria-label="Back to the list">
-                <ChevronLeftIcon className="size-5 desk:size-4" />
+                <HouseIcon className="size-5 desk:size-4" />
               </a>
             </Button>
           </IconTip>
