@@ -7,8 +7,10 @@
    (components/board.tsx), whose month is kept per list in the store, so it survives opening a page and coming back.
    Select puts a checkbox on every row and a bar under the list: Select all shown, then Open, Done or Archived for the
    selection in one PATCH api/items (pages whose data-doc-id is shared cannot be picked: their status cannot be set).
-   On a touch screen a row swiped right past SWIPE_PX archives its page (an archived page goes back to Open), with
-   Undo in the toast; the row follows the finger, and a swipe released short of it springs back and opens nothing. */
+   A row's status mark is a button (not on those shared pages): its menu sets Open, Done or Archived, with Undo in the
+   toast, and opens nothing. On a touch screen a row swiped right past SWIPE_PX archives its page (an archived page
+   goes back to Open), with Undo in the toast; the row follows the finger, and a swipe released short of it springs
+   back and opens nothing. */
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { ArchiveIcon, ArchiveRestoreIcon, ArrowUpRightIcon, CalendarDaysIcon, CheckIcon, CopyIcon, ListChecksIcon, ListIcon, TagIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -24,6 +26,15 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Empty, ProjectDot, STATUS_LABEL, StatusMark } from '@/components/bits'
@@ -343,6 +354,74 @@ function useSwipe(onSwipe: (() => void) | null) {
   }
 }
 
+/** A row's status mark as a button: its menu sets the status, with Undo in the toast. It keeps the mark's 7 px box,
+    so the row looks the same; it is not positioned, so its ::before takes the row as its box and makes the touch
+    target: the row's left 44 px, the row's height and at least 44 px. A tap opens the menu on click rather than on
+    pointer down, so a scroll or a swipe that starts on the mark opens nothing. */
+function RowStatus({ item: i, color }: { item: Item; color?: string }) {
+  const patch = useStore((s) => s.patchItem)
+  const [open, setOpen] = useState(false)
+  const touch = useRef(false)
+  const set = (s: Status) => {
+    const was = i.status
+    if (s === was) return
+    patch(i.id, { status: s })
+      .then(() =>
+        toast.success(`Marked ${STATUS_LABEL[s]}`, {
+          description: i.title,
+          action: { label: 'Undo', onClick: () => patch(i.id, { status: was }).catch(() => {}) },
+        }),
+      )
+      .catch(() => {}) // the store shows the error
+  }
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger
+        aria-label={`Status: ${STATUS_LABEL[i.status]}`}
+        title={`${STATUS_LABEL[i.status]}: set the status`}
+        onPointerDown={(e) => {
+          touch.current = e.pointerType === 'touch'
+          if (touch.current) e.preventDefault() // Radix opens on pointer down; a tap opens on click below
+        }}
+        onClick={() => {
+          if (touch.current) setOpen(true)
+          touch.current = false
+        }}
+        className={cn(
+          'group/mark z-[1] inline-flex size-[7px] shrink-0 cursor-pointer rounded-full outline-none',
+          'before:absolute before:top-1/2 before:left-0 before:h-full before:min-h-11 before:w-11 before:-translate-y-1/2',
+        )}
+      >
+        <StatusMark
+          status={i.status}
+          color={color}
+          className={cn(
+            '-translate-y-px transition-shadow duration-150 group-hover/mark:ring-4 group-hover/mark:ring-foreground/10 group-data-[state=open]/mark:ring-4 group-data-[state=open]/mark:ring-foreground/10',
+            'group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring group-focus-visible/mark:ring-offset-2 group-focus-visible/mark:ring-offset-background',
+          )}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-auto min-w-40">
+        {i.status === 'sent' ? (
+          <>
+            <DropdownMenuLabel className="flex items-center gap-2.5 font-normal text-muted-foreground">
+              <StatusMark status="sent" color={color} /> Sent to an agent
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
+        <DropdownMenuRadioGroup value={i.status} onValueChange={(v) => set(v as Status)}>
+          {SETTABLE.map((s) => (
+            <DropdownMenuRadioItem key={s} value={s} className="gap-2.5">
+              <StatusMark status={s} color={color} /> {STATUS_LABEL[s]}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 function Row({ item: i, area, when, prefer, picking }: { item: Item; area: string; when: string; prefer?: string; picking?: Picking }) {
   const sub = areaBelow(i.area, area)
   const t = new Date(i.changed * 1000)
@@ -365,9 +444,9 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
         }
       : null,
   )
+  const mark = <StatusMark status={i.status} color={itemColor(i, prefer)} className="-translate-y-px" />
   const content = (
     <>
-      <StatusMark status={i.status} color={itemColor(i, prefer)} className="-translate-y-px" />
       <span className="min-w-0 flex-1">
           <span className={cn('block text-[14px] leading-snug font-medium group-hover:text-primary', i.status === 'open' ? 'text-foreground' : 'text-foreground/70')}>{i.title}</span>
           {facts || i.projects.length || i.tags.length ? (
@@ -403,14 +482,17 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
           className={cn(rowClass, 'cursor-pointer select-none', on && 'bg-primary/[0.06] hover:bg-primary/[0.08]', !can && 'cursor-not-allowed opacity-55')}
         >
           <Checkbox checked={on} disabled={!can} onCheckedChange={() => picking.toggle(i.id)} aria-label={`Select ${i.title}`} className="translate-y-[3px]" />
+          {mark}
           {content}
         </label>
       </li>
     )
   }
   const armed = swipe.dx >= SWIPE_PX
+  /* the link covers the whole row through its ::after; the status button sits above it, outside the link. The li
+     clips only sideways (for the swipe), so the button's 44 px target can reach past a one-line row. */
   return (
-    <li className="relative overflow-hidden rounded-lg">
+    <li className="relative overflow-x-clip rounded-lg">
       {swipe.dx > 0 ? (
         <span
           aria-hidden
@@ -423,15 +505,20 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
           {to === 'archived' ? 'Archive' : 'Open'}
         </span>
       ) : null}
-      <a
-        href={itemHash(i)}
-        title={i.path}
+      <div
         className={cn(rowClass, 'relative bg-background', !swipe.dx && 'transition-[transform,background-color] duration-200')}
         {...swipe.handlers}
         style={{ ...swipe.handlers.style, transform: swipe.dx ? `translateX(${swipe.dx}px)` : undefined }}
       >
-        {content}
-      </a>
+        {pickable(i) ? <RowStatus item={i} color={itemColor(i, prefer)} /> : mark}
+        <a
+          href={itemHash(i)}
+          title={i.path}
+          className="flex min-w-0 flex-1 items-baseline gap-3 outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-ring/50"
+        >
+          {content}
+        </a>
+      </div>
     </li>
   )
 }

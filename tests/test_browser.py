@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -2410,9 +2411,10 @@ class PageSections(Browser):
 
 class InApp(Browser):
     """A page in the built app (apps/ui/dist) served by `tidemark serve` against a temporary roots and lessons
-    folder; DOC_ID names the page."""
+    folder; DOC_ID names the page, EXTRA adds pages (file name: html) to the same root."""
 
     DOC_ID = "in-app"
+    EXTRA: dict[str, str] = {}
 
     def setUp(self):
         if not (UI_DIST / "index.html").exists():
@@ -2424,6 +2426,8 @@ class InApp(Browser):
             f'<!DOCTYPE html><html lang="en" data-doc-id="{self.DOC_ID}"><head><meta charset="utf-8"><title>Page</title>'
             '<link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js"></script>'
             '</head><body><main><h1>Page</h1><p>Text.</p></main></body></html>')
+        for name, html in self.EXTRA.items():
+            (docs / name).write_text(html)
         self.lessons = self.dir / "lessons"
         self._env = mock.patch.dict(os.environ, {"HOME": str(self.dir)})
         self._env.start()
@@ -2551,6 +2555,81 @@ class AppStatusMenu(InApp):
         expect(self.frame.get_by_role("menu", name="Status")).to_be_hidden()
         self.assertFalse(self.page.evaluate("document.querySelector('iframe').contentDocument.documentElement"
                                             ".classList.contains('tl-focus')"), "Esc that closes the menu leaves the bar shown")
+
+
+class AppRowStatus(InApp):
+    """The status mark at the left of a row in the list is a button: its menu sets the page's status there."""
+
+    DOC_ID = "row-status"
+    TWIN = ('<!DOCTYPE html><html lang="en" data-doc-id="twin"><head><meta charset="utf-8"><title>Twin</title>'
+            '</head><body><main><h1>Twin</h1></main></body></html>')
+    EXTRA = {"twin-a.html": TWIN, "twin-b.html": TWIN}  # one data-doc-id for two pages: their status cannot be set
+    PAGE = re.compile(r"^Page\b")  # the row's link, not the Pages tab
+
+    def setUp(self):
+        quiet = mock.patch("sys.stderr")  # the server warns about the shared data-doc-id
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        super().setUp()
+
+    def stored(self) -> str:
+        with urllib.request.urlopen(self.base + "/api/items") as r:
+            items = json.loads(r.read())["items"]
+        return next(i["status"] for i in items if i["url"] == "/documents/page.html")
+
+    def open_list(self):
+        self.page.goto(self.base + "/#/")
+        self.row = self.page.locator("li", has=self.page.get_by_role("link", name=self.PAGE))
+        self.mark = self.row.get_by_role("button", name="Status: Open")
+        self.mark.wait_for()
+
+    def test_row_mark_sets_the_status_without_opening_the_page(self):
+        self.open_list()
+        self.mark.click()
+        menu = self.page.get_by_role("menu")
+        expect(menu).to_be_visible()
+        self.assertEqual([t.strip() for t in menu.get_by_role("menuitemradio").all_inner_texts()], ["Open", "Done", "Archived"])
+        expect(menu.get_by_role("menuitemradio", name="Open")).to_be_checked()
+        self.assertTrue(self.page.url.endswith("/#/"), "a click on the mark does not open the page")
+        with self.page.expect_request(lambda r: r.method == "PATCH" and "/api/items/" in r.url):
+            menu.get_by_role("menuitemradio", name="Done").click()
+        expect(self.page.get_by_text("Marked Done")).to_be_visible()
+        self.assertEqual(self.stored(), "done")
+        expect(self.page.get_by_role("link", name=self.PAGE)).to_have_count(0)  # it left the Open tab
+        self.assertTrue(self.page.url.endswith("/#/"), "choosing a status does not open the page")
+        self.assertEqual(self.page.locator("iframe").count(), 0)
+        self.page.get_by_role("button", name="Undo").click()
+        expect(self.page.get_by_role("link", name=self.PAGE)).to_have_count(1)
+        self.assertEqual(self.stored(), "open")
+
+    def test_row_mark_from_the_keyboard(self):
+        self.open_list()
+        self.mark.focus()
+        self.page.keyboard.press("Enter")
+        menu = self.page.get_by_role("menu")
+        expect(menu).to_be_visible()
+        self.page.keyboard.press("Escape")
+        expect(menu).to_be_hidden()
+        self.assertEqual(self.page.evaluate("document.activeElement.getAttribute('aria-label')"), "Status: Open")
+        self.assertNotEqual(self.mark.evaluate("b => getComputedStyle(b.firstElementChild).boxShadow"), "none", "a focus ring shows")
+        self.assertTrue(self.page.url.endswith("/#/"))
+
+    def test_shared_pages_keep_a_plain_mark(self):
+        self.open_list()
+        twins = self.page.locator("li", has=self.page.get_by_role("link", name="Twin"))
+        expect(twins).to_have_count(2)
+        self.assertEqual(twins.get_by_role("button").count(), 0)
+
+    def test_phone_touch_target_is_the_rows_left_44_px(self):
+        self.page.set_viewport_size({"width": 393, "height": 852})
+        self.open_list()
+        li, b = self.row.bounding_box(), self.mark.bounding_box()
+        self.assertGreaterEqual(li["height"], 44)
+        top, bottom, left = li["y"] + 1, li["y"] + li["height"] - 1, li["x"] + 1
+        hits = self.page.evaluate("""([pts]) => pts.map(([x, y]) => !!document.elementFromPoint(x, y)?.closest('button[aria-label^="Status"]'))""",
+                                  [[[left, top], [left + 42, top], [left, bottom], [left + 42, bottom], [left + 50, top + 10]]])
+        self.assertEqual(hits, [True, True, True, True, False], "the left 44 px of the row, its whole height, and no more")
+        self.assertLess(b["width"], 12, "the mark itself keeps its size")
 
 
 class Palette(Browser):
