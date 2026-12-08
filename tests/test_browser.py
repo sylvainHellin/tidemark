@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from tidemark import TEMPLATE_DIR, config
-from tidemark.server import app
+from tidemark.server import app, library
 
 try:
     from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
@@ -2620,16 +2620,54 @@ class AppRowStatus(InApp):
         expect(twins).to_have_count(2)
         self.assertEqual(twins.get_by_role("button").count(), 0)
 
-    def test_phone_touch_target_is_the_rows_left_44_px(self):
-        self.page.set_viewport_size({"width": 393, "height": 852})
+    def test_mark_opens_on_a_click_alone(self):
+        """Assistive tech may send a click with no pointer event before it."""
+        self.open_list()
+        self.mark.dispatch_event("click")
+        expect(self.page.get_by_role("menu")).to_be_visible()
+        self.assertTrue(self.page.url.endswith("/#/"))
+
+    def test_undo_is_offered_only_for_a_status_the_app_can_set_again(self):
+        library.mark_sent(self.DOC_ID)
+        self.page.goto(self.base + "/#/")
+        self.page.get_by_role("radio", name=re.compile("^Sent")).click()
+        mark = self.page.locator("li", has=self.page.get_by_role("link", name=self.PAGE)).get_by_role("button", name="Status: Sent")
+        mark.click()
+        menu = self.page.get_by_role("menu")
+        expect(menu.get_by_text("Sent to an agent")).to_be_visible()
+        menu.get_by_role("menuitemradio", name="Done").click()
+        expect(self.page.get_by_text("Marked Done")).to_be_visible()
+        self.assertEqual(self.stored(), "done")
+        toast = self.page.locator("[data-sonner-toast]", has_text="Marked Done")
+        self.assertEqual(toast.get_by_role("button").all_inner_texts(), [""], "only the close button: Undo would send Sent, which the server refuses")
+
+    def test_timestamp_keeps_its_own_tooltip(self):
+        self.open_list()
+        when = self.row.locator("span[title*='changed']")
+        b = when.bounding_box()
+        title = self.page.evaluate("([x, y]) => document.elementFromPoint(x, y)?.closest('[title]')?.title",
+                                   [b["x"] + b["width"] / 2, b["y"] + b["height"] / 2])
+        self.assertTrue(title.startswith("Open · changed"), title)
+
+    def target(self, width: int):
+        """The mark's hit area: the row's left edge up to the title, the row's whole height, nothing beyond."""
+        self.page.set_viewport_size({"width": width, "height": 852 if width < 600 else 900})
         self.open_list()
         li, b = self.row.bounding_box(), self.mark.bounding_box()
-        self.assertGreaterEqual(li["height"], 44)
-        top, bottom, left = li["y"] + 1, li["y"] + li["height"] - 1, li["x"] + 1
+        title = self.row.get_by_text("Page", exact=True).bounding_box()
+        top, bottom, left, x0, mid = li["y"] + 1, li["y"] + li["height"] - 1, li["x"] + 1, title["x"], title["y"] + title["height"] / 2
         hits = self.page.evaluate("""([pts]) => pts.map(([x, y]) => !!document.elementFromPoint(x, y)?.closest('button[aria-label^="Status"]'))""",
-                                  [[[left, top], [left + 42, top], [left, bottom], [left + 42, bottom], [left + 50, top + 10]]])
-        self.assertEqual(hits, [True, True, True, True, False], "the left 44 px of the row, its whole height, and no more")
+                                  [[[left, top], [x0 - 1, top], [left, bottom], [x0 - 1, bottom], [x0 + 2, mid], [left, li["y"] - 2], [left, li["y"] + li["height"] + 2]]])
+        self.assertEqual(hits, [True, True, True, True, False, False, False], f"{width} px: up to the title, the row's height, and no more")
         self.assertLess(b["width"], 12, "the mark itself keeps its size")
+        self.page.mouse.click(x0 + 2, mid)
+        self.page.wait_for_url(re.compile(r"#/r/documents%2Fpage\.html"))
+
+    def test_desktop_click_at_the_titles_left_edge_opens_the_page(self):
+        self.target(1440)
+
+    def test_phone_click_at_the_titles_left_edge_opens_the_page(self):
+        self.target(393)
 
 
 class Palette(Browser):

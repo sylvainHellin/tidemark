@@ -354,24 +354,27 @@ function useSwipe(onSwipe: (() => void) | null) {
   }
 }
 
+/** The toast's Undo for a status change from `was`: none when the app cannot set `was` (Sent), as the server
+    would refuse it. */
+function undoTo(id: string, was: Status, patch: (id: string, p: { status: Status }) => Promise<unknown>) {
+  return SETTABLE.includes(was) ? { action: { label: 'Undo', onClick: () => void patch(id, { status: was }).catch(() => {}) } } : {}
+}
+
 /** A row's status mark as a button: its menu sets the status, with Undo in the toast. It keeps the mark's 7 px box,
-    so the row looks the same; it is not positioned, so its ::before takes the row as its box and makes the touch
-    target: the row's left 44 px, the row's height and at least 44 px. A tap opens the menu on click rather than on
-    pointer down, so a scroll or a swipe that starts on the mark opens nothing. */
+    so the row looks the same; it is not positioned, so its ::before takes the row as its box and makes the hit area:
+    the row's whole height, from its left edge to where the title starts (the row's px-3, the mark, the gap-3).
+    Radix opens the menu on a mouse or pen pointer down; a tap, or a click with no pointer down before it (assistive
+    tech), opens it on click, so a scroll that starts on the mark opens nothing and a swipe's click is swallowed by
+    the row. */
 function RowStatus({ item: i, color }: { item: Item; color?: string }) {
   const patch = useStore((s) => s.patchItem)
   const [open, setOpen] = useState(false)
-  const touch = useRef(false)
+  const down = useRef<string | null>(null) // the pointer type of the press this click ends
   const set = (s: Status) => {
     const was = i.status
     if (s === was) return
     patch(i.id, { status: s })
-      .then(() =>
-        toast.success(`Marked ${STATUS_LABEL[s]}`, {
-          description: i.title,
-          action: { label: 'Undo', onClick: () => patch(i.id, { status: was }).catch(() => {}) },
-        }),
-      )
+      .then(() => toast.success(`Marked ${STATUS_LABEL[s]}`, { description: i.title, ...undoTo(i.id, was, patch) }))
       .catch(() => {}) // the store shows the error
   }
   return (
@@ -380,16 +383,16 @@ function RowStatus({ item: i, color }: { item: Item; color?: string }) {
         aria-label={`Status: ${STATUS_LABEL[i.status]}`}
         title={`${STATUS_LABEL[i.status]}: set the status`}
         onPointerDown={(e) => {
-          touch.current = e.pointerType === 'touch'
-          if (touch.current) e.preventDefault() // Radix opens on pointer down; a tap opens on click below
+          down.current = e.pointerType
+          if (e.pointerType === 'touch') e.preventDefault() // Radix opens on pointer down; a tap opens on click below
         }}
         onClick={() => {
-          if (touch.current) setOpen(true)
-          touch.current = false
+          if (down.current === null || down.current === 'touch') setOpen(true)
+          down.current = null
         }}
         className={cn(
           'group/mark z-[1] inline-flex size-[7px] shrink-0 cursor-pointer rounded-full outline-none',
-          'before:absolute before:top-1/2 before:left-0 before:h-full before:min-h-11 before:w-11 before:-translate-y-1/2',
+          'before:absolute before:inset-y-0 before:left-0 before:w-[calc(1.5rem+7px)]',
         )}
       >
         <StatusMark
@@ -434,12 +437,7 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
       ? () => {
           const was = i.status
           patch(i.id, { status: to })
-            .then(() =>
-              toast.success(to === 'archived' ? 'Archived' : 'Back to Open', {
-                description: i.title,
-                action: { label: 'Undo', onClick: () => patch(i.id, { status: was }).catch(() => {}) },
-              }),
-            )
+            .then(() => toast.success(to === 'archived' ? 'Archived' : 'Back to Open', { description: i.title, ...undoTo(i.id, was, patch) }))
             .catch(() => {}) // the store shows the error
         }
       : null,
@@ -466,8 +464,9 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
             </span>
           ) : null}
         </span>
-      <SavedMark url={i.url} />
-      <span className="shrink-0 text-xs whitespace-nowrap text-faint tabular-nums" title={`${STATUS_LABEL[i.status]} · changed ${t.toLocaleString()}`}>
+      {/* above the link's ::after, so their own tooltips show (a click on them still opens the page) */}
+      <SavedMark url={i.url} className="relative z-[1]" />
+      <span className="relative z-[1] shrink-0 text-xs whitespace-nowrap text-faint tabular-nums" title={`${STATUS_LABEL[i.status]} · changed ${t.toLocaleString()}`}>
         {when}
       </span>
     </>
@@ -489,8 +488,8 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
     )
   }
   const armed = swipe.dx >= SWIPE_PX
-  /* the link covers the whole row through its ::after; the status button sits above it, outside the link. The li
-     clips only sideways (for the swipe), so the button's 44 px target can reach past a one-line row. */
+  /* the link covers the whole row through its ::after; the status button sits above it, outside the link, and so do
+     the saved mark and the timestamp for their tooltips. The li clips sideways, for the swipe. */
   return (
     <li className="relative overflow-x-clip rounded-lg">
       {swipe.dx > 0 ? (
