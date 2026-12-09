@@ -152,6 +152,7 @@
     c.keys = c.keys || [];
     c.when = c.when || function () { return true; };
     c.order = c.order == null ? 1000 : c.order;
+    if (scope && !c.ext) c.boot = true; /* the page's own, made again by each build (bn.liveUpdate) */
     var act = c.run;
     c.run = function () { if (c.when()) act(); };
     var i = 0;
@@ -223,7 +224,7 @@
     if (!o || !o.id || !o.name || typeof o.run !== 'function') throw new Error('bn.addCommand needs id, name and run');
     removeCommand(o.id);
     var c = { id: o.id, name: o.name, help: o.help, keys: (o.keys || []).slice(), leader: o.leader, when: o.when,
-              run: o.run, order: o.order };
+              run: o.run, order: o.order, ext: true };
     command(c);
     publish();
     return function () { if (commands.indexOf(c) !== -1) { removeCommand(c.id); publish(); } };
@@ -531,6 +532,40 @@
   window.addEventListener('mousedown', leadEnd, true);
   window.addEventListener('blur', function () { leadEnd(); hold(null); });
 
+  /* ---------- Boot scope: what one build of the page hangs on window, document and observers ----------
+     The page's own code registers its window, document and media-query listeners with listen() and its observers with
+     track(), so bn.liveUpdate can take one build down completely before it builds the next. */
+  var scope = null;
+  function listen(t, type, fn, o) {
+    t.addEventListener(type, fn, o);
+    if (scope) scope.off.push(function () { t.removeEventListener(type, fn, o); });
+  }
+  function track(obs) {
+    if (scope) scope.off.push(function () { obs.disconnect(); });
+    return obs;
+  }
+  /* What bn.liveUpdate waits for: an input method composing, a mouse button held (a drag, a selection being made). */
+  var composing = false, pressed = false;
+  document.addEventListener('compositionstart', function () { composing = true; }, true);
+  document.addEventListener('compositionend', function () { composing = false; }, true);
+  window.addEventListener('mousedown', function () { pressed = true; }, true);
+  window.addEventListener('mouseup', function () { pressed = false; }, true);
+  window.addEventListener('blur', function () { pressed = false; });
+  /* Send to agent: one controller for the page's life, since agent-send.js gives each controller its own poll and
+     visibility listener; every build of the page hands it its hooks. */
+  var sendCtl = null, sendHooks = null;
+  function liveSender(h) {
+    sendHooks = h;
+    if (!sendCtl && window.AgentSend && window.AgentSend.controller) {
+      var via = {};
+      Object.keys(h).forEach(function (k) {
+        via[k] = typeof h[k] === 'function' ? function () { return sendHooks[k].apply(null, arguments); } : h[k];
+      });
+      sendCtl = window.AgentSend.controller(via);
+    }
+    return sendCtl;
+  }
+
   var ICON = {
     toc: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></svg>',
     search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
@@ -569,15 +604,170 @@
     for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
     return (h >>> 0).toString(36);
   }
+  /* One build of the page: chrome, page behaviour and review layer, with what it hangs on window and document in scope */
+  var live = null;
+  function boot(main) {
+    root.setAttribute('data-bn-ready', '');
+    var rev = hashStr(main.innerHTML);
+    scope = { off: [] };
+    buildChrome(main);
+    var page = setupPage(main, rev);
+    live = { main: main, page: page, review: setupReview(main, page, rev) };
+  }
   ready(function () {
     var main = document.querySelector('main');
     if (!main || root.hasAttribute('data-bn-ready')) return;
-    root.setAttribute('data-bn-ready', '');
-    var rev = hashStr(main.innerHTML);
-    buildChrome(main);
-    var page = setupPage(main, rev);
-    setupReview(main, page, rev);
+    boot(main);
+    window.bn = window.bn || {};
+    window.bn.liveUpdate = liveUpdate;
   });
+
+  /* ================= Live reload: a new version of the page shown in place =================
+     bn.liveUpdate(html) (review-sync.js calls it when the page's file changes) takes the current build down (its
+     listeners, observers, commands and the nodes it added to body), puts the new <main> where the old one was, builds
+     the page again and gives back what the reader had: the folds, open details, the panel, the search and its filter,
+     the outline, a comment box being typed (on its text, else with a note that the text is gone), the focus and caret,
+     and last the scroll position, kept on the blocks that were in view. Answers and notes come back from storage.
+     It waits while the reader is in the middle of something (a dialog, the palette, the figure viewer, a menu, a
+     leader key, an input method composing, a mouse button held, the element picker, a text selection), runs one
+     update at a time and resolves once the new version shows. */
+  var liveQ = Promise.resolve();
+  function liveUpdate(html) {
+    var p = liveQ.then(function () { return whenIdle(); }).then(function () { swapIn(String(html)); });
+    liveQ = p.catch(function () {});
+    return p;
+  }
+  function busyNow() {
+    var lb = $('bn-lightbox'), sel = window.getSelection();
+    return !!(modal || pal || lead || composing || pressed || (lb && !lb.hidden) ||
+      (window.bn && bn.review && bn.review.picking && bn.review.picking()) ||
+      [].some.call(document.querySelectorAll('[role=menu]'), function (m) { return m.getClientRects().length > 0; }) ||
+      (sel && !sel.isCollapsed && sel.rangeCount && live && live.main.contains(sel.getRangeAt(0).commonAncestorContainer)));
+  }
+  function whenIdle() {
+    return new Promise(function (done) {
+      (function check() { if (busyNow()) setTimeout(check, 200); else done(); })();
+    });
+  }
+  var BLOCKS = 'h1, h2, h3, h4, h5, h6, p, li, pre, blockquote, figure, table, dt, dd, summary, .question, .callout';
+  function liveText(n) {
+    if (!n.querySelector('[data-bn-ui], .bn-del')) return norm(n.textContent).slice(0, 120);
+    var c = n.cloneNode(true);
+    [].forEach.call(c.querySelectorAll('[data-bn-ui], .bn-del'), function (b) { if (b.parentNode) b.parentNode.removeChild(b); });
+    return norm(c.textContent).slice(0, 120);
+  }
+  function liveBlocks(main) {
+    return [].filter.call(main.querySelectorAll(BLOCKS), function (n) {
+      var u = n.parentNode.closest('[data-bn-ui]');
+      return !(u && main.contains(u));
+    });
+  }
+  /* The block's text and its place among the blocks with the same tag and text */
+  function liveKey(n, all) {
+    var k = n.tagName + '|' + liveText(n), ord = 0;
+    for (var i = 0; i < all.length && all[i] !== n; i++) {
+      if (all[i].tagName === n.tagName && liveText(all[i]) === k.slice(n.tagName.length + 1)) ord++;
+    }
+    return { key: k, ord: ord };
+  }
+  function liveFind(main, a) {
+    if (a.id) { var t = document.getElementById(a.id); if (t && main.contains(t)) return t; }
+    var all = liveBlocks(main), hits = [];
+    all.forEach(function (n) { if (n.tagName + '|' + liveText(n) === a.key) hits.push(n); });
+    return hits[Math.min(a.ord, hits.length - 1)] || null;
+  }
+  function liveCapture() {
+    var main = live.main, page = live.page, top = page.barH(), s = {};
+    /* the blocks in view, top first: the first one still on the page keeps its place on screen */
+    var all = liveBlocks(main), seen = [];
+    for (var i = 0; i < all.length && seen.length < 8; i++) {
+      var r = all[i].getBoundingClientRect();
+      if (!all[i].getClientRects().length || r.bottom <= top || r.top >= window.innerHeight) continue;
+      if (r.top < top && all[i].children.length > 2) continue; /* a big container cut by the bar: its children say more */
+      var k = all[i].id ? { key: '', ord: 0 } : liveKey(all[i], all);
+      seen.push({ id: all[i].id || null, key: k.key, ord: k.ord, top: r.top });
+    }
+    s.anchors = seen;
+    s.y = window.pageYOffset;
+    s.x = window.pageXOffset;
+    var a = document.activeElement, f = null;
+    if (a && a !== document.body) {
+      var card = a.closest('.question[data-id]');
+      if (a.closest('.anno-pop')) f = { pop: true };
+      else if (card) f = { q: card.getAttribute('data-id'), at: [].indexOf.call(card.querySelectorAll('textarea, input, button, select'), a) };
+      else if (a.id) f = { id: a.id };
+      if (f && 'selectionStart' in a) {
+        try { f.s = a.selectionStart; f.e = a.selectionEnd; f.d = a.selectionDirection; f.st = a.scrollTop; } catch (e) {}
+      }
+    }
+    s.focus = f;
+    s.folds = window.bnFold ? bnFold.state() : [];
+    var sigs = {};
+    s.details = [].map.call(main.querySelectorAll('details'), function (d) {
+      var sm = d.querySelector('summary'), k = sm ? norm(sm.textContent) : '';
+      sigs[k] = (sigs[k] || 0) + 1;
+      return { key: k, ord: sigs[k] - 1, open: d.open };
+    });
+    var q = $('bn-q'), st = page.search.state();
+    s.search = { q: q ? q.value : '', filter: st.filtering, cur: st.cur };
+    s.toc = document.body.classList.contains('bn-toc-open');
+    s.review = live.review.capture();
+    return s;
+  }
+  function swapIn(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html'), fresh = doc.querySelector('main');
+    if (!fresh) throw new Error('the new version has no <main>');
+    var s = liveCapture(), old = live.main, layout = old.closest('.bn-layout') || old, body = document.body;
+    /* take the current build down */
+    if (modal) modal.close(modal.cancel);
+    leadEnd(); hold(null);
+    if (scope) scope.off.forEach(function (off) { off(); });
+    scope = null;
+    for (var i = commands.length - 1; i >= 0; i--) if (commands[i].boot) commands.splice(i, 1);
+    pageCursor = null;
+    fresh = document.importNode(fresh, true);
+    layout.parentNode.insertBefore(fresh, layout);
+    [].slice.call(body.children).forEach(function (n) { if (n.hasAttribute('data-bn-ui') && n !== fresh) body.removeChild(n); });
+    if (layout.parentNode) layout.parentNode.removeChild(layout);
+    [].slice.call(body.classList).forEach(function (c) { if (/^bn-/.test(c)) body.classList.remove(c); });
+    root.removeAttribute('data-bn-ready');
+    /* build it again and give the reader's state back; the scroll goes last, as a search or a fold may move it */
+    boot(fresh);
+    var page = live.page;
+    if (page.fold && page.fold.set) page.fold.set(s.folds);
+    var sigs = {}, want = {};
+    s.details.forEach(function (d) { want[d.key + '\u0000' + d.ord] = d.open; });
+    [].forEach.call(fresh.querySelectorAll('details'), function (d) {
+      var sm = d.querySelector('summary'), k = sm ? norm(sm.textContent) : '';
+      sigs[k] = (sigs[k] || 0) + 1;
+      var w = want[k + '\u0000' + (sigs[k] - 1)];
+      if (w !== undefined && d.open !== w) d.open = w;
+    });
+    if (s.toc) page.tocOpen(true);
+    if (s.search.q) page.search.restore(s.search.q, s.search.filter, s.search.cur);
+    live.review.restore(s.review);
+    var f = s.focus, t = null;
+    if (f && f.pop) t = document.querySelector('.anno-pop textarea');
+    else if (f && f.q) {
+      var card = fresh.querySelector('.question[data-id="' + f.q.replace(/["\\]/g, '\\$&') + '"]');
+      t = card && card.querySelectorAll('textarea, input, button, select')[f.at];
+    } else if (f && f.id) t = document.getElementById(f.id);
+    if (t && t.focus) {
+      t.focus({ preventScroll: true });
+      if (f.s != null && t.setSelectionRange) {
+        try { t.setSelectionRange(f.s, f.e, f.d || 'none'); t.scrollTop = f.st; } catch (e) {}
+      }
+    }
+    if (doc.title) document.title = doc.title;
+    publish();
+    try { window.dispatchEvent(new CustomEvent('tidemark:live-update')); } catch (e) {}
+    var y = s.y;
+    for (var j = 0; j < s.anchors.length; j++) {
+      var n = liveFind(fresh, s.anchors[j]);
+      if (n && n.getClientRects().length) { y = window.pageYOffset + n.getBoundingClientRect().top - s.anchors[j].top; break; }
+    }
+    window.scrollTo({ top: Math.max(0, y), left: s.x, behavior: 'instant' });
+  }
 
   /* ================= Chrome: skip link, top bar, layout, outline, lightbox ================= */
   function buildChrome(main) {
@@ -1347,16 +1537,16 @@
     function uncovered() { var lb = $('bn-lightbox'); return !modal && !(lb && !lb.hidden); }
     command({ id: 'changes.read', leader: 'r', name: 'Mark as read', when: function () { return !cmp && changed() && uncovered(); },
               help: 'Mark this version as read: the change marks go away', run: function () { api.markRead(); } });
-    document.addEventListener('keydown', function (e) {
+    listen(document, 'keydown', function (e) {
       if (!stops.length || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || editable(e.target)) return;
       if (e.key === 'Escape') closePop();
     });
-    document.addEventListener('mousedown', function (e) {
+    listen(document, 'mousedown', function (e) {
       if (pop && !pop.contains(e.target) && e.target !== pop._for) closePop();
     });
-    window.addEventListener('resize', schedule);
-    document.addEventListener('scroll', function (e) { if (e.target !== document) schedule(); }, true);
-    if (window.ResizeObserver) new ResizeObserver(schedule).observe(main);
+    listen(window, 'resize', schedule);
+    listen(document, 'scroll', function (e) { if (e.target !== document) schedule(); }, true);
+    if (window.ResizeObserver) track(new ResizeObserver(schedule)).observe(main);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule);
 
     var now = extract();
@@ -1473,7 +1663,7 @@
         its[j].focus({ preventScroll: true });
       }
     });
-    document.addEventListener('click', function (e) { if (!menu.hidden && !moreWrap.contains(e.target)) menuOpen(false); });
+    listen(document, 'click', function (e) { if (!menu.hidden && !moreWrap.contains(e.target)) menuOpen(false); });
 
     /* Theme: the menu item names the mode it switches to */
     var themeBtn = $('bn-theme');
@@ -1492,7 +1682,7 @@
       var onOs = function () {
         if (root.getAttribute('data-theme-src') === 'os') root.setAttribute('data-theme', mq.matches ? 'dark' : 'light');
       };
-      if (mq.addEventListener) mq.addEventListener('change', onOs); else if (mq.addListener) mq.addListener(onOs);
+      if (mq.addEventListener) listen(mq, 'change', onOs); else if (mq.addListener) mq.addListener(onOs);
     }
 
     /* Title in the bar, doubling as the back-to-top link */
@@ -1555,7 +1745,7 @@
       if (a._head) reveal(a._head);
       tocOpen(false);
     });
-    document.addEventListener('click', function (e) {
+    listen(document, 'click', function (e) {
       if (document.body.classList.contains('bn-toc-open') && !toc.contains(e.target)) tocOpen(false);
     });
 
@@ -1580,10 +1770,10 @@
       var tr = toc.getBoundingClientRect(), ar = active.getBoundingClientRect();
       if (ar.top < tr.top + 30 || ar.bottom > tr.bottom - 30) toc.scrollTop += (ar.top - tr.top) - tr.height / 3;
     }
-    window.addEventListener('scroll', function () {
+    listen(window, 'scroll', function () {
       if (!ticking) { ticking = true; requestAnimationFrame(spy); }
     }, { passive: true });
-    window.addEventListener('resize', spy);
+    listen(window, 'resize', spy);
 
     /* Figure numbers, in document order (report.css shows them before the caption). Set here, since CSS counters
        would restart inside the text column, which is a size container for the narrow layouts. */
@@ -1635,7 +1825,7 @@
       });
     }
     measure();
-    window.addEventListener('resize', measure);
+    listen(window, 'resize', measure);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
 
     /* Code blocks: copy button */
@@ -1734,7 +1924,7 @@
     if (folds.length) {
       applyFolds();
       revealHash();
-      window.addEventListener('hashchange', revealHash);
+      listen(window, 'hashchange', revealHash);
     }
 
     /* Figures: click to enlarge. In the lightbox the figure zooms (pinch, Ctrl/Cmd + wheel, + and -, a click on it)
@@ -1866,7 +2056,7 @@
     }
     lb.addEventListener('pointerup', pointerEnd);
     lb.addEventListener('pointercancel', pointerEnd);
-    document.addEventListener('keydown', function (e) {
+    listen(document, 'keydown', function (e) {
       if (lb.hidden || e.metaKey || e.ctrlKey || e.altKey || editable(e.target)) return;
       if (e.key === '+' || e.key === '=') zoomTo(z.s * 1.5, null, null, true);
       else if (e.key === '-') zoomTo(z.s / 1.5, null, null, true);
@@ -2044,7 +2234,7 @@
     command({ id: 'outline', leader: 'o', name: 'Outline', when: function () { return links.length > 0; },
               help: 'Go to the outline: <kbd>j</kbd> <kbd>k</kbd> move, <kbd>Enter</kbd> jumps, <kbd>Esc</kbd> leaves',
               run: tocFocus });
-    window.addEventListener('keydown', function (e) {
+    listen(window, 'keydown', function (e) {
       var a = document.activeElement, vis = tocLinks(), i = vis.indexOf(a);
       if (!tocNav || i === -1 || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       var k = e.key, to = k === 'j' || k === 'ArrowDown' ? i + 1 : k === 'k' || k === 'ArrowUp' ? i - 1 : null;
@@ -2089,7 +2279,7 @@
                 if (app) app.location.hash = '#/';
                 else location.href = new URL('/', location.href).href;
               } });
-    document.addEventListener('keydown', function (e) {
+    listen(document, 'keydown', function (e) {
       if (e.key === 'Escape') {
         tocOpen(false);
         if (!lb.hidden) closeLb();
@@ -2101,14 +2291,23 @@
       next: function () { go(cur + 1); },
       prev: function () { go(cur - 1); },
       filter: function (on) { if (!!on !== filtering) filterBtn.click(); },
-      state: function () { return { q: lastQ, n: groups.length, cur: cur, filtering: filtering }; }
+      state: function () { return { q: lastQ, n: groups.length, cur: cur, filtering: filtering }; },
+      /* bn.liveUpdate: the query typed before the page was rebuilt, run again in place (no scroll) */
+      restore: function (q, filter, at) {
+        input.value = q;
+        if (!!filter !== filtering) toggleFilter();
+        cur = at || 0;
+        if (q.trim()) run(q, true);
+      }
     };
     window.bnSearch = api;
     var foldApi = {
       collapseAll: function () { setAll(true); },
       expandAll: function () { setAll(false); },
       reveal: reveal,
-      state: function () { return folds.filter(function (f) { return f.shut; }).map(function (f) { return f.h.id; }); }
+      state: function () { return folds.filter(function (f) { return f.shut; }).map(function (f) { return f.h.id; }); },
+      /* exactly these sections collapsed, by heading id (bn.liveUpdate keeps the reader's folds across a revision) */
+      set: function (ids) { folds.forEach(function (f) { f.shut = ids.indexOf(f.h.id) !== -1; }); applyFolds(); saveFolds(); }
     };
     window.bnFold = foldApi;
     window.bnChanges = changes;
@@ -2116,6 +2315,7 @@
     spy();
     changes.place();
     return { barH: barH, search: api, reveal: reveal, changes: changes, cursor: cursor, heads: heads, folds: folds, fold: foldApi,
+             tocOpen: tocOpen,
              outline: function () { return links.map(function (a) { return a.firstChild.textContent; }); } };
   }
 
@@ -2165,7 +2365,7 @@
       list = { nodes: nodes, blks: blks, bel: [] };
       return list;
     }
-    new MutationObserver(function () { list = null; later(); }).observe(main, {
+    track(new MutationObserver(function () { list = null; later(); })).observe(main, {
       childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'open', 'hidden', 'style']
     });
 
@@ -2446,7 +2646,7 @@
       vMode = ''; vAt = null;
       window.getSelection().removeAllRanges();
     }
-    document.addEventListener('mousedown', function () { vMode = ''; vAt = null; }, true);
+    listen(document, 'mousedown', function () { vMode = ''; vAt = null; }, true);
 
     /* Two-key commands (dd, ]c, ]d): a first key of one is only a prefix, as in Vim, and waits for the second
        without a time limit. A second key that makes no command's key drops the prefix and acts on its own. */
@@ -2506,7 +2706,7 @@
       '}': nextBlock, '{': prevBlock, G: function () { return last(); }, gg: function () { return first(); }
     };
     function consume(e) { e.preventDefault(); e.stopImmediatePropagation(); }
-    window.addEventListener('keydown', function (e) {
+    listen(window, 'keydown', function (e) {
       var t = e.target, k = e.key;
       /* a focused control of a question card has its own keys (j k gc there move between its options) */
       if (!vimKeys() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229 || lead || leadBlocked() ||
@@ -2537,7 +2737,7 @@
       else for (; times-- && !same(q = fn(p) || p, p); ) p = q;
       moveTo(p, k === 'j' || k === 'k');
     }, true);
-    window.addEventListener('blur', function () { count = ''; gPend = false; pend = null; });
+    listen(window, 'blur', function () { count = ''; gPend = false; pend = null; });
 
     /* A click in the text puts the cursor on the character under the pointer */
     main.addEventListener('mouseup', function (e) {
@@ -2558,9 +2758,9 @@
       moveTo(p);
     });
 
-    window.addEventListener('resize', function () { list = null; later(); });
-    document.addEventListener('scroll', function (e) { if (e.target !== document) later(); }, true);
-    if (window.ResizeObserver) new ResizeObserver(later).observe(main);
+    listen(window, 'resize', function () { list = null; later(); });
+    listen(document, 'scroll', function (e) { if (e.target !== document) later(); }, true);
+    if (window.ResizeObserver) track(new ResizeObserver(later)).observe(main);
 
     function sync() {
       if (vimKeys() && !cur()) { texts(); var p = onScreen(); if (p) set(p); }
@@ -2875,15 +3075,15 @@
     var pressing = false, afterPress = [], toggled = null; // toggled: the choice the press's click changed, while its work waits
     function released() { var fs = afterPress; afterPress = []; fs.forEach(function (f) { f(); }); }
     ['pointerdown', 'mousedown'].forEach(function (t) {
-      document.addEventListener(t, function () { // the last press's work first, with its toggle; then only this press's counts
+      listen(document, t, function () { // the last press's work first, with its toggle; then only this press's counts
         released(); pressing = true; toggled = null;
       }, true);
     });
     ['pointerup', 'mouseup', 'pointercancel'].forEach(function (t) {
-      document.addEventListener(t, function () { pressing = false; setTimeout(released, 0); }, true);
+      listen(document, t, function () { pressing = false; setTimeout(released, 0); }, true);
     });
-    document.addEventListener('click', function (e) { if (!e.target.closest('.question')) released(); }, true);
-    document.addEventListener('change', function (e) {
+    listen(document, 'click', function (e) { if (!e.target.closest('.question')) released(); }, true);
+    listen(document, 'change', function (e) {
       if (e.target.type !== 'radio' && e.target.type !== 'checkbox') return;
       toggled = e.target;
       setTimeout(function () { toggled = null; }, 0); // after the work the press's release queued
@@ -3194,9 +3394,9 @@
       placing = true;
       requestAnimationFrame(function () { placing = false; placePins(); });
     }
-    window.addEventListener('resize', schedulePins);
-    document.addEventListener('scroll', function (e) { if (e.target !== document) schedulePins(); }, true);
-    if (window.ResizeObserver) new ResizeObserver(schedulePins).observe(main);
+    listen(window, 'resize', schedulePins);
+    listen(document, 'scroll', function (e) { if (e.target !== document) schedulePins(); }, true);
+    if (window.ResizeObserver) track(new ResizeObserver(schedulePins)).observe(main);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedulePins);
 
     /* ---------- Panel ---------- */
@@ -3455,7 +3655,7 @@
       say(notes.trim() ? 'Notes saved.' : '');
     }
     notesTa.addEventListener('keydown', notesDone);
-    window.addEventListener('resize', fitNotes);
+    listen(window, 'resize', fitNotes);
 
     /* The general notes dialog: centred like the Clear all confirmation (.bn-modal), but with its own keys, since
        dialog() takes every key in the capture phase and the textarea needs its Vim keys. Esc (a bare one, after Vim
@@ -4030,7 +4230,7 @@
     /* ---------- Send to agent (agent-send.js, only on a page tidemark serves) ---------- */
     /* The More menu item's line sits under the bar like the toast, with a close button. A Sent line goes away
        after a while. */
-    var sender = window.AgentSend && window.AgentSend.controller ? window.AgentSend.controller({
+    var sender = liveSender({
       markdown: markdown,
       exportable: function () { return !!exportable(); },
       copy: copyText,
@@ -4038,7 +4238,7 @@
       sent: markSent,
       change: sendChanged,
       confirm: sendConfirm
-    }) : null;
+    });
     /* No live session holds the page and the server started nothing: start a new agent, or copy the export to paste
        into the session the reader works in. No is the default button, and Esc or a backdrop click answer no too. */
     function sendConfirm(done) {
@@ -4167,10 +4367,10 @@
         [].forEach.call(main.querySelectorAll('mark.anno[data-anno="' + c.id + '"]'), function (m) { m.classList.add('active'); });
       }
     }
-    var picked = null;
+    var picked = null, popFor = null; /* popFor: what the open box comments on, for bn.liveUpdate */
     function closePop() {
       if (pop && pop.parentNode) pop.parentNode.removeChild(pop);
-      pop = null; popVim = null;
+      pop = null; popVim = null; popFor = null;
       if (picked) { picked.classList.remove('bn-picked'); picked = null; }
       setActive(null);
     }
@@ -4200,6 +4400,7 @@
       var data = existing || ctx;
       if (!data) return null;
       if (existing) setActive(existing);
+      popFor = { id: existing ? existing.id : null, ctx: existing ? null : ctx };
       pop = ui(el('div', 'anno-pop'));
       pop.appendChild(el('p', 'quote', clip(norm(data.kind === 'el' ? data.snippet : data.quote), 180) || '(no text)'));
       if (data.kind === 'el') pop.appendChild(el('p', 'sel', data.selector));
@@ -4310,7 +4511,7 @@
     addBtn.addEventListener('click', function () { var r = liveRange() || lastRange; if (r) startText(r); });
     // Touch screens select by long press, with no mouseup: follow the selection instead.
     if (coarse) {
-      document.addEventListener('selectionchange', function () {
+      listen(document, 'selectionchange', function () {
         clearTimeout(selT);
         selT = setTimeout(function () {
           var a = document.activeElement;
@@ -4319,16 +4520,16 @@
         }, 300);
       });
     }
-    document.addEventListener('mousedown', function (e) {
+    listen(document, 'mousedown', function (e) {
       if (e.target === addBtn) return;
       addBtn.hidden = true;
       if (pop && !pop.contains(e.target) && !e.target.closest('mark.anno, .bn-pin') && !picking) closePop();
     });
-    document.addEventListener('mouseup', function (e) {
+    listen(document, 'mouseup', function (e) {
       if (drawer.contains(e.target) || (pop && pop.contains(e.target)) || e.target === addBtn) return;
       setTimeout(showAdd, 10);
     });
-    document.addEventListener('keyup', function (e) {
+    listen(document, 'keyup', function (e) {
       if (e.shiftKey || e.key === 'Shift') setTimeout(showAdd, 10);
     });
     main.addEventListener('click', function (e) {
@@ -4376,15 +4577,15 @@
       return ed;
     }
     pickBtn.addEventListener('click', function () { setPick(!picking); });
-    document.addEventListener('mousemove', function (e) {
+    listen(document, 'mousemove', function (e) {
       if (!picking) return;
       var t = pickTarget(e.target);
       if (t !== pickBase) { pickBase = t; showHl(t); }
     }, true);
-    document.addEventListener('mousedown', function (e) {
+    listen(document, 'mousedown', function (e) {
       if (picking && main.contains(e.target)) e.preventDefault();
     }, true);
-    document.addEventListener('click', function (e) {
+    listen(document, 'click', function (e) {
       if (!picking || !main.contains(e.target)) return;
       e.preventDefault(); e.stopPropagation();
       var t = (pickCur && pickCur.contains(e.target)) ? pickCur : pickTarget(e.target);
@@ -4392,9 +4593,9 @@
       setPick(false);
       startElement(t);
     }, true);
-    window.addEventListener('scroll', function () { if (picking && pickCur) showHl(pickCur); }, { passive: true });
+    listen(window, 'scroll', function () { if (picking && pickCur) showHl(pickCur); }, { passive: true });
 
-    document.addEventListener('keydown', function (e) {
+    listen(document, 'keydown', function (e) {
       /* The page's keys go through the command list; this handler keeps pick mode's keys and Esc. */
       var k = e.key;
       if (picking) {
@@ -4690,12 +4891,12 @@
         t.style.height = t.scrollHeight + t.offsetHeight - t.clientHeight + 'px';
         t._fitW = t.clientWidth;
       }
-      var fitObs = window.ResizeObserver && new ResizeObserver(function (es) {
+      var fitObs = window.ResizeObserver && track(new ResizeObserver(function (es) {
         es.forEach(function (e) {
           var t = e.target;
           if (t.clientWidth !== t._fitW) requestAnimationFrame(function () { fitBox(t); }); // after the observer, not inside it
         });
-      });
+      }));
       function fitting(t) {
         t.addEventListener('input', function () { fitBox(t); });
         if (fitObs) fitObs.observe(t);
@@ -5198,7 +5399,7 @@
        alone keeps the browser's own link handling. Lessons link to each other as "#/l/<slug>" (the
        library's route) or "../<slug>/": the reader itself must change lesson, so its bar, title and
        review state follow. Links to other sites open in a new tab instead of replacing the lesson. */
-    if (window.parent !== window) document.addEventListener('click', function (e) {
+    if (window.parent !== window) listen(document, 'click', function (e) {
       if (e.defaultPrevented || e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
       var a = e.target.closest && e.target.closest('a[href]');
       if (!a) return;
@@ -5275,6 +5476,41 @@
       isOpen: function () { return drawer.classList.contains('open'); },
       dialog: function () { return modal; },
       keys: showKeys
+    };
+
+    /* bn.liveUpdate: what the next build of the page takes over from this one (the panel, a comment box being typed) */
+    return {
+      capture: function () {
+        var ta = pop && popFor && pop.querySelector('textarea');
+        return { drawer: drawer.classList.contains('open'), pop: ta ? { id: popFor.id, ctx: popFor.ctx, value: ta.value } : null };
+      },
+      /* The box opens again on the same text or element; when that is gone from the page the draft stays in a box
+         under the bar, saved as a comment whose anchor is not found, and the reader is told. */
+      restore: function (s) {
+        if (s.drawer) openDrawer(true);
+        var d = s.pop, c = d && d.id ? byId(d.id) : null, data = c || (d && d.ctx), ctx = d && d.ctx, rect = null;
+        if (!data) return;
+        if (data.kind === 'el') {
+          var a = c ? anchors[c.id] : anchorEl(data);
+          if (a && a.el) { rect = a.el.getBoundingClientRect(); if (!c) ctx = elementContext(a.el); }
+        } else if (c) {
+          var m = main.querySelector('mark.anno[data-anno="' + c.id + '"]');
+          if (m) rect = m.getBoundingClientRect();
+        } else {
+          var r = findRange(data);
+          if (r) { rect = r.getBoundingClientRect(); ctx = contextOf(r); }
+        }
+        var ed = openEditor(c, c ? null : ctx, rect);
+        if (!ed) return;
+        ed.textarea.value = d.value;
+        ed.textarea.dispatchEvent(new Event('input'));
+        if (!rect) {
+          ed.pop.insertBefore(el('p', 'anno-gone', 'The ' + (data.kind === 'el' ? 'element' : 'text') +
+            ' this comment is on is no longer on the page. Your words are kept here.'), ed.textarea);
+          say('The page changed and the commented ' + (data.kind === 'el' ? 'element' : 'text') +
+            ' is gone: your draft stays in the comment box.', 6000);
+        }
+      }
     };
   }
 })();

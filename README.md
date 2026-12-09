@@ -148,6 +148,7 @@ On an iPhone, open the `base_url` address in Safari and use Share, Add to Home S
 
 An open page follows its file: `GET /api/pages/events?url=<page url>` is a Server-Sent Events stream that sends `change` with the file's new revision (the `X-Tidemark-Revision` header the page answers with) within about a second of a write, and `gone` when the file is deleted or moved.
 The server polls the file every half second, one poller per file for all its readers, with a heartbeat every 20 seconds, and a page holds its stream only while visible; `review-sync.js` then fetches the page's new HTML and hands it to `bn.liveUpdate`, never reloading, so a comment being typed survives.
+`report.js` rebuilds the page around the new `<main>` once the reader is not in a dialog, a menu or a selection, and keeps the scroll position, focus and caret, folds, open details, the panel, the search and the answers (template README, Review rounds).
 
 The app keeps itself and every page opened in it readable with no connection: a service worker (`apps/ui/public/sw.js`, served at `/sw.js`) shows the saved copy first and asks the server for a newer one in the background, and Download for offline in a page's More menu also saves the images it references.
 It also downloads every Open page with what it references, the pages changed last first and up to 150 MB, when the list loads and again on reconnecting or returning to the app, at most every 30 minutes; the Save Open pages offline switch (sidebar, or the phone's header menu) turns that off, for instance on a cellular-heavy day.

@@ -4397,6 +4397,217 @@ class LiveTabs(Browser):
         tabs[0].wait_for_function("() => window.__live.length > 0 && window.__live[0].includes('Second.')", timeout=5000)
 
 
+def live_body(n: int = 3, extra: str = "") -> str:
+    """Three long sections, a free-text question card in the second and a details block in the third."""
+    out = []
+    for s in range(1, n + 1):
+        out.append(f"<h2>Section {s}</h2>")
+        for i in range(12):
+            out.append(f"<p id='s{s}p{i}'>Section {s} paragraph {i}. " + "Words about the topic. " * 12 + "</p>")
+        if s == 2:
+            out.append('<div class="question" data-id="why" data-type="text"><p class="q-text">Why?</p></div>')
+        if s == 3:
+            out.append("<details><summary>More detail</summary><p>Hidden detail text.</p></details>")
+    return extra + "".join(out)
+
+
+# Net count of the listeners on window and document (added minus removed), so a second boot that keeps the first
+# one's listeners shows as a higher count.
+COUNT_LISTENERS = """(() => {
+  window.__listeners = 0;
+  const add = EventTarget.prototype.addEventListener, rm = EventTarget.prototype.removeEventListener;
+  const seen = new Set();
+  const key = (t, type, fn, o) => [t === window ? 'w' : 'd', type, !!(o === true || (o && o.capture))].join(':');
+  const ids = new WeakMap(); let n = 0;
+  const id = (fn) => { if (!ids.has(fn)) ids.set(fn, ++n); return ids.get(fn); };
+  EventTarget.prototype.addEventListener = function (type, fn, o) {
+    if ((this === window || this === document) && fn) {
+      const k = key(this, type, fn, o) + ':' + id(fn);
+      if (!seen.has(k)) { seen.add(k); window.__listeners++; }
+    }
+    return add.call(this, type, fn, o);
+  };
+  EventTarget.prototype.removeEventListener = function (type, fn, o) {
+    if ((this === window || this === document) && fn) {
+      const k = key(this, type, fn, o) + ':' + id(fn);
+      if (seen.delete(k)) window.__listeners--;
+    }
+    return rm.call(this, type, fn, o);
+  };
+})()"""
+
+
+class LiveMorph(Browser):
+    """bn.liveUpdate: an edit to the page's file shows in the open tab in place, and what the reader was doing
+    (scroll, focus and caret, a typed comment, an answer, folded sections, the panel) stays as it was."""
+
+    def serve(self, body: str) -> str:
+        home = self.dir.resolve()
+        docs = self.docs = home / "docs"
+        docs.mkdir()
+        self.file = docs / "page.html"
+        self.file.write_text(
+            '<!DOCTYPE html><html lang="en" data-doc-id="live-morph"><head><meta charset="utf-8"><title>Before</title>'
+            f'{SERVED_HEAD}</head><body><main><h1>Live</h1>{body}</main></body></html>')
+        for p in (mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(app.Handler, "log_message", lambda *a: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        cfg = config.Config(path=home / "config.toml", exists=False, roots={"documents": docs}, lessons_dir=home / "lessons")
+        srv, _ = app.build(cfg, "127.0.0.1", 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(live.close_all)
+        self.page.add_init_script(COUNT_LISTENERS)
+        self.page.goto("http://127.0.0.1:%d/documents/page.html" % srv.server_address[1])
+        self.page.wait_for_selector(".bn-bar")
+        self.page.wait_for_timeout(300)  # the event stream says hello before the edit
+        return self.page.url
+
+    def edit(self, *pairs: tuple[str, str]) -> None:
+        st = self.file.stat()
+        text = self.file.read_text()
+        for old, new in pairs:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        self.file.write_text(text)
+        os.utime(self.file, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+    def shows(self, text: str) -> None:
+        # the text as read: the change marks keep the deleted words in the page as <del class="bn-del">
+        self.page.wait_for_function("""(t) => { const m = document.querySelector('main').cloneNode(true);
+          m.querySelectorAll('.bn-del').forEach((d) => d.remove()); return m.textContent.includes(t); }""",
+                                    arg=text, timeout=8000)
+        self.page.wait_for_timeout(100)
+
+    def draft(self, pid: str, words: str):
+        """A comment typed on a paragraph, not saved."""
+        self.page.evaluate("(id) => document.getElementById(id).scrollIntoView({block: 'center'})", pid)
+        self.page.click("#" + pid, click_count=3)
+        self.page.click(".anno-add")
+        box = self.page.wait_for_selector(".anno-pop textarea")
+        box.type(words)
+        return box
+
+    def test_an_edit_shows_in_place_and_keeps_scroll_focus_and_the_typed_comment(self):
+        self.serve(live_body())
+        self.draft("s2p5", "Draft words here")
+        self.page.evaluate("() => { const t = document.querySelector('.anno-pop textarea'); t.setSelectionRange(5, 5); }")
+        self.page.evaluate("() => window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) / 2)")
+        self.page.wait_for_timeout(200)
+        before = self.page.evaluate("""() => ({
+          y: scrollY, top: document.getElementById('s2p5').getBoundingClientRect().top,
+          listeners: window.__listeners, commands: bn.commands.length,
+          outline: bn.outline().length, rev: bn.review.rev() })""")
+        self.assertGreater(before["y"], 500, "scrolled to the middle")
+        # a paragraph inserted above the reader's place and a revised one below it
+        self.edit(("<h2>Section 1</h2>", "<h2>Section 1</h2><p>A new opening paragraph. " + "More. " * 60 + "</p>"),
+                  ("Section 3 paragraph 4.", "Section 3 paragraph four, revised."))
+        self.shows("Section 3 paragraph four, revised.")
+        after = self.page.evaluate("""() => {
+          const t = document.activeElement;
+          return { top: document.getElementById('s2p5').getBoundingClientRect().top, y: scrollY,
+            tag: t.tagName, inPop: !!t.closest('.anno-pop'), value: t.value, caret: t.selectionStart,
+            pops: document.querySelectorAll('.anno-pop').length, bars: document.querySelectorAll('.bn-bar').length,
+            tocs: document.querySelectorAll('#bn-toc').length, layouts: document.querySelectorAll('.bn-layout').length,
+            mains: document.querySelectorAll('main').length, listeners: window.__listeners,
+            commands: bn.commands.length, outline: bn.outline().length, rev: bn.review.rev(),
+            title: document.title, opening: document.querySelector('main').textContent.includes('A new opening') }; }""")
+        self.assertTrue(after["opening"], "the new text shows")
+        self.assertNotEqual(after["rev"], before["rev"], "the review layer knows the new revision")
+        self.assertAlmostEqual(after["top"], before["top"], delta=2, msg="the paragraph in view stays where it was")
+        self.assertGreater(after["y"], before["y"], "the page scrolled by the inserted paragraph")
+        self.assertEqual((after["tag"], after["inPop"]), ("TEXTAREA", True), "the focus stays in the comment box")
+        self.assertEqual(after["value"], "Draft words here", "the typed comment stays")
+        self.assertEqual(after["caret"], 5, "and so does the caret")
+        self.assertEqual((after["pops"], after["bars"], after["tocs"], after["layouts"], after["mains"]), (1, 1, 1, 1, 1))
+        self.assertEqual(after["listeners"], before["listeners"], "no listener left behind or added twice")
+        self.assertEqual(after["commands"], before["commands"])
+        self.assertEqual(after["outline"], before["outline"])
+        # the rebuilt page still works: the typed comment saves on the paragraph
+        self.page.keyboard.press("Control+Enter")
+        comments = self.page.evaluate("bn.review.comments()")
+        self.assertEqual([c["body"] for c in comments], ["Draft words here"])
+        self.assertEqual(self.page.locator("#bn-comments-n").inner_text(), "1")
+
+    def test_a_second_edit_still_shows_and_keeps_the_listeners_level(self):
+        self.serve(live_body())
+        n = self.page.evaluate("window.__listeners")
+        self.edit(("Section 1 paragraph 1.", "Edit one."))
+        self.shows("Edit one.")
+        self.edit(("Edit one.", "Edit two."))
+        self.shows("Edit two.")
+        self.assertEqual(self.page.evaluate("window.__listeners"), n)
+        self.assertEqual(self.page.locator(".bn-toc a").count(), 3)
+        # one press of c opens the panel: a doubled handler would open and close it again (with Vim keys a bare c
+        # belongs to the page cursor)
+        self.page.evaluate("bn.review.vim(false)")
+        self.page.evaluate("() => document.activeElement && document.activeElement.blur()")
+        self.page.keyboard.press("c")
+        self.assertTrue(self.page.evaluate("bn.review.isOpen()"))
+
+    def test_a_removed_section_keeps_the_draft_and_says_where(self):
+        self.serve(live_body())
+        self.draft("s3p2", "Keep me")
+        start = self.file.read_text().index("<h2>Section 3</h2>")
+        end = self.file.read_text().index("</main>")
+        self.edit((self.file.read_text()[start:end], "<h2>Section 4</h2><p>Replacement section.</p>"))
+        self.shows("Replacement section.")
+        got = self.page.evaluate("""() => { const t = document.querySelector('.anno-pop textarea');
+          return { value: t && t.value, focus: document.activeElement === t,
+                   note: (document.querySelector('.anno-pop .anno-gone') || {}).textContent || '',
+                   toast: document.querySelector('.bn-toast').textContent }; }""")
+        self.assertEqual(got["value"], "Keep me")
+        self.assertTrue(got["focus"])
+        self.assertIn("no longer on the page", got["note"])
+        self.assertIn("comment box", got["toast"])
+
+    def test_folds_panel_search_and_an_answer_stay(self):
+        self.serve(live_body())
+        self.page.evaluate("bn.review.open(true)")
+        self.page.fill("#bn-q", "topic")
+        self.page.keyboard.press("Enter")
+        # folded after the search, whose first hit in section 1 would open it again
+        self.page.evaluate("document.querySelector('#section-1 .bn-fold').click()")
+        self.assertEqual(self.page.evaluate("bnFold.state()"), ["section-1"])
+        box = self.page.locator(".question[data-id='why'] textarea").first
+        box.click()
+        box.type("Because")
+        self.page.evaluate("() => document.activeElement.setSelectionRange(3, 3)")
+        self.edit(("Section 2 paragraph 3.", "Section 2 paragraph three."))
+        self.shows("Section 2 paragraph three.")
+        got = self.page.evaluate("""() => { const t = document.activeElement;
+          return { folds: bnFold.state(), open: bn.review.isOpen(), q: document.getElementById('bn-q').value,
+                   hits: bnSearch.state().n, inCard: !!t.closest(".question[data-id='why']"), value: t.value,
+                   caret: t.selectionStart, answer: bn.review.answers().why }; }""")
+        self.assertEqual(got["folds"], ["section-1"])
+        self.assertTrue(got["open"], "the panel stays open")
+        self.assertEqual(got["q"], "topic")
+        self.assertGreater(got["hits"], 0, "the search ran again on the new text")
+        self.assertTrue(got["inCard"], "the focus stays in the answer")
+        self.assertEqual((got["value"], got["caret"]), ("Because", 3))
+        self.assertIn("Because", json.dumps(got["answer"]))
+
+    def test_details_stay_open_and_the_title_follows(self):
+        self.serve(live_body())
+        self.page.evaluate("document.querySelector('main details').open = true")
+        self.edit(("<title>Before</title>", "<title>After</title>"), ("Hidden detail text.", "Shown detail text."))
+        self.shows("Shown detail text.")
+        self.assertTrue(self.page.evaluate("document.querySelector('main details').open"))
+        self.assertEqual(self.page.title(), "After")
+
+    def test_an_update_waits_while_a_dialog_is_open(self):
+        self.serve(live_body())
+        self.page.evaluate("bn.review.vim(false)")
+        self.page.keyboard.press("?")
+        self.page.wait_for_selector(".bn-modal")
+        self.edit(("Section 1 paragraph 2.", "Waited edit."))
+        self.page.wait_for_timeout(1500)
+        self.assertNotIn("Waited edit.", self.page.inner_text("main"), "nothing moves under an open dialog")
+        self.page.keyboard.press("Escape")
+        self.shows("Waited edit.")
+
+
 class AppLeader(InApp):
     """In the app, the page's leader keys also reach the app's page-bar commands: Space m sets the status."""
 

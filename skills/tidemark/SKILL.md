@@ -78,6 +78,7 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
 - A write refuses content that is not whole elements (exit 2) and a result with a fault `check` did not report before (exit 1, faults listed), and then leaves the file untouched; a successful write prints the new hash of each changed part.
 - A section's new content starts with its heading; the first write touching a section writes its id into the heading, so `sec:<id>` stays the address after the heading is renamed.
 - A short page is still read whole.
+- A tab that `tidemark serve` serves shows each write to the file within a second or two, in place: the reader keeps the scroll position, a comment being typed, the answers, folds and search; a hand-over never asks the reader to reload.
 
 ## Figures
 
