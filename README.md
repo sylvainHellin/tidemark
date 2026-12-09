@@ -61,14 +61,15 @@ tidemark session <path> [--add [ID]]                           # agent sessions 
 tidemark open <path>                                           # open the server's copy (Mac), or queue it for the Mac
 tidemark url <path> [--direct]                                 # permanent server link of a page under a configured root
 tidemark rounds <path> [--json]                                # the page's earlier rounds: one per Send to agent, with its view link
-tidemark page outline <path> [--depth N] [--find TEXT|/RE/]    # sections, question cards and items with address, hash, size
+tidemark page outline <path> [--depth N] [--find TEXT|/RE/] [--json]   # sections, question cards and items with address, hash, size
 tidemark page get <path> <address>                             # a part's hash, then its exact source (sec:id, q:id, item:id)
 tidemark page check <path>                                     # data-doc-id, unique ids, tags in <main>, complete cards
 tidemark page set <path> <address> --if-hash H [--file F]      # replace a part with stdin or F; exit 3 on a stale hash
 tidemark page insert <path> --before|--after ADDR [--file F]   # insert whole elements next to a part
 tidemark page insert <path> --into ADDR --first|--last         # insert whole elements inside a part
 tidemark page delete <path> <address> --if-hash H              # remove a part
-tidemark page move <path> <address> --before|--after ADDR --if-hash H   # move a part next to (or --into) another
+tidemark page move <path> <address> --before|--after ADDR --if-hash H   # move a part next to another
+tidemark page move <path> <address> --into ADDR --first|--last --if-hash H   # move a part inside another
 tidemark page patch <path> <address> --if-hash H --old S --new S        # replace the one S found in the part
 tidemark drain                                                 # Mac LaunchAgent: open the queued pages
 tidemark lesson new <slug> --title T [--project ID] [...]      # lesson folder in lessons_dir

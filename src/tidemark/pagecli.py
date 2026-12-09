@@ -638,7 +638,8 @@ def add_parser(sub) -> None:
     psub = p.add_subparsers(dest="page_cmd", required=True)
     o = psub.add_parser("outline", help="list sections, question cards and items with hash, size and title")
     o.add_argument("path")
-    o.add_argument("--depth", type=int, default=0, help="levels to show (1: sections only; default: all)")
+    o.add_argument("--depth", type=int, default=0,
+                   help="levels to show (1: the top level, h2 sections and parts outside them; default: all)")
     o.add_argument("--find", metavar="TEXT|/RE/", help="only parts whose text holds TEXT (any case) or matches RE "
                    "(/RE/i ignores case), with the parts around them")
     o.add_argument("--json", action="store_true", help="print the parts as JSON, with byte offsets")
