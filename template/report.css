@@ -626,9 +626,10 @@ mark.anno[data-first="1"]::before { content: attr(data-n); font: 700 .62rem/1 va
 .bn-pin:hover, .bn-pin.active { background: var(--pumpkin); color: var(--on-pumpkin); }
 .bn-pin:focus-visible { outline: none; box-shadow: var(--ring), var(--shadow); }
 body.bn-picking .bn-main { cursor: crosshair; -webkit-user-select: none; user-select: none; }
-/* Highlight mode: the pen and the mouse draw the selection themselves, the drag in progress shows in the comment colour. */
-body.bn-highlighting .bn-main { cursor: text; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-body.bn-highlighting .bn-main :is(input, textarea, [contenteditable]) { -webkit-user-select: text; user-select: text; }
+/* Highlight mode: the pen and the mouse draw the selection themselves, the drag in progress shows in the comment colour.
+   Selection is off only during a drag, so a finger's long press still selects. */
+body.bn-highlighting .bn-main { cursor: text; }
+body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .bn-hl-live { position: fixed; inset: 0; z-index: 64; pointer-events: none; }
 .bn-hl-live > div { position: absolute; background: var(--anno-hover); border-radius: 2px; box-shadow: inset 0 -1.5px 0 var(--anno-line); }
 .bn-pick-hl { position: fixed; z-index: 65; pointer-events: none; border: 2px solid var(--pumpkin);

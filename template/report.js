@@ -3213,7 +3213,7 @@
       if (!open && drawer.contains(document.activeElement)) document.activeElement.blur();
       openDrawer(open);
     }
-    function unpick(fn) { return function () { if (picking) setPick(false); if (highlighting) setHighlight(false); fn(); }; }
+    function unpick(fn) { return function () { if (picking) setPick(false); fn(); }; }
     command({ id: 'notes', leader: 'n', name: 'General notes', keys: ['n'], order: 10, help: 'Open the panel with the cursor in General notes',
               run: unpick(focusNotes) });
     command({ id: 'panel', leader: 'c', name: 'Comments panel', keys: ['c'], order: 20, help: 'Open or close the panel', run: unpick(togglePanel) });
@@ -3239,9 +3239,11 @@
               keyHelp: { 'Ctrl+S': 'Save a comment' }, run: function () { press('Enter', true); } });
     /* Esc has something to close: a dialog, pick mode, the focused search, a comment box, the panel, the outline,
        the figure viewer, a change note or the More menu. */
-    function escapable() {
+    function escapable() { return picking || highlighting || escOther(); }
+    /* Something besides the modes that Esc closes first. */
+    function escOther() {
       var lb = $('bn-lightbox');
-      return !!modal || picking || highlighting || document.activeElement === $('bn-q') || !!pop || !addBtn.hidden || doneBox() ||
+      return !!modal || document.activeElement === $('bn-q') || !!pop || !addBtn.hidden || doneBox() ||
         drawer.classList.contains('open') || document.body.classList.contains('bn-toc-open') || !!page.cursor.mode() ||
         (!!lb && !lb.hidden) || !!document.querySelector('.bn-chg-pop') || !$('bn-menu').hidden;
     }
@@ -3957,10 +3959,6 @@
         }
         if (k === 'Enter' && pickCur) { e.preventDefault(); var t = pickCur; setPick(false); startElement(t); return; }
       }
-      /* Esc leaves highlight mode once nothing else is open: a comment box and the panel close first. */
-      if (k === 'Escape' && highlighting && !pop && !drawer.classList.contains('open') && !editable(e.target)) {
-        e.preventDefault(); setHighlight(false); return;
-      }
       if (k === 'Escape' && !editable(e.target)) {
         closePop(); addBtn.hidden = true;
         if (drawer.classList.contains('open')) openDrawer(false);
@@ -3991,7 +3989,25 @@
       hlEnd();
       if (highlighting) addBtn.hidden = true;
     }
-    function hlEnd() { hlDrag = null; hlLive.textContent = ''; hlLive.hidden = true; }
+    function hlEnd() {
+      hlDrag = null; hlLive.textContent = ''; hlLive.hidden = true;
+      document.body.classList.remove('bn-hl-drag');
+    }
+    /* Esc leaves highlight mode once nothing else is open: a dialog, a comment box, the panel, the outline, a figure or
+       a change note close first. In the capture phase, before their own handlers have closed them. */
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || !highlighting || e.metaKey || e.ctrlKey || e.altKey || editable(e.target) || escOther()) return;
+      e.preventDefault(); setHighlight(false);
+    }, true);
+    /* A mouse drag still ends in the click of the element holding both ends: it would follow a link, open the highlight
+       or the figure under the new comment box. The next click within a moment is swallowed. */
+    var hlNoClick = 0;
+    document.addEventListener('click', function (e) {
+      if (!hlNoClick) return;
+      var fresh = Date.now() - hlNoClick < 400;
+      hlNoClick = 0;
+      if (fresh) { e.preventDefault(); e.stopPropagation(); }
+    }, true);
     /* The text position under a point, or null off the page's own text. */
     function caretAt(x, y) {
       var n = null, o = 0;
@@ -4046,6 +4062,8 @@
       e.preventDefault(); /* a mouse makes no selection of its own; the comment box keeps the focus until replaced */
       var a = caretAt(e.clientX, e.clientY);
       hlDrag = { id: e.pointerId, kind: e.pointerType, a: a, b: a, x: e.clientX, y: e.clientY, moved: false, target: e.target };
+      hlNoClick = 0;
+      document.body.classList.add('bn-hl-drag');
     }, true);
     document.addEventListener('pointermove', function (e) {
       var d = hlDrag;
@@ -4063,10 +4081,10 @@
       hlEnd();
       if (!d.moved) {
         /* a mouse's click goes on as usual; a pen's touch was held back, so its tap clicks here */
-        var t = d.kind === 'pen' && d.target.closest('mark.anno, a[href]');
-        if (t) t.click();
+        if (d.kind === 'pen') d.target.click();
         return;
       }
+      if (d.kind === 'mouse') hlNoClick = Date.now();
       var r = hlRange(d.a, d.b);
       if (r && norm(plain(r)).length >= 2) startText(r);
     }, true);

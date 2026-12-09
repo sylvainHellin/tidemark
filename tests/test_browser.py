@@ -1059,6 +1059,46 @@ class HighlightMode(Browser):
         self.page.wait_for_timeout(100)
         self.assertFalse(self.page.locator(".anno-pop").count(), "a tap on plain text starts nothing")
 
+    def test_a_drag_inside_a_link_or_a_highlight_keeps_the_new_box(self):
+        body = self.BODY + "<p><a id='l' href='#zz'>kilo lima mike november</a></p>"
+        self.open(self.write(sections(body), "hl-inside"))
+        self.page.evaluate("""() => { const t = document.getElementById('a').firstChild, r = document.createRange();
+          r.setStart(t, 6); r.setEnd(t, 25); bn.review.addForRange(r, 'kept'); bn.review.vim(false); }""")
+        self.page.evaluate("bn.review.highlight(true)")
+        self.mouse_drag(self.point("lima", 1), self.point("mike", 2))
+        self.page.wait_for_selector(".anno-pop textarea")
+        self.page.wait_for_timeout(100)
+        self.assertEqual(self.page.evaluate("location.hash"), "", "the drag's click does not follow the link")
+        self.assertEqual(self.quote(), "lima mike")
+        self.page.keyboard.press("Escape")
+        self.mouse_drag(self.point("charlie", 1), self.point("delta", 2))
+        self.page.wait_for_timeout(100)
+        self.assertEqual(self.quote(), "charlie delta", "the drag's click does not open the highlight under it")
+        self.assertEqual(self.page.input_value(".anno-pop textarea"), "")
+        self.page.keyboard.press("Escape")
+        p = self.point("kilo", 1)
+        self.pointer_drag("pen", p, p)
+        self.assertEqual(self.page.evaluate("location.hash"), "#zz", "a pen's tap follows the link")
+
+    def test_a_finger_still_selects_and_esc_closes_the_outline_first(self):
+        self.open(self.write(sections(self.BODY), "hl-finger"))
+        self.page.evaluate("bn.review.highlight(true)")
+        sel = "getComputedStyle(document.getElementById('a')).userSelect"
+        self.assertNotEqual(self.page.evaluate(sel), "none", "a finger's long press can still select")
+        self.page.mouse.move(*self.point("Alpha", 1))
+        self.page.mouse.down()
+        self.assertEqual(self.page.evaluate(sel), "none", "no selection of the browser's own during a drag")
+        self.page.mouse.up()
+        self.assertNotEqual(self.page.evaluate(sel), "none")
+        self.page.set_viewport_size({"width": 700, "height": 800})  # the outline is a panel below 1100 px
+        self.page.evaluate("bn.commands.find(c => c.id === 'toc').run()")
+        self.assertTrue(self.page.evaluate("document.body.classList.contains('bn-toc-open')"))
+        self.page.keyboard.press("Escape")
+        self.assertFalse(self.page.evaluate("document.body.classList.contains('bn-toc-open')"))
+        self.assertTrue(self.page.evaluate("bn.review.highlighting()"), "Esc closes the outline, not the mode")
+        self.page.keyboard.press("Escape")
+        self.assertFalse(self.page.evaluate("bn.review.highlighting()"))
+
     def test_highlight_and_pick_exclude_each_other(self):
         self.open(self.write(sections(self.BODY), "hl-pick"))
         self.page.click("#bn-hl")

@@ -3,7 +3,8 @@
 ## 2026-12-09 - Highlight in the page bar: a pen or mouse drag over text opens the comment box, and the panel button drops the comment count
 Why: on the iPad, commenting on text with the Pencil meant timing a long press, then hitting Add comment under the system's Copy and Find menu, and a missed press scrolled the page.
 Rule: Highlight sits after Pick; while it is on, a drag with a pen or a mouse selects whole words and its release opens the comment box through the same path as a text selection; a finger still scrolls and long-presses as before.
-Rule: the mode stays on until Highlight, Space i or Esc (once no comment box or panel is open); Pick and Highlight turn each other off.
+Rule: the mode stays on until Highlight, Space i or Esc (once nothing else Esc closes is open); Pick and Highlight turn each other off.
+Rule: text selection is turned off only during a drag, never for the whole mode, so a finger's long press still selects.
 Rule: the panel button shows the comment symbol, or on a page with question cards the question symbol and the answered count, never the number of comments.
 Rejected: a finger drag that highlights (the iPad would lose its one-finger scroll).
 Source: Sylvain, "a highlight mode, that would then automatically open the comment component, would be useful", 2026-12-09.
