@@ -88,14 +88,19 @@ class RoundHistory(unittest.TestCase):
         stored = json.loads((d / "rounds.json").read_text())
         self.assertEqual((stored["page"], stored["key"], stored["doc_id"]), (ts.RID, ts.DOC_ID, ts.DOC_ID))
 
-    def test_an_unchanged_page_shares_one_copy_and_a_repeated_send_stays_one_round(self):
+    def test_each_send_is_a_round_of_its_own_and_an_unchanged_page_shares_one_copy(self):
         self.listen(ts.S_NEW, where="t1")
         self.send("send-0001")
         self.send("send-0002", markdown=MD2)  # same page, new comments: a new round, the same copy
-        self.send("send-0003", markdown=MD2)  # sent again unchanged: the same round
+        self.send("send-0003", markdown=MD2)  # sent again unchanged: a round of its own, numbered and timed
+        self.send("send-0003", markdown=MD2)  # the same send asked again (an HTTP retry): no new round
         rounds = self.rounds()["rounds"]
-        self.assertEqual([(r["n"], r["sends"]) for r in rounds], [(2, ["send-0002", "send-0003"]), (1, ["send-0001"])])
+        self.assertEqual([(r["n"], r["sends"]) for r in rounds],
+                         [(3, ["send-0003"]), (2, ["send-0002"]), (1, ["send-0001"])])
+        self.assertLess(rounds[1]["at"], rounds[0]["at"])
+        self.assertEqual(len({r["sha256"] for r in rounds}), 1)
         self.assertEqual(len(list((self.store() / "pages").iterdir())), 1)
+        self.assertEqual(self.req("GET", f"/api/rounds/{ts.RID}/3/export")[1], MD2)
 
     def test_a_send_nobody_takes_keeps_no_round(self):
         status, body = self.send("send-0001")  # no listener, registration, Paseo agent or session file

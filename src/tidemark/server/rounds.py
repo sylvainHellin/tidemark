@@ -8,10 +8,10 @@ and the export it sent. One page's rounds stay together, under the same id as it
     _data/rounds/<rid>/pages/<sha256>.html  the page file as it was, once per distinct content
     _data/rounds/<rid>/exports/<n>.md       the export of round n
 
-A send of the same bytes and the same export as the last round adds its id to that round; the same bytes with a new
-export make a new round that shares the copy. Only pages with an id of their own keep rounds (a data-doc-id fit for a
-permanent link, or a tutor lesson): a page keyed by its URL would lose its history when it moves, as it has no
-permanent link either.
+Each send is a round of its own, numbered and timed, even when it sends the same bytes and export as the one before;
+rounds of the same bytes share one copy. A send stored again under the same id keeps its one round. Only pages with an
+id of their own keep rounds (a data-doc-id fit for a permanent link, or a tutor lesson): a page keyed by its URL would
+lose its history when it moves, as it has no permanent link either.
 """
 
 from __future__ import annotations
@@ -77,16 +77,13 @@ def record(rec: dict, md: str, data_dir: Path | None = None) -> dict | None:
         index = _index(d) or {"page": rec["page"], "rounds": []}
         index.update(key=rec["key"], doc_id=None if rec["key"].startswith("tutor:") else rec["key"])
         rounds = index["rounds"]
-        last = rounds[-1] if rounds else None
-        if last and last["sha256"] == sha and _export(d, last["n"]) == md:
-            if rec["id"] not in last["sends"]:
-                last["sends"].append(rec["id"])
-            _write(d / "rounds.json", json.dumps(index, indent=1).encode("utf-8"))
-            return last
+        known = next((r for r in rounds if rec["id"] in r.get("sends", ())), None)
+        if known is not None:  # the same send stored again: its round already exists
+            return known
         blob = d / "pages" / f"{sha}.html"
         if not blob.exists():
             _write(blob, data)
-        n = (last["n"] if last else 0) + 1
+        n = (rounds[-1]["n"] if rounds else 0) + 1
         _write(d / "exports" / f"{n}.md", md.encode("utf-8"))
         rnd = {"n": n, "at": time.time(), "sends": [rec["id"]], "sha256": sha, "size": len(data),
                "url": rec.get("url"), "path": str(file)}
