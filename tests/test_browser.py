@@ -4441,14 +4441,14 @@ class LiveMorph(Browser):
     """bn.liveUpdate: an edit to the page's file shows in the open tab in place, and what the reader was doing
     (scroll, focus and caret, a typed comment, an answer, folded sections, the panel) stays as it was."""
 
-    def serve(self, body: str) -> str:
+    def serve(self, body: str, head: str = "") -> str:
         home = self.dir.resolve()
         docs = self.docs = home / "docs"
         docs.mkdir()
         self.file = docs / "page.html"
         self.file.write_text(
             '<!DOCTYPE html><html lang="en" data-doc-id="live-morph"><head><meta charset="utf-8"><title>Before</title>'
-            f'{SERVED_HEAD}</head><body><main><h1>Live</h1>{body}</main></body></html>')
+            f'{head}{SERVED_HEAD}</head><body><main><h1>Live</h1>{body}</main></body></html>')
         for p in (mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(app.Handler, "log_message", lambda *a: None)):
             p.start()
             self.addCleanup(p.stop)
@@ -4595,6 +4595,18 @@ class LiveMorph(Browser):
         self.shows("Shown detail text.")
         self.assertTrue(self.page.evaluate("document.querySelector('main details').open"))
         self.assertEqual(self.page.title(), "After")
+
+    def test_the_send_controller_keeps_only_the_current_builds_views(self):
+        # the page's one Send to agent controller, caught as agent-send.js defines it
+        self.page.add_init_script("""(() => { let v;
+          Object.defineProperty(window, 'AgentSend', { configurable: true, get: () => v, set: (a) => {
+            const make = a.controller; a.controller = (h) => (window.__sendCtl = make(h)); v = a; } }); })()""")
+        self.serve(live_body(), head='<meta name="tidemark-session" content="aaaaaaaa-0000-4000-8000-000000000001">')
+        self.assertEqual(self.page.evaluate("window.__sendCtl.views()"), 2)
+        for i in range(3):
+            self.edit((f"Section 1 paragraph {i}.", f"Edit {i}."))
+            self.shows(f"Edit {i}.")
+        self.assertEqual(self.page.evaluate("window.__sendCtl.views()"), 2, "the old builds' views are gone")
 
     def test_an_update_waits_while_a_dialog_is_open(self):
         self.serve(live_body())

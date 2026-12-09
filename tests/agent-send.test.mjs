@@ -30,6 +30,7 @@ function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = fals
       querySelector: (sel) => (sel === 'meta[name="tidemark-session"], meta[name="agent-pages-session"]' && sessions != null
         ? { getAttribute: () => sessions } : null),
       addEventListener: (t, f) => ((listeners[t] = listeners[t] || []).push(f)),
+      removeEventListener: (t, f) => { listeners[t] = (listeners[t] || []).filter((g) => g !== f) },
     },
     crypto: { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); return a } },
     setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length },
@@ -731,4 +732,27 @@ test('offline with a blocked clipboard offers Copy; Copy keeps the send id for t
   c.copyAgain() // nothing left to copy
   await b.settle()
   assert.equal(v.line.textContent, 'Queued in herdr t17')
+})
+
+test('a view leaves the controller when its page build goes, and dispose stops the poll and the listener', async () => {
+  const b = browser()
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: false })
+  const c = b.controller()
+  const old = b.view(), kept = b.view()
+  const drop = c.view(old)
+  c.view(kept)
+  assert.equal(c.views(), 2)
+  drop()
+  drop() // a second call changes nothing
+  assert.equal(c.views(), 1)
+  b.answers.post.push({ status: 200, body: rec({ id: 'x', state: 'pending' }) })
+  c.send()
+  await b.settle()
+  assert.equal(old.line.textContent, '') // the dropped view is no longer written
+  assert.match(kept.line.textContent, /^Queued/)
+  assert.equal(b.pending(), 1)
+  assert.equal(b.listeners.visibilitychange.length, 1)
+  c.dispose()
+  assert.equal(b.pending(), 0)
+  assert.equal(b.listeners.visibilitychange.length, 0)
 })

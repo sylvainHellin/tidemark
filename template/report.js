@@ -4279,7 +4279,9 @@
       sendX.addEventListener('click', function () { sendGone = sendBoxText.textContent; sendBox.hidden = true; });
       sendBox.appendChild(sendBoxText); sendBox.appendChild(sendBoxCopy); sendBox.appendChild(sendBoxNew); sendBox.appendChild(sendX);
       notices.insertBefore(sendBox, toast);
-      sender.view({ btn: $('bn-send'), line: sendBoxText, again: sendBoxNew, copy: sendBoxCopy });
+      // the controller outlives a live update; this view goes with this build
+      var dropView = sender.view({ btn: $('bn-send'), line: sendBoxText, again: sendBoxNew, copy: sendBoxCopy });
+      if (scope && typeof dropView === 'function') scope.off.push(dropView);
       $('bn-send').addEventListener('click', function () { sendGone = null; sender.send(); });
       sendBoxNew.addEventListener('click', function () { sendGone = null; sender.again(); });
       sendBoxCopy.addEventListener('click', function () { sendGone = null; sender.copyAgain(); });

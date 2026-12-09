@@ -279,10 +279,11 @@
       post(newId(), true);
     }
     function again() { return startNew(); }
-    document.addEventListener('visibilitychange', function () {
+    function onVisible() {
       if (document.visibilityState === 'hidden') { if (timer) clearTimeout(timer); timer = null; }
       else if (cur && cur.phase === 'waiting' && !timer) poll();
-    });
+    }
+    document.addEventListener('visibilitychange', onVisible);
     // a send this page made before a reload: its state again, or its id for a retry
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
@@ -295,7 +296,21 @@
       } else if (saved.phase !== 'offline' && saved.phase !== 'retry') cur = null;
     }
     return {
-      view: function (v) { views.push(v); render(); },
+      // a view is a button, its status line and its second button; the returned function takes it out again, for a
+      // page that builds its controls anew (bn.liveUpdate)
+      view: function (v) {
+        views.push(v);
+        render();
+        return function () { var i = views.indexOf(v); if (i !== -1) views.splice(i, 1); };
+      },
+      views: function () { return views.length; },
+      // stops the poll and the visibility listener, for a page done with this controller
+      dispose: function () {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        views = [];
+        document.removeEventListener('visibilitychange', onVisible);
+      },
       send: send,
       startNew: startNew,
       copyExport: copyExport,
