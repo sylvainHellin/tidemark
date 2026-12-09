@@ -175,10 +175,10 @@ Item headings stay out of the outline and fold only with Read.
 Send to agent shows only on a page `tidemark serve` serves, in a tab of its own and in the app's page reader.
 The server adds `agent-send.js` and the page's id to the page's head; a page opened as a file, or one whose `data-doc-id` another page also uses, has no Send button.
 It also needs a target: an agent session in the page's `tidemark-session` line, or a server that can start a new agent (Paseo on its `PATH`).
-It is the first item of the top bar's More menu.
+It is an item of the top bar's More menu, after General notes.
 
 A click posts the export Export Markdown builds to `POST /api/send` with the page's id and a send id made in the browser, and answers at once; the server's routes are in the main README, "Send to agent".
-A status line follows under the top bar, with a close button; a Sent line goes after eight seconds.
+A status line follows under the top bar, with a close button, above any toast; a Sent line goes after eight seconds.
 It reads Sending, then one of Queued in herdr t17 (a pi with the extension, or an Amp thread with the plugin, has it), Queued in Amp on homeserver (an Amp thread outside an hc terminal), Waiting for pi on sylvain-mac (that pi is away), Resuming in Paseo pages, Sending to Paseo agent 1a2b3c4d, Sent once the agent starts on it, Failed: and the server's reason, or Replaced by a newer send.
 A line that is not final adds how long the send has waited, as in Waiting for pi on sylvain-mac for 12 min.
 While a send is not final, the page asks `GET /api/sends?page=<id>` every three seconds, pauses while the tab is hidden and asks again when it comes back.
@@ -218,8 +218,9 @@ Ways to comment:
 - General notes: a text box for anything not tied to one place, in a dialog centred on the page.
   The General notes button in the panel's head (marked with a dot while the notes are not empty), General notes in the More menu, `n` and Space `n` open it with the cursor at the end of the notes, whether the panel is open or not.
   The box shows about nine lines, grows with its content up to half the visible height (the part above an on-screen keyboard), and can be resized by hand.
-  Notes are saved as they are typed; Esc (with Vim keys on, the Esc from normal mode), Cmd+Enter (or Ctrl+Enter), Done or a click on the backdrop close the dialog and put the focus back where it was.
-  Page shortcuts are off while it is open, except Cmd+K, which opens the palette over it.
+  Notes are saved as they are typed; Esc (with Vim keys on, the Esc from normal mode), Cmd+Enter (or Ctrl+Enter, also with Done focused), Done or a click on the backdrop close the dialog and put the focus back where it was.
+  The dialog fits the visible part of the screen, so Done stays above an on-screen keyboard.
+  Page shortcuts are off while it is open, except Cmd+K, which opens the palette over it, and the Cmd chords of other commands, such as Cmd+Shift+X.
 
 Cmd+Enter (or Ctrl+Enter) or Ctrl+S saves a comment and closes its box.
 Clicking a highlight, a badge or an entry in the panel reopens it for editing or deletion.
@@ -241,7 +242,7 @@ The panel button in the top bar ("Questions and comments", `c`) carries only sym
 The top bar keeps what is used while reading (outline, title, search, change marks, Pick, Highlight, the panel button); every command for the round sits in the More menu (three dots) at its right end, at every width.
 The menu holds General notes, Send to agent (on a page the server serves), Export Markdown, Download Markdown, Restore cleared round (while there is a cleared round to restore), Clear all, Earlier rounds (on a page the server serves, once it has a round), the light or dark switch and Vim keys; the app adds Download for offline and Open the page alone when it shows the page.
 The arrow keys, Home and End move through it, and Esc, Tab or a click outside close it.
-The result of an item ("Copied to clipboard as Markdown.", "Nothing to export yet.") shows for three seconds in a small toast under the bar, beside the panel when the panel is open.
+The result of an item ("Copied to clipboard as Markdown.", "Nothing to export yet.") shows for three seconds in a small toast under the bar (under the send status line when one shows), beside the panel when the panel is open.
 Cards and export headings name the section only when it is a heading other than the h1, so a comment near the page title carries no section label.
 The Questions section has one card per question that carries a choice, a text or a comment: the question number, its section, the question text, the chosen options (with the reader's own under Other) and the comments on single options.
 A card with comments but no choice is marked "no choice yet".

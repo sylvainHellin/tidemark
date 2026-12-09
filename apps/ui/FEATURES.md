@@ -140,7 +140,7 @@ plus a "Jobs" tab.
 27. Copy link and Open the page alone in the More menu. **W**
 28. Cross-lesson links inside a page switch the app's reader (`report.js` sets `#/l/<slug>` on the parent, which goes on to `#/r/<url>`). **W+M**
 29. A lesson made after the list loaded is found at `#/l/<slug>` (reload once before "No lesson …"). **M**
-30. ~~Review bar under the page~~: removed with the lesson reader; the page's comments button counts what is ready and its panel sends it. **W+M**
+30. ~~Review bar under the page~~: removed with the lesson reader; the page's comments button counts what is ready and Send to agent in its More menu sends it. **W+M**
 31. ~~Send to tutor~~: removed, since it queued a tuios revise job; the page's own Send to agent (More menu, `template/agent-send.js`) sends its export to the agent session that wrote it. **new**
 32. ~~Waiting / revising / attention state of a revise job in the reader~~: removed with the lesson reader; nothing in the app starts a revise job since Send to tutor went, and the Jobs view still shows any. **W+M**
 33. ~~Auto reload when a revise job finishes~~: removed with 32. **W+M**
