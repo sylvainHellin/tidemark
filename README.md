@@ -191,11 +191,13 @@ The Paseo command lines are the config's `[harness.paseo]` keys and Amp's is `[h
 
 ### Round history
 
-Each send the server stores (every route but `none`, `failed` included) keeps a round: the page file's exact bytes at that moment and the export it sent, under `_data/rounds/<page id>/`.
-A send with the same bytes and the same export as the last round joins that round; the same bytes with a new export make a new round that shares the stored copy.
-Only a page with an id of its own keeps rounds, a `data-doc-id` fit for a permanent link or a tutor lesson, since a page keyed by its URL would lose them when it moves.
+Each send the server stores keeps a numbered, timed round of its own: the page file's exact bytes when the reader clicked Send and the export it sent, under `_data/rounds/<page id>/`.
+That includes a send that later ends as `failed`, or as `none` when no agent turns up after the start grace; a send refused at once as `none` keeps no round.
+The same send id asked again (an HTTP retry) returns its round instead of adding one, and rounds with the same bytes share one stored copy, named by its sha256.
+The page id is the one Send to agent uses: a `data-doc-id` fit for a permanent link, a tutor lesson's, or else the id derived from the page's URL, whose rounds stay behind if the page moves.
 `GET /api/rounds?page=<page id>` lists the rounds, newest first; `GET /api/rounds/<page id>/<n>` answers round n's page file as plain text and `GET /api/rounds/<page id>/<n>/export` its export.
-`<page url>?round=N` shows round N read-only: a banner reads "Round N of M" with its date and links to the live page, the rounds before and after it and the export, and the page has no Send, comment or review sync.
+`<page url>?round=N` shows round N read-only: a banner from the server reads "Round N of M" with its date and links to the live page, the rounds before and after it and the export.
+The view is inert: it comes with a Content-Security-Policy sandbox that runs no script, so the archived page keeps no answers, sends nothing and writes nothing, and the service worker never caches it.
 Earlier rounds in the More menu (`template/rounds.js`) lists them once the page has one, and `tidemark rounds <path>` prints them, from the server's `_data` when the server is down.
 
 ## Agent skills

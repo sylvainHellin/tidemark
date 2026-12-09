@@ -229,7 +229,7 @@ The panel lists, top to bottom, the general notes, the comments in document orde
 Its header counts both, as in "Comments 2 · Answers 1".
 The panel button in the top bar carries only symbols: the comment count, and on a page with question cards a second counter, answered of total ("0/2").
 The top bar keeps what is used while reading (outline, title, search, change marks, Pick, the panel button); what is clicked once per round or rarely sits in the More menu (three dots) at its right end, at every width.
-The menu holds Send to agent (on a page the server serves), Export Markdown, Clear all, the light or dark switch and Vim keys; the app adds Download for offline and Open the page alone when it shows the page.
+The menu holds Send to agent (on a page the server serves), Export Markdown, Clear all, Earlier rounds (on a page the server serves, once it has a round), the light or dark switch and Vim keys; the app adds Download for offline and Open the page alone when it shows the page.
 The arrow keys, Home and End move through it, and Esc, Tab or a click outside close it.
 With the panel closed, the result of an item ("Copied to clipboard as Markdown.", "Nothing to export yet.") shows for three seconds in a small toast under the bar.
 Cards and export headings name the section only when it is a heading other than the h1, so a comment near the page title carries no section label.
