@@ -25,6 +25,8 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
    In a pi subagent it records the session that dispatched the subagent, never the subagent's own; a parent that writes pages through a subagent passes `TIDEMARK_SESSION=<its own $PI_SESSION_ID>` in the task to make that explicit.
 2. Replace everything inside `<main>`; leave `<head>` as it is, and add no `<style>`, `<script>`, wrapper divs or ids.
 3. `tidemark url <path>` prints the server link of a page under a configured root; the hand-over, notes, mails and other devices get that link, never a `file://` path.
+   It is the permanent link `/p/<data-doc-id>`, which survives a move or rename, when the page has its own `data-doc-id` and the server already lists it; otherwise it is the path link, with the reason on stderr (no id or the template's `report-slug`, server unreachable, page not listed yet, id shared with another page).
+   `--direct` prints the path link always.
 4. Leave opening the page to the reader: `tidemark open <path>` is for a person at the keyboard, since a tab that pops up unasked interrupts them.
 5. `uv run REPO/template/bundle.py <page.html>` writes a self-contained copy for someone without the repo, with fonts and local images inline; `--pdf` also prints it to PDF.
 

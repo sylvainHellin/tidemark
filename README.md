@@ -59,7 +59,7 @@ The keys a new machine usually sets:
 tidemark new <path.html> [--title T] [--id slug] [--theme T]   # report page from template/report.html
 tidemark session <path> [--add [ID]]                           # agent sessions that wrote a page (add the current one)
 tidemark open <path>                                           # open the server's copy (Mac), or queue it for the Mac
-tidemark url <path>                                            # server link of a page under a configured root
+tidemark url <path> [--direct]                                 # permanent server link of a page under a configured root
 tidemark page outline <path> [--depth N] [--find TEXT|/RE/]    # sections, question cards and items with address, hash, size
 tidemark page get <path> <address>                             # a part's hash, then its exact source (sec:id, q:id, item:id)
 tidemark page check <path>                                     # data-doc-id, unique ids, tags in <main>, complete cards
@@ -77,6 +77,9 @@ A pi-subagents child never records its own session: the bash of a child has the 
 A parent that wants a page credited to itself passes its id explicitly: `TIDEMARK_SESSION=<its $PI_SESSION_ID>` in the subagent's task, or `--session <id>`.
 An Amp subagent's shell carries the thread id of the Amp thread that dispatched it, so its pages need nothing of the kind.
 `open` opens a page under a configured root from the server once it serves the current version of the file (it waits up to 15 s for Syncthing), so its comments sync between devices; otherwise it opens the file and says why.
+`url` prints the permanent link `<base_url>/p/<data-doc-id>`, which still reaches the page after a move or rename, when the page has its own `data-doc-id` and the server sends that link to this file.
+It prints the path link instead, with a note on stderr, when the page has no `data-doc-id` or keeps the template's `report-slug`, when the server is unreachable or does not list the page yet, and when another page shares the id; `--direct` always prints the path link.
+`open` opens the path link, since it checks that the server serves the current version of that file.
 `open` and `url` warn when a page links `report.css` but not `report.js`, since such a page renders without its bar (search, comments, Export, Send to agent).
 
 Tests: `uv run python -m unittest discover -s tests` and `node --test tests/*.test.mjs`.
@@ -102,6 +105,12 @@ The browser tests (`tests/test_browser.py`) open pages in headless Chromium thro
 The server publishes the configured roots, the lessons and the library app (the one list of pages); it has no login.
 Under a root it serves pages and the files they link, never hidden folders (`.git`, `.agents`, dotfiles) or build folders (`node_modules`, `dist`, ...), with one exception: a repo's `.sync/`, where agents save the pages a person reads.
 A symlink is judged by the file it resolves to, so a link into a hidden folder or out of every root is refused, and a link to a servable page is listed once, under the target's own URL.
+
+`/p/<id>` is a page's permanent link: a 302, never cached and with its query string kept, to the current URL of the page whose `data-doc-id` is `<id>`, or of the tutor lesson whose slug it is.
+The server rescans its roots when the indexed file for that id is gone or no page has it yet, so a page just moved or written resolves at once.
+An unknown id gets a 404 page; an id that two pages share gets a 409 page listing both, since the server cannot choose between them.
+The id must be sent as written: letters, digits and `. _ ~ -`, with no `%` escape, no `/` and no leading dot.
+
 On a server, run `tidemark serve` as a service (a systemd user unit or a launchd agent), not in a terminal.
 
 ```bash
