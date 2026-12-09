@@ -11,7 +11,8 @@ Lesson pages link them as `../_assets/`, a symlink in the lessons folder to this
 This README is the reference for the template itself; how an agent writes a good page (when to write one, structure, question cards, figures, the round trip) is the skill in `../skills/tidemark/`.
 
 `example.html` is a filled example (a project catch-up); `screenshot-light.png`, `screenshot-dark.png` and the two `-narrow` variants show it.
-`screenshot-comments.png` (1440 by 1100) shows the comment panel with general notes, two comments and one answered question, and `screenshot-clear-dialog.png` shows the Clear all confirmation.
+`screenshot-comments.png` (1440 by 1100) shows the panel with one answered question, two comments and the General notes button marked for notes, and `screenshot-clear-dialog.png` shows the Clear all confirmation.
+`scripts/panel_screenshots.py` takes `screenshot-comments.png` again and renders the panel and the notes dialog at iPad and phone sizes.
 
 ## Files
 
@@ -113,7 +114,7 @@ A question card asks the reader something the agent needs decided; the reader an
 
 `p.q-text` is the question itself, one short sentence in bold.
 The optional `div.q-detail` right after it holds the evidence behind it in ordinary page markup (paragraphs, line breaks, lists, inline code, links), set in regular weight, the body font and the muted colour, slightly smaller than the question.
-The page search finds words in it, and its filter keeps the card; the export and the Answers panel quote only the question, since the agent that wrote the page has the details.
+The page search finds words in it, and its filter keeps the card; the export and the panel's Questions section quote only the question, since the agent that wrote the page has the details.
 The options are the card's own `ul` or `ol`; a list inside `q-detail` stays a list.
 
 `data-type` is `single` (radio buttons), `multi` (checkboxes) or `text` (a free-text box, no list).
@@ -158,15 +159,15 @@ Item headings stay out of the outline and fold only with Read.
 
 1. The agent writes the page, with question cards for anything it needs decided, and hands over the path.
    A screenshot, render or figure mentioned on the page is displayed in it, with its path in the caption.
-2. The reader reads it in the browser, comments, answers the cards, and writes general notes in the comment panel.
-3. The reader presses Cmd+Shift+X, or chooses Export Markdown in the top bar's More menu or in the panel, and pastes the result into the chat.
+2. The reader reads it in the browser, comments, answers the cards, and writes general notes in the General notes dialog.
+3. The reader presses Cmd+Shift+X, or chooses Export Markdown in the top bar's More menu, and pastes the result into the chat.
    Cmd+Shift+X works from anywhere on the page, a text box included, and behaves like the menu item.
-   When the clipboard is blocked, Cmd+Shift+X and the menu item download the file instead, and the panel offers Download .md.
-   On a page `tidemark serve` serves, Send to agent, above Export in the More menu and next to it in the panel, hands the same export straight to the agent session that wrote the page (see Send to agent below), so nothing needs pasting.
+   When the clipboard is blocked, Cmd+Shift+X and the menu item download the file instead; Download Markdown in the More menu always downloads it.
+   On a page `tidemark serve` serves, Send to agent, above Export in the More menu, hands the same export straight to the agent session that wrote the page (see Send to agent below), so nothing needs pasting.
 4. The agent revises the same file in place, removes the question cards that are answered, and hands the path back.
    When the export names sessions other than its own, the agent reads what they discussed before it answers (through a recall search when the setup has one; the skill names the fallbacks), and adds its own id with `tidemark session <path> --add`.
 5. On the next load the page sees that its content changed and clears what the last export carried, so no manual cleanup is needed (see Review rounds below).
-   Clear all in the More menu or in the panel still wipes everything at any time, after a confirmation dialog.
+   Clear all in the More menu still wipes everything at any time, after a confirmation dialog.
 6. The revised page marks what changed since the version the reader exported, and folds the sections already read that did not change (see Changes since the last read below).
 
 ### Send to agent
@@ -174,10 +175,10 @@ Item headings stay out of the outline and fold only with Read.
 Send to agent shows only on a page `tidemark serve` serves, in a tab of its own and in the app's page reader.
 The server adds `agent-send.js` and the page's id to the page's head; a page opened as a file, or one whose `data-doc-id` another page also uses, has no Send button.
 It also needs a target: an agent session in the page's `tidemark-session` line, or a server that can start a new agent (Paseo on its `PATH`).
-It is the first item of the top bar's More menu, and the panel has it next to Export Markdown.
+It is the first item of the top bar's More menu.
 
 A click posts the export Export Markdown builds to `POST /api/send` with the page's id and a send id made in the browser, and answers at once; the server's routes are in the main README, "Send to agent".
-A status line follows: under the top bar (with a close button; a Sent line there goes after eight seconds) and under the panel's buttons.
+A status line follows under the top bar, with a close button; a Sent line goes after eight seconds.
 It reads Sending, then one of Queued in herdr t17 (a pi with the extension, or an Amp thread with the plugin, has it), Queued in Amp on homeserver (an Amp thread outside an hc terminal), Waiting for pi on sylvain-mac (that pi is away), Resuming in Paseo pages, Sending to Paseo agent 1a2b3c4d, Sent once the agent starts on it, Failed: and the server's reason, or Replaced by a newer send.
 A line that is not final adds how long the send has waited, as in Waiting for pi on sylvain-mac for 12 min.
 While a send is not final, the page asks `GET /api/sends?page=<id>` every three seconds, pauses while the tab is hidden and asks again when it comes back.
@@ -195,11 +196,11 @@ An accepted send records the export snapshot as Export does, so the revised page
 ### Review rounds
 
 At load, `report.js` hashes the source of `<main>` before decorating it; that hash is the page revision.
-A successful export (clipboard, the download fallback of Cmd+Shift+X and the menu item, Download .md or an accepted Send to agent) records a snapshot of what it carried: each comment's id and text, each answer's choice, text and comments, and the general notes.
+A successful export (clipboard, the download fallback of Cmd+Shift+X and the menu item, Download Markdown or an accepted Send to agent) records a snapshot of what it carried: each comment's id and text, each answer's choice, text and comments, and the general notes.
 When the page loads with a revision different from the one of that export, it removes every comment and answer still identical to the snapshot, and the exported notes when the current notes start with them.
 Anything added or edited after the export stays, so feedback written while the agent works is never lost; nothing is cleared when there was no export, or when the content did not change.
 A toast names what was cleared ("Page revised: cleared 2 comments and 1 answer from your last export."), shown for eight seconds.
-The cleared items go to a one-level archive, and Restore cleared round, a link in the panel next to Vim keys, merges them back; the next sweep or Clear all replaces or deletes that archive.
+The cleared items go to a one-level archive, and Restore cleared round, an item of the More menu shown while that archive holds something, merges them back; the next sweep or Clear all replaces or deletes that archive.
 The snapshot, the revision and the archive sit in localStorage next to the comments, under `anno:<doc-id>:round` and `anno:<doc-id>:prev`.
 
 Ways to comment:
@@ -214,9 +215,11 @@ Ways to comment:
 - Element: press Pick in the top bar or Cmd+Shift+E, then click a paragraph, list item, table cell or row, table, heading, figure, image, code block, callout, card or key figure.
   The element under the cursor is outlined while hovering; the arrow keys widen to the enclosing element (a cell to its row, a row to its table) and back, Enter or a click opens the comment box, and Esc leaves pick mode.
   A commented element keeps a dashed outline and a numbered badge.
-- General notes: the text box at the top of the panel, for anything not tied to one place; `n` opens the panel with the cursor at the end of the notes.
-  It shows about nine lines, grows with its content up to half the window, and can be resized by hand.
-  Notes are saved as they are typed; Cmd+Enter (or Ctrl+Enter) leaves the box.
+- General notes: a text box for anything not tied to one place, in a dialog centred on the page.
+  The General notes button in the panel's head (marked with a dot while the notes are not empty), General notes in the More menu, `n` and Space `n` open it with the cursor at the end of the notes, whether the panel is open or not.
+  The box shows about nine lines, grows with its content up to half the visible height (the part above an on-screen keyboard), and can be resized by hand.
+  Notes are saved as they are typed; Esc (with Vim keys on, the Esc from normal mode), Cmd+Enter (or Ctrl+Enter), Done or a click on the backdrop close the dialog and put the focus back where it was.
+  Page shortcuts are off while it is open, except Cmd+K, which opens the palette over it.
 
 Cmd+Enter (or Ctrl+Enter) or Ctrl+S saves a comment and closes its box.
 Clicking a highlight, a badge or an entry in the panel reopens it for editing or deletion.
@@ -229,20 +232,23 @@ Restore or Clear all during an upload unlocks the general notes and leaves the i
 Saving a comment during an upload turns Save into "Uploading…" and saves once the path is in; Cancel drops the image.
 On a page opened from disk there is no server to keep the image, so a pasted image only shows a notice; pasting text works as before everywhere.
 
-The panel lists, top to bottom, the general notes, the comments in document order and the answers.
-Its header counts both, as in "Comments 2 · Answers 1".
-The panel button in the top bar carries only symbols: the comment symbol, or on a page with question cards the question symbol and the answered count in its place ("0/2").
-The top bar keeps what is used while reading (outline, title, search, change marks, Pick, Highlight, the panel button); what is clicked once per round or rarely sits in the More menu (three dots) at its right end, at every width.
-The menu holds Send to agent (on a page the server serves), Export Markdown, Clear all, Earlier rounds (on a page the server serves, once it has a round), the light or dark switch and Vim keys; the app adds Download for offline and Open the page alone when it shows the page.
+The panel holds only the questions and the comments.
+Its head is one row: the title, the General notes button and the close button.
+Below it come two sections, Questions (only on a page with question cards, its header showing the answered count, as in "1/2") and Comments (its header showing the number of comments), the comments in document order.
+Each section header is a button that folds and unfolds its list; both start open, and the browser remembers which are folded for every page (localStorage `bn-panel-sections`).
+The whole panel scrolls as one, with its head staying at the top, and a scroll or swipe over it never scrolls the page behind it, even when its lists are short; the page still scrolls under a gesture outside it.
+The panel button in the top bar ("Questions and comments", `c`) carries only symbols: the comment symbol, or on a page with question cards the question symbol and the answered count in its place ("0/2").
+The top bar keeps what is used while reading (outline, title, search, change marks, Pick, Highlight, the panel button); every command for the round sits in the More menu (three dots) at its right end, at every width.
+The menu holds General notes, Send to agent (on a page the server serves), Export Markdown, Download Markdown, Restore cleared round (while there is a cleared round to restore), Clear all, Earlier rounds (on a page the server serves, once it has a round), the light or dark switch and Vim keys; the app adds Download for offline and Open the page alone when it shows the page.
 The arrow keys, Home and End move through it, and Esc, Tab or a click outside close it.
-With the panel closed, the result of an item ("Copied to clipboard as Markdown.", "Nothing to export yet.") shows for three seconds in a small toast under the bar.
+The result of an item ("Copied to clipboard as Markdown.", "Nothing to export yet.") shows for three seconds in a small toast under the bar, beside the panel when the panel is open.
 Cards and export headings name the section only when it is a heading other than the h1, so a comment near the page title carries no section label.
-The Answers section has one card per question that carries a choice, a text or a comment: the question number, its section, the question text, the chosen options (with the reader's own under Other) and the comments on single options.
+The Questions section has one card per question that carries a choice, a text or a comment: the question number, its section, the question text, the chosen options (with the reader's own under Other) and the comments on single options.
 A card with comments but no choice is marked "no choice yet".
 A question with nothing saved shows as a single muted line, "Question 1, open", and clicking a card or a line scrolls to the question card and flashes it.
 Answers saved for question cards that a revision has since removed are counted in one line at the end.
 
-The export follows the panel order: the page title and file path, the agent sessions that wrote the page (from its `tidemark-session` line, when it has one), the general notes, the comments in document order, and one answer per question card (its `data-id`, the question, the choice or text and the comments on options).
+The export runs in this order: the page title and file path, the agent sessions that wrote the page (from its `tidemark-session` line, when it has one), the general notes, the comments in document order, and one answer per question card (its `data-id`, the question, the choice or text and the comments on options).
 Each comment heading names its section when it has one; the body quotes the selected text or the first 120 characters of the element, and an element comment adds a CSS selector such as `main > table:nth-of-type(1) > tbody > tr:nth-of-type(3) > td:nth-of-type(1)`.
 The selector is written against the page source as the browser parses it (so a table row path includes `tbody`), with the wrappers and controls added by `report.js` left out; an element with an id is addressed by it, as in `h3#smaller-lessons`.
 
@@ -262,8 +268,8 @@ Tab stays inside the dialog, page shortcuts are off while it is open, and it nev
 The single keys work only while no text box has focus, so typing and Vim keys never trigger them; they ignore Cmd, Ctrl and Alt combinations.
 Single keys sidestep the browser's own Cmd+Shift shortcuts on macOS, such as Cmd+Shift+N for an incognito window in Chrome.
 
-- `n`: open the panel with the cursor in General notes.
-- `c`: open or close the panel.
+- `n`: open the General notes dialog with the cursor at the end of the notes.
+- `c`: open or close the panel of questions and comments.
 - `/`: focus the search.
 - `?`: list every shortcut in a dialog; `?` or Esc closes it.
 - `]` and `[`: jump to the next or previous change since the last read (`]d` and `[d` with Vim keys on).
@@ -271,11 +277,9 @@ Single keys sidestep the browser's own Cmd+Shift shortcuts on macOS, such as Cmd
 - Cmd+Shift+M: comment on the selected text.
 - Cmd+Shift+E: start or leave pick mode.
 - Cmd+Shift+X: export comments, answers and notes as Markdown to the clipboard (a download when the clipboard is blocked).
-- Cmd+Enter: save a comment, or leave the general notes or an answer box.
+- Cmd+Enter: save a comment, close the General notes dialog, or leave an answer box.
 - Ctrl+S: save a comment.
-- Esc: leave pick mode, the search, a comment box or the panel; close the outline, a figure or a change note.
-
-The panel lists no shortcuts itself: its Shortcuts link, next to Vim keys, opens the same list as `?`.
+- Esc: leave pick mode, the search, a comment box, the General notes dialog or the panel; close the outline, a figure or a change note.
 
 Every page command sits in one command list in `report.js`, with an id, a name, its keys (none for most), when it can run and what it does.
 The keys above run through that list and the `?` dialog is built from it in the list's order (a command's `order`; `]` and `[` share one row, Ctrl+S has its own through `keyHelp`, and the Alt+click row for the section chevrons sits before `] [`), so a new key shows up there without a second edit.
@@ -302,11 +306,11 @@ Cmd+K while focus is in the app, outside the page, opens the page's palette as w
 A small Vim mode works in the comment box, the general notes and the answer boxes of question cards (free text, Other and the comments on options).
 It is on by default with a mouse or trackpad and off by default on a touch screen (`pointer: coarse`).
 With `vim_default = false` in the config, `tidemark new` and `tidemark lesson new` write `data-vim-default="off"` on the `<html>` element, which turns the default off on every device.
-The Vim keys item of the More menu, ticked while on, and the Vim keys checkbox in the panel switch it; both show the same setting, which the browser remembers for every page and which wins over the default.
+The Vim keys item of the More menu, ticked while on, switches it; the browser remembers the setting for every page, and it wins over the default.
 A comment box opens in insert mode, Esc switches to normal mode, and a tag on the line below the text box shows the mode.
 A box that regains focus always starts in insert mode, so letters typed into a box left in normal mode never run as commands (IME input such as Hangul bypasses the key handler and would otherwise mix with them).
 Normal mode knows `h j k l`, `w b e`, `0 ^ $`, `gg G`, `i a I A o O`, `x`, `dd dw cw D C`, `u` (one level) and `p` (the last deletion).
-Cmd+Enter works in either mode: it saves a comment (as does Ctrl+S), and in the general notes or an answer box it switches to normal mode and leaves the box.
+Cmd+Enter works in either mode: it saves a comment (as does Ctrl+S), closes the General notes dialog, and in an answer box it switches to normal mode and leaves the box.
 In an answer box the mode tag shows only while the box has focus, and Esc in normal mode (or any Esc with Vim keys off) leaves the box, so the single keys work again.
 Esc in normal mode closes the comment box only when its text is unchanged; otherwise the hint asks for Cmd+Enter, Ctrl+S or Cancel.
 
