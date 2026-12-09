@@ -49,6 +49,10 @@ var TidemarkSW = (function () {
   var MEDIA = /\.(mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|flac)$/i
   var NETWORK = { kind: 'network' }
 
+  function isRound(u) {
+    return /(^|&)round=/.test(u.search.slice(1))
+  }
+
   /* r: {url, method, range (a Range header), mode, cache (the request's cache mode), live (an X-Tidemark-Live
      header)}; scope: the registration's scope. */
   function strategy(r, scope) {
@@ -61,6 +65,7 @@ var TidemarkSW = (function () {
       return NETWORK
     }
     if (u.origin !== s.origin || u.pathname.indexOf(s.pathname) !== 0) return NETWORK
+    if (isRound(u)) return NETWORK // an earlier round of a page (<page>?round=N): the server's copy, never cached
     var rel = u.pathname.slice(s.pathname.length)
     var key = u.origin + u.pathname + u.search
     var fresh = r.cache === 'no-cache' || r.cache === 'reload' || r.cache === 'no-store'
@@ -149,7 +154,7 @@ var TidemarkSW = (function () {
     return keep
   }
 
-  return { VERSION: VERSION, CACHES: CACHES, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, pageBody: pageBody, liveAssets: liveAssets }
+  return { VERSION: VERSION, CACHES: CACHES, isRound: isRound, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, pageBody: pageBody, liveAssets: liveAssets }
 })()
 
 if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' && self.registration) {
@@ -184,7 +189,12 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     function lookup(s) {
       return caches.open(s.cache).then(function (c) {
         return c.match(s.key).then(function (hit) {
-          return hit || (s.cache === SW.CACHES.pages ? c.match(s.key, { ignoreSearch: true }) : undefined)
+          if (hit || s.cache !== SW.CACHES.pages) return hit
+          // the page under another query, never an earlier round of it (an older worker may have cached one)
+          return c.keys(s.key, { ignoreSearch: true }).then(function (keys) {
+            var other = keys.filter(function (k) { return !SW.isRound(new URL(k.url)) })[0]
+            return other ? c.match(other) : undefined
+          })
         })
       })
     }

@@ -172,13 +172,16 @@ function worker(files) {
     }
   }
   const urlOf = (k) => (typeof k === 'string' ? k : k.url)
+  const bare = (u) => u.split('?')[0]
+  // Cache.match and Cache.keys as browsers answer them, ignoreSearch included
+  const hits = (m, k, o) => [...m.keys()].filter((u) => (o && o.ignoreSearch ? bare(u) === bare(urlOf(k)) : u === urlOf(k)))
   const cache = (name) => {
     if (!stores.has(name)) stores.set(name, new Map())
     const m = stores.get(name)
     return {
-      match: async (k) => m.get(urlOf(k)),
+      match: async (k, o) => m.get(hits(m, k, o)[0]),
       put: async (k, r) => { m.set(urlOf(k), r) },
-      keys: async () => [...m.keys()].map((url) => ({ url })),
+      keys: async (k, o) => (k === undefined ? [...m.keys()] : hits(m, k, o)).map((url) => ({ url })),
       delete: async (k) => m.delete(urlOf(k)),
     }
   }
@@ -190,7 +193,8 @@ function worker(files) {
   }
   const w = { down: false, slow: false, inFlight: 0, maxInFlight: 0 }
   const fetch = async (u, init = {}) => {
-    const rel = new URL(urlOf(u)).pathname.slice(1)
+    const url = new URL(urlOf(u))
+    const rel = url.search && url.pathname.slice(1) + url.search in files ? url.pathname.slice(1) + url.search : url.pathname.slice(1)
     const inm = (init.headers || {})['If-None-Match'] || null
     if (w.down) throw new TypeError('Failed to fetch')
     fetched.push([rel, inm])
@@ -495,4 +499,31 @@ test('Download and auto save the template scripts a served page loads, agent-sen
 test('a live reload fetch (X-Tidemark-Live) of a page always goes to the network', () => {
   assert.equal(SW.strategy(req('documents/a/page.html', { cache: 'no-store', live: true }), SCOPE).kind, 'network')
   assert.equal(SW.strategy(req('documents/a/page.html', { cache: 'no-store' }), SCOPE).kind, 'network-first')
+})
+
+// An earlier round of a page (<page>?round=N) is a page of its own: the server's copy, never the live page's, and
+// never cached, so the live page never gets it either.
+test('an earlier round goes to the network and is not cached', () => {
+  const s = SW.strategy({ url: SCOPE + 'documents/a/page.html?round=2', method: 'GET', mode: 'navigate', cache: 'default' }, SCOPE)
+  assert.equal(s.kind, 'network')
+  assert.equal(SW.strategy({ url: SCOPE + 'p/doc-1?round=1', method: 'GET', mode: 'navigate', cache: 'default' }, SCOPE).kind, 'network')
+})
+
+test('an earlier round is served from the server although the live page is cached', async () => {
+  const w = worker({ 'documents/a/page.html': 'live', 'documents/a/page.html?round=1': 'round 1' })
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/page.html', 'live', '"new"')
+  const r = await w.request(SCOPE + 'documents/a/page.html?round=1', { mode: 'navigate', cache: 'default' })
+  assert.equal(await r.text(), 'round 1')
+  assert.deepEqual(await w.keys(SW.CACHES.pages), [SCOPE + 'documents/a/page.html'])
+})
+
+test('the live page never gets a cached earlier round', async () => {
+  const w = worker({ 'documents/a/page.html': 'live' })
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/page.html?round=1', 'round 1', '"r1"') // by an older worker
+  w.down = true
+  const r = await w.request(SCOPE + 'documents/a/page.html', { mode: 'navigate', cache: 'default' })
+  assert.notEqual(await r.text(), 'round 1')
+  w.down = false
+  const fresh = await w.request(SCOPE + 'documents/a/page.html', { mode: 'navigate', cache: 'default' })
+  assert.equal(await fresh.text(), 'live')
 })
