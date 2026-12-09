@@ -572,18 +572,16 @@ def cmd_items(cfg: Config, args) -> None:
 
 def page_rounds(cfg: Config, real: Path) -> tuple[str, list[dict]]:
     """A page's server link and its rounds, newest first (server/rounds.py: what each Send to agent sent): from the
-    server, else from the data folder on this machine. ValueError: a page the server does not serve or that has no
-    id of its own (keyed by its URL, it keeps no rounds)."""
+    server, else from the data folder on this machine. A page without a data-doc-id of its own keeps them under its
+    URL, as Send to agent keys it. ValueError: a page the server does not serve."""
     from .server import rounds
-    from .server.reports import review_id
+    from .server.reports import review_id, review_key
     lessons = cfg.lessons_dir.expanduser().resolve() if cfg.lessons_dir else None
     if lessons is not None and real.name == "index.html" and real.parent.parent == lessons:
         key, url = f"tutor:{real.parent.name}", f"{cfg.base_url}/lessons/{quote(real.parent.name)}/"
     else:
         url = page_url(cfg, real)
-        key = page_id(real)
-    if not rounds.eligible(key):
-        raise ValueError(f"{real} has no data-doc-id of its own, so Send to agent keeps no rounds of it")
+        key = review_key(page_id(real), url[len(cfg.base_url):])
     rid = review_id(key)
     try:
         with urllib.request.urlopen(f"{cfg.base_url}/api/rounds?page={rid}", timeout=4) as r:

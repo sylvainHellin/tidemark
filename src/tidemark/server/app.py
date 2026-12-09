@@ -353,12 +353,12 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(text.encode("utf-8"), "text/html; charset=utf-8", headers={"X-Tidemark-Revision": rev})
 
     def _rounds_id(self, real: Path) -> str | None:
-        """The id a page's rounds are kept under (rounds.py), as Send to agent names it; None for a page keyed by its
-        URL, which keeps none."""
+        """The id a page's rounds are kept under (rounds.py), as Send to agent names it (a page without a data-doc-id
+        of its own is keyed by its URL); None for a page the server lists under no key."""
         slug = self._lesson_slug(real)
         key = library.tutor_key(slug) if slug else next(
             (e["key"] for e in self.index.all_entries() if e["file"] == real), None)
-        return review_id(key) if rounds.eligible(key) else None
+        return review_id(key) if key else None
 
     def _round_page(self, real: Path, rewrite: bool, n: str):
         rid = self._rounds_id(real)
@@ -441,8 +441,7 @@ class Handler(BaseHTTPRequestHandler):
             boot = {"api": "/api/", "path": f"reviews/{r['id']}", "lesson": False, "shared": r["shared"], "state": state}
         if send is not None:
             boot["send"] = send
-            if rounds.eligible(key):  # what Rounds.page() gets: where the page's rounds are listed
-                boot["rounds"] = {"api": "/api/", "page": send_id}
+            boot["rounds"] = {"api": "/api/", "page": send_id}  # what Rounds.page() gets: where its rounds are listed
         return boot
 
     def _page_real(self, url: str) -> Path | None:

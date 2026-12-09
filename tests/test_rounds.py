@@ -108,15 +108,25 @@ class RoundHistory(unittest.TestCase):
         self.assertEqual(self.rounds(), {"page": ts.RID, "count": 0, "rounds": []})
         self.assertFalse(self.store().exists())
 
-    def test_a_page_without_its_own_id_keeps_no_round(self):
-        # keyed by its URL, as for permanent links: a move would lose the history, so there is none
+    def test_a_page_without_its_own_id_keeps_rounds_under_its_url_id(self):
+        # keyed by its URL, as its review and its sends are: the browser and `tidemark rounds` find them there
         self.page_file.write_text(ts.page("report-slug", ts.S_NEW))
         self.index.scan()
         rid = reports.review_id(URL)
         self.listen(ts.S_NEW)
         self.assertEqual(self.send("send-0001", rid=rid)[1]["route"], "live")
-        self.assertEqual(self.rounds(rid)["count"], 0)
-        self.assertNotIn("rounds.js", self.req("GET", URL)[1])
+        body = self.rounds(rid)
+        self.assertEqual((body["count"], body["rounds"][0]["sends"]), (1, ["send-0001"]))
+        m = re.search(r"<script>Rounds\.page\((.*?)\);</script>", self.req("GET", URL)[1])
+        self.assertEqual(json.loads(m.group(1)) if m else None, {"api": "/api/", "page": rid})
+        status, text = self.req("GET", f"{URL}?round=1")
+        self.assertEqual(status, 200)
+        self.assertIn("Round 1 of 1", text)
+        lines = self.cli(str(self.page_file)).splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("1  ") and lines[0].endswith(f"{self.base}{URL}?round=1"), lines)
+        stored = json.loads((self.store(rid) / "rounds.json").read_text())
+        self.assertEqual((stored["key"], stored["doc_id"]), (URL, None))
 
     def test_a_tutor_lesson_keeps_rounds(self):
         slug = "2026-01-02_round-lesson"

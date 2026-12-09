@@ -1,7 +1,7 @@
 /* Round history: the Earlier rounds item of the More menu. At each Send to agent the server keeps a copy of the page
    file and the export it sent (a round, server/rounds.py); this item lists them and links to each one, which the
    server shows read-only at <page url>?round=N. The server puts this script and Rounds.page({api, page}) into the
-   head of a page with an id of its own (after agent-send.js, before report.js); a page opened as a file never loads it.
+   head of every page Send to agent serves (after agent-send.js, before report.js); a page opened as a file never loads it.
      Rounds.page(o)          boot: o.api (the API root), o.page (the page's id, as in POST /api/send)
      Rounds.rows(list)       pure: the dialog's rows from GET /api/rounds?page= (newest first): {n, href, label, meta,
                              exportHref}; the first is the latest

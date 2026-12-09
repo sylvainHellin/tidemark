@@ -9,9 +9,9 @@ and the export it sent. One page's rounds stay together, under the same id as it
     _data/rounds/<rid>/exports/<n>.md       the export of round n
 
 Each send is a round of its own, numbered and timed, even when it sends the same bytes and export as the one before;
-rounds of the same bytes share one copy. A send stored again under the same id keeps its one round. Only pages with an
-id of their own keep rounds (a data-doc-id fit for a permanent link, or a tutor lesson): a page keyed by its URL would
-lose its history when it moves, as it has no permanent link either.
+rounds of the same bytes share one copy. A send stored again under the same id keeps its one round. Every page Send to
+agent takes keeps rounds under the id its sends use: a page without a data-doc-id of its own is keyed by its URL, so
+its rounds stay with that URL and a move starts a new history.
 """
 
 from __future__ import annotations
@@ -31,11 +31,6 @@ RID_RE = re.compile(r"^r[0-9a-f]{16}$")
 ROUND_RE = re.compile(r"^[1-9][0-9]{0,5}$")
 
 _lock = threading.Lock()
-
-
-def eligible(key: str | None) -> bool:
-    """Whether a page with this review key keeps rounds."""
-    return bool(key) and (key.startswith("tutor:") or page_id_ok(key))
 
 
 def root(data_dir: Path | None = None) -> Path:
@@ -66,7 +61,7 @@ def record(rec: dict, md: str, data_dir: Path | None = None) -> dict | None:
     round, or None when the page keeps none or its file is gone."""
     d = _dir(rec.get("page"), data_dir)
     file = rec.get("file")
-    if d is None or not eligible(rec.get("key")) or not file:
+    if d is None or not rec.get("key") or not file:
         return None
     try:
         data = Path(file).read_bytes()
@@ -75,7 +70,8 @@ def record(rec: dict, md: str, data_dir: Path | None = None) -> dict | None:
     sha = hashlib.sha256(data).hexdigest()
     with _lock:
         index = _index(d) or {"page": rec["page"], "rounds": []}
-        index.update(key=rec["key"], doc_id=None if rec["key"].startswith("tutor:") else rec["key"])
+        key = rec["key"]
+        index.update(key=key, doc_id=key if not key.startswith("tutor:") and page_id_ok(key) else None)
         rounds = index["rounds"]
         known = next((r for r in rounds if rec["id"] in r.get("sends", ())), None)
         if known is not None:  # the same send stored again: its round already exists

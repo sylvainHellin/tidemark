@@ -583,7 +583,7 @@ def _send(rid: str, send_id: str, md: str, new: bool, force: bool = False) -> di
            "session": None, "state": "pending", "route": "", "where": "", "harness": "", "host": "", "agent": None,
            "error": None, "created": time.time(), "claimed_at": None, "started_at": None, "claimer": None,
            "markdown": str(SENDS / f"{send_id}.md")}
-    if rounds.eligible(item["key"]) and (file := _page_path(item)) is not None:
+    if (file := _page_path(item)) is not None:
         rec["file"] = str(file)  # its round copies the page file as it is when the send is stored
     if force:
         rec["force"] = True  # Resume anyway: a pi without the extension in the session's folder does not hold it back
