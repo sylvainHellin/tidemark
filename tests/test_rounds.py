@@ -3,6 +3,7 @@ the page's id in _data/rounds; GET /api/rounds lists them, <page url>?round=N sh
 lists them from the shell. Runs on the temporary home of test_send.py (fake pi sessions, Paseo and amp).
 
     uv run python -m unittest discover -s tests
+    uv run python -m unittest tests.test_rounds
 """
 
 from __future__ import annotations
@@ -12,13 +13,17 @@ import dataclasses
 import io
 import json
 import re
+import sys
 import time
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 from unittest import mock
 
-import test_send as ts
+# test_send.py, as `discover -s tests` imports it (the same module, not a second copy) and under -m unittest tests.x
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_send as ts  # noqa: E402
 from tidemark import cli, config
 from tidemark.server import library, reports
 
