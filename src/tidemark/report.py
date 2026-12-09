@@ -32,7 +32,8 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from .config import Config
-from .page import add_session, current_session, page_sessions, report_page
+from . import pagefile
+from .page import current_session, page_sessions, report_page, with_session
 from .server.reports import servable
 
 IS_MAC = platform.system() == "Darwin"
@@ -116,12 +117,13 @@ def cmd_session(cfg: Config, args) -> None:
         session = args.add or current_session()
         if not session:
             die("no session id: pass one to --add or set TIDEMARK_SESSION")
-        revised = add_session(page, session)
-        if revised == page and session not in page_sessions(page):
+        try:  # under the page's lock, as `tidemark page` writes
+            pagefile.rewrite(path, lambda data: with_session(data, session))
+            page = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            die(f"{path}: {getattr(e, 'strerror', None) or e}")
+        if session not in page_sessions(page):
             die(f"{path}: no <meta charset> line to put the session after")
-        if revised != page:
-            path.write_text(revised, encoding="utf-8")
-            page = revised
     for session in page_sessions(page):
         print(session)
 

@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -722,6 +725,66 @@ class Lock(WriteCase):
         self.assertIsInstance(result.get("err"), pagewrite.Refused)
         self.assertEqual(result["err"].code, 3)
         self.assertEqual(self.good.read_bytes(), before)
+
+
+HEADED = (b'<!DOCTYPE html>\n<html data-doc-id="t">\n<head>\n<meta charset="utf-8">\n<title>T</title>\n</head>\n'
+          b"<body><main><h2>A</h2><p>a</p></main></body></html>\n")
+
+
+class OtherWriters(WriteCase):
+    """tidemark's other writers of a page (Send's session line, the lesson tag, `session --add`) take the page's
+    lock too, so neither they nor a `page` write lose the other's change."""
+
+    def race(self, write) -> bytes:
+        """Run write() while this test holds the page's lock; meanwhile a first writer replaces the page by rename
+        with "<p>first writer</p>" and a date an hour back, then the lock is released. Returns the page's bytes."""
+        self.good.write_bytes(HEADED)
+        result = {}
+
+        def run():
+            try:
+                write()
+            except Exception as e:  # noqa: BLE001 - handed back to the test
+                result["err"] = e
+
+        with open(self.good, "rb") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            t = threading.Thread(target=run)
+            t.start()
+            t.join(0.5)
+            waited = t.is_alive()
+            tmp = self.tmp / "first-writer.tmp"
+            tmp.write_bytes(HEADED.replace(b"<p>a</p>", b"<p>first writer</p>"))
+            self.old = self.good.stat().st_mtime_ns - 3600 * 10**9
+            os.utime(tmp, ns=(self.old, self.old))
+            os.replace(tmp, self.good)
+        t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertNotIn("err", result)
+        self.assertTrue(waited, "the writer did not wait for the page lock")
+        data = self.good.read_bytes()
+        self.assertIn(b"<p>first writer</p>", data)
+        return data
+
+    def test_send_adds_its_session_under_the_lock_and_keeps_the_date(self):
+        from tidemark.server import agents
+        with mock.patch.object(agents.library, "_pages", None):
+            data = self.race(lambda: agents._add_page_session("no-such-send", "pi-session-1", self.good))
+        self.assertIn(b'<meta name="tidemark-session" content="pi-session-1">', data)
+        self.assertEqual(self.good.stat().st_mtime_ns, self.old)
+
+    def test_the_lesson_tag_is_written_under_the_lock_and_keeps_the_date(self):
+        from tidemark.server import reports
+        data = self.race(lambda: reports.write_kind(self.good.resolve(), "lesson"))
+        self.assertIn(reports.KIND_META.encode(), data)
+        self.assertEqual(self.good.stat().st_mtime_ns, self.old)
+
+    def test_session_add_is_written_under_the_lock(self):
+        from tidemark import report
+        args = argparse.Namespace(path=str(self.good), add="pi-session-2")
+        with contextlib.redirect_stdout(io.StringIO()):
+            data = self.race(lambda: report.cmd_session(None, args))
+        self.assertIn(b'<meta name="tidemark-session" content="pi-session-2">', data)
 
 
 if __name__ == "__main__":

@@ -59,7 +59,8 @@ import time
 from pathlib import Path
 
 from ..config import PLACEHOLDER_RE, default_amp, default_paseo
-from ..page import add_session
+from .. import pagefile
+from ..page import with_session
 from . import library, rounds
 
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -926,16 +927,9 @@ def _record_session(send_id: str, agent: str, page: Path) -> None:
 def _add_page_session(send_id: str, session: str, page: Path) -> None:
     """Add a new agent's session to the page and to its send, keeping the file's date."""
     try:
-        text = page.read_text(encoding="utf-8")
-        revised = add_session(text, session)
-        if revised != text:
-            st = page.stat()
-            tmp = page.with_name(f".{page.name}.session.tmp")
-            tmp.write_text(revised, encoding="utf-8")
-            os.chmod(tmp, st.st_mode & 0o7777)
-            os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))  # the server's write is no revision: Sent stays
-            tmp.replace(page)
-    except OSError as e:
+        # under the page's lock, as `tidemark page` writes; the server's write is no revision: Sent stays
+        pagefile.rewrite(page, lambda data: with_session(data, session), keep_date=True)
+    except (OSError, UnicodeDecodeError) as e:
         print(f"tidemark serve: send {send_id}: could not add session {session} to {page}: {e}", file=sys.stderr,
               flush=True)
         return

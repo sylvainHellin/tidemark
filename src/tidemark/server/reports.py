@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote, unquote
 
+from .. import pagefile
 from ..page import page_sessions
 
 PAGE_EXT = {".html", ".htm"}
@@ -115,19 +116,14 @@ def set_kind(text: str, kind: str) -> str:
 
 def write_kind(real: Path, kind: str) -> bool:
     """Add or remove the marker in a page file, keeping its mode and date; False when it already has that kind.
-    ValueError when a lesson page has no head."""
-    raw = real.read_bytes()
-    text = raw.decode("utf-8", errors="surrogateescape")
-    if page_kind(text) == kind:
-        return False
-    new = set_kind(text, kind)
-    st = real.stat()
-    tmp = real.with_name(f".{real.name}.kind.tmp")
-    tmp.write_bytes(new.encode("utf-8", errors="surrogateescape"))
-    os.chmod(tmp, st.st_mode & 0o7777)
-    os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))  # the page keeps its date in the lists
-    tmp.replace(real)
-    return True
+    ValueError when a lesson page has no head. Written under the page's lock, as `tidemark page` writes."""
+    def change(raw: bytes) -> bytes | None:
+        text = raw.decode("utf-8", errors="surrogateescape")
+        if page_kind(text) == kind:
+            return None
+        return set_kind(text, kind).encode("utf-8", errors="surrogateescape")
+
+    return pagefile.rewrite(real, change, keep_date=True)  # the page keeps its date in the lists
 
 
 def inplace_slug(url: str) -> str:

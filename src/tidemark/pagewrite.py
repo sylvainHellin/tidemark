@@ -12,17 +12,16 @@ Exit codes: 0 written (or nothing to change), 1 the result has a fault `check` d
 from __future__ import annotations
 
 import bisect
-import contextlib
 import html
 import os
 import re
-import stat
 import sys
-import tempfile
 from collections import Counter
 from html.parser import attrfind_tolerant, tagfind_tolerant
 from pathlib import Path
 
+from .pagefile import locked as _locked
+from .pagefile import replace as _replace
 from .pagecli import (
     NOTOC_CLASSES,
     VOID,
@@ -253,43 +252,6 @@ def _new_faults(before: Page, after: Page) -> list[str]:
         else:
             out.append(f"line {after.line_of(at)}: {msg}{note}")
     return out
-
-
-# files
-
-@contextlib.contextmanager
-def _locked(path: Path):
-    """The page open and locked against other tidemark writes; a lock taken on a file a rename has since
-    replaced is dropped and taken again on the new one."""
-    import fcntl
-    while True:
-        with open(path, "rb") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
-            try:
-                same = os.fstat(f.fileno()).st_ino == os.stat(path).st_ino
-            except FileNotFoundError:
-                same = False
-            if same:
-                yield f
-                return
-
-
-def _replace(path: Path, data: bytes) -> None:
-    """Write data to a new private temporary file beside the page and rename it over the page, keeping the
-    page's mode."""
-    mode = stat.S_IMODE(path.stat().st_mode)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fchmod(f.fileno(), mode)
-            os.fsync(f.fileno())
-        os.replace(name, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(name)
-        raise
 
 
 # the write

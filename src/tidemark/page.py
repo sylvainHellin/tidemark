@@ -135,6 +135,14 @@ def add_session(page: str, session: str) -> str:
     return page[:end] + line + page[end:]
 
 
+def with_session(data: bytes, session: str) -> bytes | None:
+    """A page file's bytes with the session added as add_session adds it, read as Path.read_text reads (line ends
+    made \\n); None when the page already ends its list with it or has no place for the line."""
+    text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    revised = add_session(text, session)
+    return None if revised == text else revised.encode("utf-8")
+
+
 def report_page(title: str | None, slug: str, theme_css: Path, vim_default: bool, session: str | None = None) -> str:
     """A new report page linking the repo template by file:// URL."""
     page = (TEMPLATE_DIR / "report.html").read_text(encoding="utf-8")
