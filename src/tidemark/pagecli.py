@@ -69,6 +69,13 @@ CHROME_IDS = frozenset({
     "bn-prev", "bn-next", "bn-filter", "bn-chg", "bn-chg-tog", "bn-chg-n", "bn-chg-prev", "bn-chg-next",
     "bn-chg-read", "bn-pick", "bn-comments", "bn-comments-n", "bn-q-wrap", "bn-q-n", "bn-more-wrap", "bn-more",
     "bn-menu", "bn-send", "bn-export", "bn-clear", "bn-theme", "bn-vim", "bn-menu-app"})
+# report.js keeps its used ids in a plain object, so a name Object.prototype has counts as used ("Constructor"
+# becomes constructor-2); only the all-lowercase ones can be slugs, the rest are listed to match it exactly.
+JS_PROTO_NAMES = frozenset({
+    "constructor", "__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__",
+    "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf"})
+# Attributes a part's address comes from; the browser takes the first of a repeated one, this parser the last.
+KEY_ATTRS = ("id", "data-id", "data-item-id")
 TITLE_LEN = 60
 
 
@@ -91,6 +98,8 @@ class Node:
     close_start: int = -1  # start of the end tag, or of what closed the element implicitly
     end: int = -1         # just after the end tag
     children: list = field(default_factory=list)
+    self_closing: bool = False  # written <tag/>
+    repeated: tuple = ()  # KEY_ATTRS its start tag has more than once
 
     @property
     def classes(self) -> set[str]:
@@ -180,6 +189,9 @@ class _Tree(HTMLParser):
         parent = self.stack[-1]
         n = Node(tag, {k: ("" if v is None else v) for k, v in attrs}, at, self.getpos()[0], parent)
         n.open_end = at + len(self.get_starttag_text() or "")
+        n.self_closing = self_closing
+        names = [k for k, _ in attrs]
+        n.repeated = tuple(a for a in KEY_ATTRS if names.count(a) > 1)
         parent.children.append(n)
         self.nodes.append(n)
         if self_closing or tag in VOID:
@@ -308,7 +320,7 @@ class Page:
 
     def _parts(self) -> list[Part]:
         heads = self._headings()
-        used = {n.attrs["id"] for n in self.nodes if "id" in n.attrs} | CHROME_IDS
+        used = {n.attrs["id"] for n in self.nodes if "id" in n.attrs} | CHROME_IDS | JS_PROTO_NAMES
         if self.main is not None and not self.main.attrs.get("id"):
             used.add("content")
         ids = {}
@@ -429,7 +441,12 @@ class Page:
 
     # check
     def problems(self) -> list[str]:
-        out: list[tuple[int, str]] = []
+        return [f"line {self.line_of(at)}: {msg}{note}" for at, msg, note in self.faults()]
+
+    def faults(self) -> list[tuple[int, str, str]]:
+        """What check reports, as (offset, message, note): the note only points elsewhere on the page, so two
+        faults with the same message are the same fault wherever they sit."""
+        out: list[tuple[int, str] | tuple[int, str, str]] = []
         html_el = next((n for n in self.nodes if n.tag == "html"), None)
         if html_el is None:
             out.append((0, "no <html> element"))
@@ -445,7 +462,7 @@ class Page:
                 if v is None:
                     continue
                 if v in seen:
-                    out.append((n.start, f'duplicate {attr} "{v}" (first on line {seen[v].line})'))
+                    out.append((n.start, f'duplicate {attr} "{v}"', f" (first on line {seen[v].line})"))
                 else:
                     seen[v] = n
         if self.main is None:
@@ -471,7 +488,7 @@ class Page:
                 if not any(li.tag == "li" for c in lists for li in c.children):
                     out.append((n.start, f"{name} ({kind}) has no ul or ol of options with li"))
         out.sort(key=lambda x: x[0])
-        return [f"line {self.line_of(at)}: {msg}" for at, msg in out]
+        return [(f[0], f[1], f[2] if len(f) > 2 else "") for f in out]
 
 
 def read_page(path) -> Page:

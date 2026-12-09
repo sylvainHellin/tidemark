@@ -5,19 +5,25 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
+import json
 import os
+import re
+import shutil
 import stat
 import subprocess
 import sys
+import threading
 import unittest
+from unittest import mock
 
 try:
     import test_page_cli as base
 except ImportError:  # run as tests.test_page_write
     from tests import test_page_cli as base
 
-from tidemark import pagecli
+from tidemark import TEMPLATE_DIR, pagecli, pagewrite
 
 GOOD_B, CRLF, between = base.GOOD_B, base.CRLF, base.between
 
@@ -381,6 +387,341 @@ class CrlfMultibyte(WriteCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.crlf.read_bytes(), once(want, card2, b""))
         self.assertEqual(pagecli.read_page(self.crlf).problems(), [])
+
+
+class PageCase(WriteCase):
+    """Writes on a small page of its own, given as the body of its <main>."""
+
+    def use_page(self, body: str):
+        self.good.write_bytes(base.wrap(body))
+        return self.good
+
+
+class EmptyContent(WriteCase):
+    def cli(self, *argv, stdin=None, input=None):
+        return subprocess.run([sys.executable, "-m", "tidemark.cli", "page", *argv], stdin=stdin, input=input,
+                              capture_output=True, env=dict(os.environ), check=False)
+
+    def test_set_with_nothing_on_stdin_deletes_nothing(self):
+        before = self.snapshot()
+        argv = ("set", str(self.good), "item:exp-ocr", "--if-hash", xhash(ITEM))
+        for res in (self.cli(*argv, stdin=subprocess.DEVNULL), self.cli(*argv, input=b""),
+                    self.cli(*argv, input=b" \n\t\n")):
+            self.assertEqual(res.returncode, 2, res)
+            self.assertIn(b"delete", res.stderr)
+            self.assertUnchanged(before)
+
+    def test_set_and_insert_with_an_empty_file_are_refused(self):
+        before = self.snapshot()
+        for data in (b"", b"\n  \n"):
+            code, out = self.run_cli("page", "set", str(self.good), "q:venue", "--if-hash", xhash(CARD_VENUE),
+                                     "--file", self.content(data))
+            self.assertEqual(code, 2, out)
+            code, out = self.run_cli("page", "insert", "--after", "q:venue", str(self.good),
+                                     "--file", self.content(data))
+            self.assertEqual(code, 2, out)
+            self.assertUnchanged(before)
+
+
+class AddressStability(PageCase):
+    """No write moves the address of a part it did not touch, nor lets a saved address and hash name another part."""
+
+    def addresses(self):
+        return [(p.address, p.derived) for p in self.reread().parts]
+
+    def test_inserting_a_same_named_section_keeps_the_old_one_at_its_address(self):
+        self.use_page("<h2>A</h2><p>a</p><h2>Notes</h2><p>old</p>")
+        code, out = self.run_cli("page", "insert", "--into", "sec:a", "--last", str(self.good),
+                                 "--file", self.content("<h2>Notes</h2><p>new</p>"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.good.read_bytes(), base.wrap(
+            '<h2 id="a">A</h2><p>a</p><h2 id="notes-2">Notes</h2><p>new</p><h2 id="notes">Notes</h2><p>old</p>'))
+        self.assertEqual(self.get("sec:notes"), b'<h2 id="notes">Notes</h2><p>old</p>')
+        self.assertIn(f"sec:notes-2 {xhash(b'<h2 id=\"notes-2\">Notes</h2><p>new</p>')}", out)
+        self.assertIn(f"sec:notes {xhash(b'<h2 id=\"notes\">Notes</h2><p>old</p>')}", out)
+
+    def test_deleting_one_of_two_same_named_sections_keeps_the_other_at_its_address(self):
+        self.use_page("<h2>Notes</h2><p>1</p><h2>Notes</h2><p>2</p>")
+        code, out = self.run_cli("page", "delete", str(self.good), "sec:notes", "--if-hash",
+                                 xhash(b"<h2>Notes</h2><p>1</p>"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.good.read_bytes(), base.wrap('<h2 id="notes-2">Notes</h2><p>2</p>'))
+        self.assertEqual(self.addresses(), [("sec:notes-2", False)])
+
+    def test_a_saved_address_and_hash_never_edit_another_wrapper(self):
+        rep = "<h2>Repeat</h2><p>same</p>"
+        self.use_page(f'<div data-w="A">{rep}</div><div data-w="B">{rep}</div><div data-w="C">{rep}</div>')
+        h = self.h("sec:repeat-2")
+        self.assertEqual(h, self.h("sec:repeat"))  # identical bytes, identical hashes
+        code, out = self.run_cli("page", "delete", str(self.good), "sec:repeat", "--if-hash", h)
+        self.assertEqual(code, 0, out)
+        code, out = self.run_cli("page", "patch", str(self.good), "sec:repeat-2", "--if-hash", h,
+                                 "--old", "same", "--new", "edited")
+        self.assertEqual(code, 3, out)
+        data = self.good.read_bytes()
+        self.assertNotIn(b"edited", data)
+        self.assertIn(b'<div data-w="C"><h2 id="repeat-3">Repeat</h2><p>same</p></div>', data)
+
+    def test_a_move_keeps_the_addresses_of_the_sections_it_reorders(self):
+        self.use_page("<h2>A</h2><p>a</p><h3>X</h3><p>1</p><h2>B</h2><h3>X</h3><p>2</p>")
+        b = between(base.wrap("<h2>A</h2><p>a</p><h3>X</h3><p>1</p><h2>B</h2><h3>X</h3><p>2</p>"), b"<h2>B", b"</main>")
+        code, out = self.run_cli("page", "move", str(self.good), "sec:b", "--before", "sec:a", "--if-hash", xhash(b))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.good.read_bytes(), base.wrap(
+            '<h2 id="b">B</h2><h3 id="x-2">X</h3><p>2</p><h2 id="a">A</h2><p>a</p><h3 id="x">X</h3><p>1</p>'))
+
+    def test_a_heading_with_two_id_attributes_is_never_stamped(self):
+        self.use_page('<h2 id="a" id="">A</h2><p>a</p>')
+        before = self.snapshot()
+        code, out = self.run_cli("page", "insert", "--into", "sec:a", "--last", str(self.good),
+                                 "--file", self.content("<p>b</p>"))
+        self.assertEqual(code, 2, out)
+        self.assertIn("id attribute", out)
+        self.assertUnchanged(before)
+
+    def test_content_with_a_repeated_id_attribute_is_refused(self):
+        before = self.snapshot()
+        for bad in ('<h2 id="x" id="y">X</h2>', '<div class="question" data-id="a" data-id="b" data-type="text">'
+                    '<p class="q-text">?</p></div>'):
+            code, out = self.run_cli("page", "insert", "--after", "sec:kept-id", str(self.good),
+                                     "--file", self.content(bad))
+            self.assertEqual(code, 2, (bad, out))
+            self.assertUnchanged(before)
+
+
+class IdStamping(PageCase):
+    def test_an_empty_or_valueless_id_is_replaced_not_doubled(self):
+        for head in ('<h2 id="">', "<h2 id>", "<h2 ID=''>", '<h2 class="x" id="" title="t">'):
+            self.use_page(f"{head}Venue</h2><p>v</p>")
+            code, out = self.run_cli("page", "insert", "--into", "sec:venue", "--last", str(self.good),
+                                     "--file", self.content("<p>w</p>"))
+            self.assertEqual(code, 0, (head, out))
+            data = self.good.read_bytes()
+            self.assertEqual(len(re.findall(rb"\sid\b", data, re.I)), 1, data)
+            self.assertIn(b'<h2 id="venue"', data.replace(b'<h2 class="x"', b"<h2"))
+            self.assertEqual(self.addresses(), [("sec:venue", False)])
+
+    def addresses(self):
+        return [(p.address, p.derived) for p in self.reread().parts]
+
+    def test_set_keeps_an_escaped_id_intact(self):
+        self.use_page('<h2 id="a&quot;b&amp;c">A</h2><p>a</p>')
+        code, out = self.run_cli("page", "set", str(self.good), 'sec:a"b&c', "--if-hash",
+                                 xhash(b'<h2 id="a&quot;b&amp;c">A</h2><p>a</p>'),
+                                 "--file", self.content("<h2>Renamed</h2><p>n</p>"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.good.read_bytes(), base.wrap('<h2 id="a&quot;b&amp;c">Renamed</h2><p>n</p>'))
+        self.assertEqual(self.addresses(), [('sec:a"b&c', False)])
+
+    def test_set_with_an_empty_id_in_the_new_heading_keeps_the_section_id(self):
+        code, out = self.run_cli("page", "set", str(self.good), "sec:kept-id", "--if-hash", xhash(KEPT),
+                                 "--file", self.content('<h2 id="">Plain</h2>\n'))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.good.read_bytes(), once(GOOD_B, KEPT, b'<h2 id="kept-id">Plain</h2>\n'))
+
+    def test_only_an_h2_or_h3_starts_a_section(self):
+        before = self.snapshot()
+        for new in ("<h1>Renamed</h1><p>x</p>", "<h4>Renamed</h4><p>x</p>",
+                    '<h2 class="bn-notoc">Renamed</h2><p>x</p>'):
+            code, out = self.run_cli("page", "set", str(self.good), "sec:kept-id", "--if-hash", xhash(KEPT),
+                                     "--file", self.content(new))
+            self.assertEqual(code, 2, (new, out))
+            self.assertUnchanged(before)
+
+    def test_a_write_that_leaves_no_part_says_written_not_unchanged(self):
+        card = '<div class="question" data-id="z" data-type="text"><p class="q-text">?</p></div>'
+        self.use_page(card)
+        code, out = self.run_cli("page", "set", str(self.good), "q:z", "--if-hash", xhash(card.encode()),
+                                 "--file", self.content("<p>plain</p>"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.good.read_bytes(), base.wrap("<p>plain</p>"))
+        self.assertNotIn("unchanged", out)
+        self.assertIn("written", out)
+
+
+def report_js_slugs(seed: list[str], texts: list[str]) -> list[str]:
+    """The ids report.js's slug() gives these heading texts in turn, with seed already in use."""
+    src = (TEMPLATE_DIR / "report.js").read_text(encoding="utf-8")
+    m = re.search(r"\n([ \t]*)function slug\(s\) \{.*?\n\1\}", src, re.S)
+    js = (f"var used = {{}};\n{json.dumps(seed)}.forEach(function (i) {{ used[i] = true; }});\n{m.group(0)}\n"
+          f"process.stdout.write(JSON.stringify({json.dumps(texts)}.map(slug)));")
+    res = subprocess.run(["node", "-e", js], capture_output=True, check=True, text=True)
+    return json.loads(res.stdout)
+
+
+class ReportJsParity(PageCase):
+    HEADS = ["Constructor", "constructor", "Top", "Notes", "Notes", "valueOf", "Ça va", "hasOwnProperty",
+             "__proto__", "", "toString", "Constructor 2"]
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_derived_ids_are_the_ones_report_js_gives(self):
+        body = '<h2 id="notes-2">Kept</h2>' + "".join(f"<h2>{t}</h2><p>x</p>" for t in self.HEADS)
+        page = pagecli.page_from(self.good, base.wrap(body))
+        derived = [p.key for p in page.parts if p.kind == "sec" and p.derived]
+        seed = sorted(pagecli.CHROME_IDS) + ["content", "notes-2"]
+        self.assertEqual(derived, report_js_slugs(seed, self.HEADS))
+        self.assertEqual(derived[:2], ["constructor-2", "constructor-3"])
+
+    def test_a_constructor_heading_is_stamped_as_the_browser_names_it(self):
+        self.use_page("<h2>Constructor</h2><p>c</p>")
+        code, out = self.run_cli("page", "insert", "--into", "sec:constructor-2", "--last", str(self.good),
+                                 "--file", self.content("<p>d</p>"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.good.read_bytes(), base.wrap('<h2 id="constructor-2">Constructor</h2><p>c</p><p>d</p>'))
+
+
+class ContentHazards(PageCase):
+    """Content that would hide or alter the rest of the page in the browser is refused."""
+
+    BAD = ["<style>main{display:none}</style>", "<style/>", "<script>alert(1)</script>", "<script/>",
+           "<div/>", "<textarea/>", "<p/>", '<link rel="stylesheet" href="x.css">',
+           '<meta http-equiv="refresh" content="0;url=http://x">', '<base href="http://x/">',
+           "<noscript><h2>Hidden</h2></noscript>", "<plaintext></plaintext>", "<title>T</title>",
+           '<iframe src="x"></iframe>', "<xmp>x</xmp>", "<noembed>x</noembed>", "<main>x</main>",
+           "<body><p>x</p></body>", "<svg><style>main{display:none}</style></svg>",
+           "<svg><script>alert(1)</script></svg>"]
+
+    def test_hazardous_elements_are_refused_and_the_page_kept(self):
+        before = self.snapshot()
+        for bad in self.BAD:
+            code, out = self.run_cli("page", "insert", "--into", "sec:kept-id", "--first", str(self.good),
+                                     "--file", self.content(bad))
+            self.assertEqual(code, 2, (bad, out))
+            self.assertUnchanged(before)
+            code, out = self.run_cli("page", "set", str(self.good), "item:exp-ocr", "--if-hash", xhash(ITEM),
+                                     "--file", self.content(ITEM.replace(b"</section>", bad.encode() + b"</section>")))
+            self.assertEqual(code, 2, (bad, out))
+            self.assertUnchanged(before)
+        code, out = self.run_cli("page", "patch", str(self.good), "q:venue", "--if-hash", xhash(CARD_VENUE),
+                                 "--old", "Hall B", "--new", "Hall B<style/>")
+        self.assertEqual(code, 2, out)
+        self.assertUnchanged(before)
+
+    def test_svg_math_and_void_elements_may_close_themselves(self):
+        for ok in ('<svg viewBox="0 0 1 1"><path d="M0 0"/><circle r="1"/></svg>', "<p>a<br/>b</p>",
+                   '<img src="x.png" alt=""/>', "<math><mi>x</mi><mspace/></math>"):
+            code, out = self.run_cli("page", "insert", "--into", "sec:kept-id", "--last", str(self.good),
+                                     "--file", self.content(ok))
+            self.assertEqual(code, 0, (ok, out))
+
+    def test_a_part_may_keep_an_element_it_already_has(self):
+        self.use_page('<h2 id="f">F</h2><svg><style>.a{fill:red}</style><rect class="a"/></svg><p>x</p>')
+        sec = b'<h2 id="f">F</h2><svg><style>.a{fill:red}</style><rect class="a"/></svg><p>x</p>'
+        code, out = self.run_cli("page", "patch", str(self.good), "sec:f", "--if-hash", xhash(sec),
+                                 "--old", "<p>x</p>", "--new", "<p>y</p>")
+        self.assertEqual(code, 0, out)
+
+
+class FaultKeys(PageCase):
+    def test_a_new_duplicate_whose_value_reads_like_a_line_number_is_caught(self):
+        sec = ('<h2 id="s">S</h2><p data-id="agenda line 2">a</p><p data-id="agenda line 2">b</p>'
+               '<p data-id="agenda line 3">c</p>')
+        self.use_page(sec)
+        before = self.snapshot()
+        code, out = self.run_cli("page", "patch", str(self.good), "sec:s", "--if-hash", xhash(sec.encode()),
+                                 "--old", 'data-id="agenda line 2">b', "--new", 'data-id="agenda line 3">b')
+        self.assertEqual(code, 1, out)
+        self.assertIn('duplicate data-id "agenda line 3"', out)
+        self.assertUnchanged(before)
+
+
+class Symlinked(WriteCase):
+    def test_a_write_through_a_symlink_changes_the_target_and_keeps_the_link(self):
+        alias = self.tmp / "alias.html"
+        alias.symlink_to(self.good)
+        code, out = self.run_cli("page", "insert", "--after", "sec:kept-id", str(alias),
+                                 "--file", self.content("<p>P</p>\n"))
+        self.assertEqual(code, 0, out)
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(alias.resolve(), self.good.resolve())
+        self.assertEqual(self.good.read_bytes(), once(GOOD_B, KEPT, KEPT + b"<p>P</p>\n"))
+
+
+class TempFile(WriteCase):
+    def test_a_file_planted_at_a_guessable_temp_name_is_left_alone(self):
+        victim = self.tmp / "victim"
+        victim.write_bytes(b"secret")
+        plant = self.tmp / f".good.html.{os.getpid()}.tmp"
+        plant.symlink_to(victim)
+        code, out = self.run_cli("page", "delete", str(self.good), "item:exp-ocr", "--if-hash", xhash(ITEM))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(victim.read_bytes(), b"secret")
+        self.assertFalse(self.good.is_symlink())
+        self.assertTrue(plant.is_symlink())
+        self.assertEqual(self.good.read_bytes(), stamp(once(GOOD_B, ITEM, b""), RESULTS_2, "results-2"))
+
+    def test_the_temp_file_of_a_private_page_is_never_readable_by_others(self):
+        os.chmod(self.good, 0o600)
+        modes, real = [], os.fsync
+
+        def spy(fd):
+            modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+            return real(fd)
+
+        umask = os.umask(0o022)
+        try:
+            with mock.patch.object(os, "fsync", spy):
+                code, out = self.run_cli("page", "delete", str(self.good), "item:exp-ocr", "--if-hash", xhash(ITEM))
+        finally:
+            os.umask(umask)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(modes)
+        self.assertEqual([m & 0o077 for m in modes], [0] * len(modes))
+        self.assertEqual(stat.S_IMODE(self.good.stat().st_mode), 0o600)
+
+
+class Lock(WriteCase):
+    """A second writer waits for the first and then works on the page the first one wrote."""
+
+    def race(self, other: bytes, **kw):
+        """Run write(**kw) while this test holds the page's lock; once it waits on the old file, replace the page
+        with other by rename, as a writer finishing first does, and release. Returns write's result or error."""
+        real = fcntl.flock
+        waiting = threading.Event()
+        result = {}
+
+        def spy(f, op):
+            if op == fcntl.LOCK_EX:
+                waiting.set()
+            return real(f, op)
+
+        def run():
+            try:
+                result["out"] = pagewrite.write(self.good, **kw)
+            except Exception as e:  # noqa: BLE001 - handed back to the test
+                result["err"] = e
+
+        with open(self.good, "rb") as held:
+            real(held, fcntl.LOCK_EX)
+            with mock.patch.object(fcntl, "flock", spy):
+                t = threading.Thread(target=run)
+                t.start()
+                self.assertTrue(waiting.wait(5), "the writer never asked for the lock")
+                t.join(0.3)
+                self.assertTrue(t.is_alive(), "the writer did not wait for the lock")
+                tmp = self.tmp / "first-writer.tmp"
+                tmp.write_bytes(other)
+                os.replace(tmp, self.good)
+        t.join(10)
+        self.assertFalse(t.is_alive())
+        return result
+
+    def test_distinct_edits_of_two_writers_both_survive(self):
+        other = once(GOOD_B, KEPT, KEPT + b"<p>first writer</p>\n")
+        result = self.race(other, op="insert", anchor="q:venue", where="before", content=Insert.CARD + b"\n")
+        self.assertNotIn("err", result)
+        data = self.good.read_bytes()
+        self.assertIn(b"<p>first writer</p>", data)
+        self.assertIn(Insert.CARD, data)
+
+    def test_a_competing_edit_with_the_old_hash_is_refused(self):
+        other = once(GOOD_B, b"Hall B", b"Hall D")
+        before = other
+        result = self.race(other, op="set", target="q:venue", if_hash=xhash(CARD_VENUE),
+                           content=CARD_VENUE.replace(b"Hall B", b"Hall C"))
+        self.assertIsInstance(result.get("err"), pagewrite.Refused)
+        self.assertEqual(result["err"].code, 3)
+        self.assertEqual(self.good.read_bytes(), before)
 
 
 if __name__ == "__main__":
