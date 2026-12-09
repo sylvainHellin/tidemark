@@ -9,7 +9,41 @@ import vm from 'node:vm'
 const SRC = readFileSync(new URL('../template/review-sync.js', import.meta.url), 'utf8')
 const URL_ = '/documents/a/page.html'
 
-function browser({ protocol = 'https:', hook = true, status = 200, eventSource = true, hidden = false } = {}) {
+// A navigator.locks of one origin, shared by several pages: exclusive locks granted first come, first served
+// (ifAvailable answers null when the lock is held or has a line; an aborted signal withdraws a waiting request).
+function lockManager() {
+  const held = new Set()
+  const lines = new Map()
+  function grant(name) {
+    const line = lines.get(name) || []
+    if (held.has(name) || !line.length) return
+    const r = line.shift()
+    held.add(name)
+    if (r.signal) r.signal.removeEventListener('abort', r.onAbort)
+    Promise.resolve().then(() => r.cb({ name }))
+      .then((v) => { held.delete(name); r.resolve(v); grant(name) }, (e) => { held.delete(name); r.reject(e); grant(name) })
+  }
+  return {
+    held,
+    request(name, opts, cb) {
+      return new Promise((resolve, reject) => {
+        const line = lines.get(name) || []
+        lines.set(name, line)
+        if (opts.ifAvailable && (held.has(name) || line.length)) { Promise.resolve().then(() => cb(null)).then(resolve, reject); return }
+        if (opts.signal && opts.signal.aborted) { reject(new Error('AbortError')); return }
+        const r = { cb, resolve, reject, signal: opts.signal }
+        if (r.signal) {
+          r.onAbort = () => { const i = line.indexOf(r); if (i >= 0) { line.splice(i, 1); reject(new Error('AbortError')) } }
+          r.signal.addEventListener('abort', r.onAbort)
+        }
+        line.push(r)
+        grant(name)
+      })
+    },
+  }
+}
+
+function browser({ protocol = 'https:', hook = true, status = 200, eventSource = true, hidden = false, locks = null } = {}) {
   const sources = []
   const fetches = []
   const logged = []
@@ -57,6 +91,11 @@ function browser({ protocol = 'https:', hook = true, status = 200, eventSource =
       fail() { this.readyState = 2; for (const f of this.on.error || []) f({ type: 'error' }); if (this.onerror) this.onerror({ type: 'error' }) }
       close() { this.closed = true; this.readyState = 2 }
     }
+  }
+  if (locks) { // served over HTTP/1.1: the pages of the origin share the stream slots
+    win.navigator.locks = locks
+    win.AbortController = AbortController
+    win.performance = { getEntriesByType: (t) => (t === 'navigation' ? [{ nextHopProtocol: 'http/1.1' }] : []) }
   }
   if (hook) win.bn = { liveUpdate: (html) => updates.push(html) }
   win.window = win
@@ -237,6 +276,40 @@ test('live: a stream the browser gives up on (404, refused) is reopened with a b
   for (const f of es.on.error || []) f({ type: 'error' })
   await b.settle()
   assert.equal(b.sources.length, 9)
+})
+
+test('live: over HTTP/1.1 four streams at most; waiting pages get freed slots in the order they asked', async () => {
+  const locks = lockManager()
+  const pages = {}
+  const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0)) }
+  const streaming = () => Object.keys(pages).filter((n) => pages[n].open().length).join('')
+  for (const n of 'ABCD') { pages[n] = browser({ locks }); pages[n].win.TutorSync.page(boot()); await settle() }
+  assert.equal(streaming(), 'ABCD')
+  for (const n of 'EFGH') { pages[n] = browser({ locks, hidden: true }); pages[n].win.TutorSync.page(boot()) }
+  for (const n of 'EFGH') { pages[n].show('visible'); await settle() } // shown in this order, all past the cap
+  assert.equal(streaming(), 'ABCD')
+  pages.C.show('hidden')
+  await settle()
+  assert.equal(streaming(), 'ABDE') // the page waiting longest, whichever slot came free
+  pages.F.show('hidden') // a page that stops waiting leaves the line
+  await settle()
+  pages.A.show('hidden')
+  await settle()
+  assert.equal(streaming(), 'BDEG')
+  pages.E.show('hidden')
+  pages.B.show('hidden')
+  await settle()
+  assert.equal(streaming(), 'DGH') // two slots free, one page waiting: it takes one, the other stays free
+  pages.A.show('visible') // no line now: a free slot is taken at once
+  await settle()
+  assert.equal(streaming(), 'ADGH')
+  pages.C.show('visible')
+  await settle()
+  assert.equal(streaming(), 'ADGH')
+  pages.D.show('hidden')
+  await settle()
+  assert.equal(streaming(), 'ACGH')
+  assert.equal([...locks.held].filter((n) => /^tidemark-live-\d$/.test(n)).length, 4)
 })
 
 test('live: a hidden page cancels a pending reconnect', async () => {

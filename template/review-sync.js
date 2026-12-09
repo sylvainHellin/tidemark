@@ -223,33 +223,67 @@
      Connections: the stream is held only while the page is visible (a hidden tab closes it; showing it again
      reconnects, and that hello catches up a change missed). Over HTTP/1.x the browser has six connections per host,
      so the pages of one origin share LIVE_SLOTS stream slots (navigator.locks, released when a tab hides or closes);
-     a visible page past them waits for a slot. A stream the browser gives up on (a 404 while the page is gone, a
-     refused connection) is reopened after a jittered backoff from 2 s doubling up to 60 s. */
+     a visible page past them waits in line (the lock tidemark-live-line, granted first come, first served) and the
+     page at its head takes the first slot freed, so waiting pages get slots in the order they asked; a page hidden
+     while waiting leaves the line. A stream the browser fails for good (readyState CLOSED: an HTTP error such as
+     the 404 while the page is gone, or a proxy's 502 while the server is down) is reopened after a backoff of 2 s
+     doubling up to 60 s, each wait cut at random to 75-100 %, and reset by the next hello; a connection dropped or
+     refused at the network level stays CONNECTING and the browser retries it by itself, without that backoff. */
   var LIVE_SLOTS = 4;
-  function liveSlot(gen, cur, granted) {
-    var locks = window.navigator && window.navigator.locks, proto = '';
+  // Calls granted(release) once this page holds a stream slot; returns cancel, which withdraws a request still
+  // waiting (a slot already granted is let go by its release).
+  function liveSlot(granted) {
+    var locks = window.navigator && window.navigator.locks, Abort = window.AbortController, proto = '';
     try {
       var nav = window.performance && window.performance.getEntriesByType && window.performance.getEntriesByType('navigation')[0];
       proto = (nav && nav.nextHopProtocol) || '';
     } catch (x) { proto = ''; }
-    if (/^h[23]/.test(proto) || !locks || typeof locks.request !== 'function') { granted(function () {}); return; }
-    var i = 0;
+    if (/^h[23]/.test(proto) || !locks || typeof locks.request !== 'function' || typeof Abort !== 'function') {
+      granted(function () {});
+      return function () {};
+    }
+    var done = false, i = 0, inLine = new Abort(), race = null, leave = null;
+    function hold() { return new Promise(function (release) { granted(release); }); }
+    function line() {
+      locks.request('tidemark-live-line', { signal: inLine.signal }, function () {
+        if (done) return;
+        return new Promise(function (out) {
+          leave = out;
+          race = new Abort();
+          var won = false;
+          for (var j = 0; j < LIVE_SLOTS; j++) {
+            locks.request('tidemark-live-' + j, { signal: race.signal }, function () {
+              if (won || done) return; // two slots freed at once, or hidden meanwhile: let this one go
+              won = true;
+              race.abort();
+              out();
+              return hold();
+            }).catch(function () {});
+          }
+        });
+      }).catch(function () {});
+    }
     (function next() {
-      if (gen !== cur()) return;
-      var wait = i >= LIVE_SLOTS, name = 'tidemark-live-' + (wait ? Math.floor(Math.random() * LIVE_SLOTS) : i);
-      i++;
-      locks.request(name, wait ? {} : { ifAvailable: true }, function (lock) {
+      if (done) return;
+      if (i >= LIVE_SLOTS) { line(); return; }
+      locks.request('tidemark-live-' + i++, { ifAvailable: true }, function (lock) {
         if (!lock) { next(); return; }
-        if (gen !== cur()) return; // stopped while waiting: let the slot go at once
-        return new Promise(function (release) { granted(release); });
+        if (done) return;
+        return hold();
       }).catch(function () {});
     })();
+    return function cancel() {
+      done = true;
+      inLine.abort();
+      if (race) race.abort();
+      if (leave) leave();
+    };
   }
   function live(api, o) {
     var doc = window.document;
     if (!o || !o.url || typeof window.EventSource !== 'function' || location.protocol === 'file:') return;
     var rev = o.rev, want = null, busy = false, told = false, failed = null;
-    var es = null, release = null, timer = null, gen = 0, tries = 0, wanted = false;
+    var es = null, release = null, cancel = null, timer = null, gen = 0, tries = 0, wanted = false;
     function visible() { return !doc || doc.visibilityState !== 'hidden'; }
     function update() {
       var hook = window.bn && window.bn.liveUpdate;
@@ -286,6 +320,7 @@
       gen++;
       if (timer) { clearTimeout(timer); timer = null; }
       if (es) { es.close(); es = null; }
+      if (cancel) { cancel(); cancel = null; }
       if (release) { release(); release = null; }
       wanted = false;
     }
@@ -293,7 +328,7 @@
       if (wanted || !visible()) return;
       wanted = true;
       var g = ++gen;
-      liveSlot(g, function () { return gen; }, function (rel) {
+      cancel = liveSlot(function (rel) {
         if (g !== gen) { rel(); return; }
         release = rel;
         es = new window.EventSource(api + 'pages/events?url=' + encodeURIComponent(o.url));
