@@ -132,7 +132,7 @@ For an address of your own, such as `https://tidemark.example.com`, point a DNS 
 The proxy has to pass `text/event-stream` responses through unbuffered, as Caddy's `reverse_proxy` does by default, or pages stop following their files.
 An old address can stay alive as a redirect: `tailscale serve` on the old port to a loopback site of the proxy that answers `redir https://tidemark.example.com{uri} 308`.
 The app's offline worker on the old address checks `/sw.js` for updates and cannot follow a redirect, so that path answers 200 (no-store) with a worker that deletes the caches, unregisters itself and calls `navigate()` on each open window to the same path on the new address.
-On an iPhone, open that URL in Safari and use Share, Add to Home Screen.
+On an iPhone, open the `base_url` address in Safari and use Share, Add to Home Screen.
 
 An open page follows its file: `GET /api/pages/events?url=<page url>` is a Server-Sent Events stream that sends `change` with the file's new revision (the `X-Tidemark-Revision` header the page answers with) within about a second of a write, and `gone` when the file is deleted or moved.
 The server polls the file every half second, one poller per file for all its readers, with a heartbeat every 20 seconds, and a page holds its stream only while visible; `review-sync.js` then fetches the page's new HTML and hands it to `bn.liveUpdate`, never reloading, so a comment being typed survives.
