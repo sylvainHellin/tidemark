@@ -84,3 +84,28 @@ test('the rows link each round read-only and its export, the latest first and ma
     { n: 1, href: '?round=1', label: 'Round 1', meta: '2026-12-09 07:05', exportHref: `/x/api/rounds/${PAGE}/1/export` },
   ])
 })
+
+test('a comparison links round M against round N, or the live page against round N', () => {
+  const b = browser()
+  b.win.Rounds.page({ api: '/api/', page: PAGE })
+  assert.equal(b.win.Rounds.compareHref(1, 2), '?round=2&compare=1')
+  assert.equal(b.win.Rounds.compareHref(2, null), '?compare=2')
+  assert.equal(b.win.Rounds.compareHref(2, ''), '?compare=2')
+  // each row against the round before; the first round has none
+  assert.equal(b.win.Rounds.changesHref(3), '?round=3&compare=2')
+  assert.equal(b.win.Rounds.changesHref(1), '')
+})
+
+test('a search asks the server for the rounds holding every word, with what it found', async () => {
+  const found = [{ ...R(1, 1765000000, ['s1']), hits: [{ in: 'page', snippet: 'Text about the heron.' }] }]
+  const b = browser({ rounds: found })
+  b.win.Rounds.page({ api: '/x/api/', page: PAGE })
+  await settle()
+  assert.equal(b.win.Rounds.findUrl('the heron & co'), `/x/api/rounds?page=${PAGE}&q=the%20heron%20%26%20co`)
+  const hits = await b.win.Rounds.find('heron')
+  assert.equal(b.calls.at(-1), `/x/api/rounds?page=${PAGE}&q=heron`)
+  assert.deepEqual(JSON.parse(JSON.stringify(hits)), [
+    { n: 1, href: '?round=1', label: 'Round 1', meta: b.win.Rounds.rows(found)[0].meta,
+      hits: [{ in: 'page', snippet: 'Text about the heron.' }] },
+  ])
+})

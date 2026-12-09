@@ -60,6 +60,9 @@
   GET  /api/rounds?page=<id>     the page's rounds, newest first (rounds.py: a copy of the page file and the export at
                                  each Send to agent); GET /api/rounds/<id>/<n>: round n's page file as it was,
                                  /api/rounds/<id>/<n>/export: its export. <page url>?round=N shows round N read-only
+                                 &q=<words>: the rounds whose page or export holds every word, each with snippets
+                                 <page url>?round=M&compare=N: round M marked with its changes since round N (report.js
+                                 under COMPARE_CSP); ?compare=N: the live page against round N
   GET  /api/agents/listen?session&pid&host&harness&where   a pi's SSE stream (tidemark-inbox extension)
   POST /api/agents/claim/<id> {pid, host}, /release/<id>, /started/<id>; DELETE /api/agents/<session>   the same pi
 
@@ -75,6 +78,7 @@ import html
 import json
 import mimetypes
 import re
+import secrets
 import sys
 import threading
 import time
@@ -107,23 +111,33 @@ DOCTYPE_RE = re.compile(r"\s*<!doctype[^>]*>", re.I)
 # does reaches local storage, Send to agent or the page APIs, and it submits no form. Its links still open.
 ROUND_CSP = ("sandbox allow-popups allow-popups-to-escape-sandbox; script-src 'none'; object-src 'none'; "
              "form-action 'none'")
+# The compare view (?round=M&compare=N, ?compare=N) runs one script, the template's report.js under a fresh nonce,
+# to mark the changes; none of the page's own. Its sandbox has no same origin (no storage, cookies or page APIs)
+# and connect-src 'none', so it writes and sends nothing.
+COMPARE_CSP = ("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; script-src 'nonce-{nonce}'; "
+               "connect-src 'none'; object-src 'none'; form-action 'none'")
 FONT_EXT = {".woff", ".woff2", ".ttf", ".otf"}
+ROUND_BAR_STYLE = (".tm-round-bar{position:sticky;top:0;z-index:2147483000;display:flex;flex-wrap:wrap;"
+                   "gap:.4rem 1rem;align-items:baseline;padding:.45rem 1rem;font:14px/1.4 system-ui,sans-serif;"
+                   "background:#fff4c2;color:#3b3000;border-bottom:1px solid #d9c46a}.tm-round-bar a{color:inherit}")
+def _hide(ids: str, items: str, more: str = "") -> str:
+    """A rule hiding the report.js controls #<id> for each of ids, the bar and menu forms of each action in items
+    (report.js shows each action in one of the two) and the selectors in more."""
+    sel = [f"#{i}" for i in ids.split()]
+    sel += [f"[data-{w}-item='{i}']" for i in items.split() for w in ("bar", "menu")]
+    return ",".join(sel + more.split()) + "{display:none!important}"
+
+
 # an earlier round is read-only: no comment, send, export or clear control of report.js, should a browser run it
-# (the bar and menu forms of these actions included: report.js shows each in one of the two)
-ROUND_STYLE = ("#bn-send,#bn-pick,#bn-hl,#bn-comments,#bn-chg,#bn-chg-prev,#bn-chg-next,#bn-chg-read,#bn-export,"
-               "#bn-clear,#bn-open-notes,#bn-download,#bn-restore,"
-               "[data-bar-item='send'],[data-menu-item='send'],[data-bar-item='pick'],[data-menu-item='pick'],"
-               "[data-bar-item='highlight'],[data-menu-item='highlight'],[data-bar-item='panel'],"
-               "[data-menu-item='panel'],[data-bar-item='changes'],[data-menu-item='changes'],"
-               "[data-bar-item='changes.prev'],[data-menu-item='changes.prev'],[data-bar-item='changes.next'],"
-               "[data-menu-item='changes.next'],[data-bar-item='changes.read'],[data-menu-item='changes.read'],"
-               "[data-bar-item='export'],[data-menu-item='export'],[data-bar-item='clear'],[data-menu-item='clear'],"
-               "[data-bar-item='notes'],[data-menu-item='notes'],[data-bar-item='download'],"
-               "[data-menu-item='download'],"
-               ".anno-add,.anno-drawer,.anno-pop,.bn-notes-modal{display:none!important}"
-               ".tm-round-bar{position:sticky;top:0;z-index:2147483000;display:flex;flex-wrap:wrap;gap:.4rem 1rem;"
-               "align-items:baseline;padding:.45rem 1rem;font:14px/1.4 system-ui,sans-serif;background:#fff4c2;"
-               "color:#3b3000;border-bottom:1px solid #d9c46a}.tm-round-bar a{color:inherit}")
+ROUND_STYLE = _hide("bn-send bn-pick bn-hl bn-comments bn-chg bn-chg-prev bn-chg-next bn-chg-read bn-export bn-clear "
+                    "bn-open-notes bn-download bn-restore",
+                    "send pick highlight panel changes changes.prev changes.next changes.read export clear notes "
+                    "download", ".anno-add .anno-drawer .anno-pop .bn-notes-modal") + ROUND_BAR_STYLE
+# the compare view keeps the change count and steps, without Mark as read
+COMPARE_STYLE = _hide("bn-send bn-pick bn-hl bn-comments bn-chg-read bn-export bn-clear bn-open-notes bn-download "
+                      "bn-restore",
+                      "send pick highlight panel changes.read export clear notes download",
+                      ".anno-add .anno-drawer .anno-pop .bn-notes-modal") + ROUND_BAR_STYLE
 PASTE_LIMIT = 10 * 1024 * 1024  # bytes of one image pasted into a comment box
 
 
@@ -157,11 +171,33 @@ def round_view(text: str, rid: str, rnd: dict, count: int, path: str) -> str:
     page, the rounds before and after it and the export it sent. No review sync, Send to agent or round menu is
     injected."""
     n = rnd["n"]
-    doc = html.escape(f"{rid}~round-{n}")
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(rnd["at"]))
+    links = [_live_link(path)]
+    if n > 1:
+        links.append(f'<a href="?round={n - 1}">Round {n - 1}</a>')
+    if n < count:
+        links.append(f'<a href="?round={n + 1}">Round {n + 1}</a>')
+    links.append(f'<a href="{"../" * (path.count("/") - 1)}api/rounds/{rid}/{n}/export">Export sent</a>')
+    if n > 1:
+        links.append(f'<a href="?round={n}&amp;compare={n - 1}">Changes from round {n - 1}</a>')
+    links.append(f'<a href="?compare={n}">Changes since, on the live page</a>')
+    bar = (f'<strong>Round {n} of {count}, {when}</strong>'
+           f'<span>Read-only copy of the page as it was sent.</span>{"".join(links)}')
+    return _inert_view(text, f"{rid}~round-{n}", f' data-tm-round="{n}"', ROUND_STYLE, bar)
+
+
+def _live_link(path: str) -> str:
+    return f'<a href="{html.escape(path.rsplit("/", 1)[-1] or "./")}">Live page</a>'
+
+
+def _inert_view(text: str, doc: str, attrs: str, style: str, bar: str, head_end: str = "", body_end: str = "") -> str:
+    """The page with a data-doc-id of its own (doc) and attrs on <html>, a <style> (and head_end) at the top of its
+    head, the bar's HTML in a .tm-round-bar after <body> and body_end at its end."""
+    doc = html.escape(doc)
     m = DOC_ID_RE.search(text)
     if m:
         text = text[:m.start(1)] + doc + text[m.end(1):]
-    attrs = f' data-tm-round="{n}"' + ("" if m else f' data-doc-id="{doc}"')
+    attrs += "" if m else f' data-doc-id="{doc}"'
     h = HTML_RE.search(text)
     if h:
         text = text[:h.end()] + attrs + text[h.end():]
@@ -169,26 +205,40 @@ def round_view(text: str, rid: str, rnd: dict, count: int, path: str) -> str:
         d = DOCTYPE_RE.match(text)
         at = d.end() if d else 0
         text = text[:at] + f"<html{attrs}>" + text[at:]
-    style = f'<style data-tm-round>{ROUND_STYLE}</style>'
+    top = f'<style data-tm-round>{style}</style>{head_end}'
     head = HEAD_RE.search(text)
     if head:
-        text = text[:head.end()] + style + text[head.end():]
-    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(rnd["at"]))
-    last = path.rsplit("/", 1)[-1]
-    links = [f'<a href="{html.escape(last or "./")}">Live page</a>']
-    if n > 1:
-        links.append(f'<a href="?round={n - 1}">Round {n - 1}</a>')
-    if n < count:
-        links.append(f'<a href="?round={n + 1}">Round {n + 1}</a>')
-    links.append(f'<a href="{"../" * (path.count("/") - 1)}api/rounds/{rid}/{n}/export">Export sent</a>')
-    bar = (f'<div class="tm-round-bar" data-bn-ui role="note"><strong>Round {n} of {count}, {when}</strong>'
-           f'<span>Read-only copy of the page as it was sent.</span>{"".join(links)}</div>')
+        text = text[:head.end()] + top + text[head.end():]
+    bar = f'<div class="tm-round-bar" data-bn-ui role="note">{bar}</div>'
     if not head:
-        bar = style + bar
+        bar = top + bar
     body = BODY_RE.search(text)
-    if body:
-        return text[:body.end()] + bar + text[body.end():]
-    return text + bar
+    text = text[:body.end()] + bar + text[body.end():] if body else text + bar
+    if body_end:
+        at = text.lower().rfind("</body>")
+        text = text[:at] + body_end + text[at:] if at >= 0 else text + body_end
+    return text
+
+
+def compare_view(text: str, rid: str, base: dict, count: int, path: str, nonce: str, rnd: dict | None = None) -> str:
+    """Round rnd of a page (text: its copy; rnd None: the live page, text its file) marked with what changed since
+    round base, by the change view of report.js: the template's report.js, the one script allowed (its nonce in
+    COMPARE_CSP), reads round base's page from the JSON block #bn-compare-base at the end of the body and compares
+    with it instead of the stored last read. As inert as the round view: served sandboxed without same origin or
+    connect, so no script of the page runs and report.js keeps nothing and sends nothing."""
+    n = base["n"]
+    links = [_live_link(path), f'<a href="?round={n}">Round {n}</a>']
+    if rnd is None:
+        what, doc = f"Changes from round {n} to the live page", f"{rid}~live"
+    else:
+        what, doc = f"Changes from round {n} to round {rnd['n']}", f"{rid}~round-{rnd['n']}"
+        links.append(f'<a href="?round={rnd["n"]}">Round {rnd["n"]}</a>')
+    bar = (f'<strong>{what}</strong><span>Read-only; inserted words are marked, deleted ones struck through.</span>'
+           f'{"".join(links)}')
+    data = json.dumps({"label": f"round {n}", "html": base["html"]}, ensure_ascii=False).replace("<", "\\u003c")
+    return _inert_view(text, doc, f' data-tm-compare="{n}"', COMPARE_STYLE, bar,
+                       f'<script nonce="{nonce}" src="/_template/report.js"></script>',
+                       f'<script type="application/json" id="bn-compare-base">{data}</script>')
 
 
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -354,6 +404,8 @@ class Handler(BaseHTTPRequestHandler):
         (live.revision, taken before the read) goes into X-Tidemark-Revision and the boot's live part, which
         review-sync.js compares with the events of /api/pages/events."""
         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        if "compare" in query:  # ?round=M&compare=N, ?compare=N: round M or the live page against round N
+            return self._compare_page(real, rewrite, query["compare"][0], query.get("round", [None])[0])
         if "round" in query:  # <page url>?round=N: round N of the page, read-only
             return self._round_page(real, rewrite, query["round"][0])
         rev = live.revision(real) or ""
@@ -391,6 +443,32 @@ class Handler(BaseHTTPRequestHandler):
         text = round_view(text, rid, rnd, count, urlsplit(self.path).path)
         return self._send(text.encode("utf-8"), "text/html; charset=utf-8", "no-store",
                           headers={"Content-Security-Policy": ROUND_CSP})
+
+    def _compare_page(self, real: Path, rewrite: bool, n: str, m: str | None):
+        rid = self._rounds_id(real)
+        base = rounds.get(rid, n) if rid else None
+        found = rounds.get(rid, m) if base and m is not None else None
+        if base is None or (m is not None and found is None):
+            missing = n if base is None else m
+            return self._message(HTTPStatus.NOT_FOUND, "No such round",
+                                 f"<p>This page has no round <code>{html.escape(missing or '')}</code> to compare. "
+                                 "Its rounds are kept at each Send to agent; the More menu of the live page lists "
+                                 "them.</p>")
+        if found is None:
+            try:
+                data = real.read_bytes()
+            except OSError:
+                return self.send_error(HTTPStatus.NOT_FOUND)
+        else:
+            data = found[2]
+        text = data.decode("utf-8", errors="replace")
+        if rewrite:
+            text = self.site.rewrite(text)
+        nonce = secrets.token_urlsafe(18)
+        old = dict(base[0], html=base[2].decode("utf-8", errors="replace"))
+        text = compare_view(text, rid, old, base[1], urlsplit(self.path).path, nonce, found[0] if found else None)
+        return self._send(text.encode("utf-8"), "text/html; charset=utf-8", "no-store",
+                          headers={"Content-Security-Policy": COMPARE_CSP.format(nonce=nonce)})
 
     def _rounds_api(self, rest: str):
         """GET /api/rounds/<id>/<n> (the page file's bytes) and /api/rounds/<id>/<n>/export (the export it sent)."""

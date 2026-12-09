@@ -956,6 +956,29 @@
 
     /* ---------- Blocks: own text of each block, whitespace collapsed, with a map back to the text nodes ---------- */
     var inl = new Map();
+    /* The compare view (tidemark's <page url>?round=M&compare=N) gives the earlier round's page in the JSON block
+       #bn-compare-base: its <main>, stripped of scripts, styles, frames and sources, sits off view a moment for its
+       blocks, which are the baseline instead of the stored last read; nothing is stored or marked read. */
+    var cmp = compareBase(), SINCE = cmp ? 'since ' + cmp.label : 'since your last read';
+    function compareBase() {
+      var s = document.querySelectorAll('script#bn-compare-base'), v;
+      if (!s.length || !root.hasAttribute('data-tm-compare')) return null;
+      try { v = JSON.parse(s[s.length - 1].textContent); } catch (e) { return null; }
+      if (!v || typeof v.html !== 'string') return null;
+      var doc = new DOMParser().parseFromString(v.html, 'text/html'), src = doc.querySelector('main') || doc.body;
+      [].slice.call(src.querySelectorAll('script, style, link, iframe, frame, object, embed, template'))
+        .forEach(function (e) { e.parentNode.removeChild(e); });
+      [].slice.call(src.querySelectorAll('[src], [srcset], [poster]')).forEach(function (e) {
+        e.removeAttribute('src'); e.removeAttribute('srcset'); e.removeAttribute('poster');
+      });
+      var box = document.createElement('main');
+      box.hidden = true; box.style.display = 'none';
+      while (src.firstChild) box.appendChild(document.adoptNode(src.firstChild));
+      main.parentNode.insertBefore(box, main.nextSibling);
+      var blocks = extract(box).map(function (m) { return [m.tag, m.str]; });
+      box.parentNode.removeChild(box);
+      return { label: String(v.label || 'the earlier round'), blocks: blocks };
+    }
     function boxOf(n, b) {
       while (n && n !== b) {
         var d = inl.get(n);
@@ -976,16 +999,17 @@
         m.nodes.push(t); m.offs.push(i);
       }
     }
-    function extract() {
+    function extract(top) {
       var out = [], byEl = new Map(), t, p, sk, b, m;
-      var w = document.createTreeWalker(main, NodeFilter.SHOW_TEXT, null, false);
+      top = top || main;
+      var w = document.createTreeWalker(top, NodeFilter.SHOW_TEXT, null, false);
       while ((t = w.nextNode())) {
         p = t.parentNode;
         if (!p || !p.closest) continue;
         sk = p.closest(SKIPTXT);
-        if (sk && main.contains(sk)) continue;
+        if (sk && top.contains(sk)) continue;
         b = p.closest(BLOCK);
-        if (!b || !main.contains(b)) b = main;
+        if (!b || !top.contains(b)) b = top;
         m = byEl.get(b);
         if (!m) {
           m = { el: b, tag: b.tagName.toLowerCase(), str: '', nodes: [], offs: [], sp: true, last: null };
@@ -1257,7 +1281,7 @@
         if (!a._chg) { if (c) c.parentNode.removeChild(c); return; }
         if (!c) { c = el('span', 'c'); a.insertBefore(c, a.lastChild); }
         c.textContent = String(a._chg);
-        c.title = a._chg + (a._chg === 1 ? ' change' : ' changes') + ' since your last read';
+        c.title = a._chg + (a._chg === 1 ? ' change' : ' changes') + ' ' + SINCE;
       });
     }
     function render() {
@@ -1266,7 +1290,7 @@
       ['bn-chg-prev', 'bn-chg-next', 'bn-chg-read'].forEach(function (id) { $(id).hidden = !stops.length; });
       tog.setAttribute('aria-pressed', on ? 'true' : 'false');
       cnt.textContent = (on && cur >= 0 ? (cur + 1) + '/' : '') + stops.length;
-      tog.setAttribute('aria-label', (on ? 'Hide' : 'Show') + ' ' + stops.length + (stops.length === 1 ? ' change' : ' changes') + ' since your last read');
+      tog.setAttribute('aria-label', (on ? 'Hide' : 'Show') + ' ' + stops.length + (stops.length === 1 ? ' change' : ' changes') + ' ' + SINCE);
     }
     function setOn(v) {
       on = !!v;
@@ -1311,16 +1335,17 @@
     $('bn-chg-prev').addEventListener('click', function () { go(cur < 0 ? -1 : cur - 1); });
     $('bn-chg-read').addEventListener('click', function () { api.markRead(); });
     function changed() { return stops.length > 0; }
-    var stepRow = 'Next or previous change since your last read';
+    var stepRow = 'Next or previous change ' + SINCE;
     command({ id: 'changes.next', name: 'Next change', keys: [']'], vim: [']d'], repeat: true, when: changed, order: 90,
-              row: stepRow, help: 'Next change since your last read', run: function () { go(cur + 1); } });
+              row: stepRow, help: 'Next change ' + SINCE, run: function () { go(cur + 1); } });
     command({ id: 'changes.prev', name: 'Previous change', keys: ['['], vim: ['[d'], repeat: true, when: changed, order: 91,
-              row: stepRow, help: 'Previous change since your last read', run: function () { go(cur < 0 ? -1 : cur - 1); } });
+              row: stepRow, help: 'Previous change ' + SINCE, run: function () { go(cur < 0 ? -1 : cur - 1); } });
     command({ id: 'changes.toggle', leader: 'd', name: 'Show or hide changes', keys: ['d'], when: changed, order: 100,
-              help: 'Show or hide the changes since your last read', run: toggle });
-    /* Mark as read runs wherever its button sits (the bar or the More menu), unless a dialog or a figure covers the page */
+              help: 'Show or hide the changes ' + SINCE, run: toggle });
+    /* Mark as read runs wherever its button sits (the bar or the More menu), unless a dialog or a figure covers the page;
+       the compare view has nothing to mark read */
     function uncovered() { var lb = $('bn-lightbox'); return !modal && !(lb && !lb.hidden); }
-    command({ id: 'changes.read', leader: 'r', name: 'Mark as read', when: function () { return changed() && uncovered(); },
+    command({ id: 'changes.read', leader: 'r', name: 'Mark as read', when: function () { return !cmp && changed() && uncovered(); },
               help: 'Mark this version as read: the change marks go away', run: function () { api.markRead(); } });
     document.addEventListener('keydown', function (e) {
       if (!stops.length || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || editable(e.target)) return;
@@ -1343,22 +1368,27 @@
       touches: function (nodes) {
         return marked.some(function (e) { return nodes.some(function (n) { return n === e || n.contains(e); }); });
       },
-      markRead: function () { saveBase({ rev: rev, at: Date.now(), src: 'read', blocks: nowBlocks }); clear(); },
+      markRead: function () { if (!cmp) { saveBase({ rev: rev, at: Date.now(), src: 'read', blocks: nowBlocks }); clear(); } },
       next: function () { go(cur + 1); },
       prev: function () { go(cur < 0 ? -1 : cur - 1); },
       show: setOn,
       state: function () {
         return { stops: stops.map(function (s) { return s.kind; }), cur: cur, on: on, collapse: collapse,
-                 base: (readJson(BKEY) || {}).src || null };
+                 base: cmp ? 'compare' : (readJson(BKEY) || {}).src || null };
       }
     };
-    var base = readJson(BKEY);
+    if (cmp) {
+      var rd = $('bn-chg-read');
+      rd.hidden = true; rd.style.display = 'none';
+      tog.title = 'Show or hide the changes ' + SINCE + ' (d)';
+    }
+    var base = cmp ? { src: 'compare', blocks: cmp.blocks } : readJson(BKEY);
     if (!base || !(base.blocks instanceof Array)) {
       saveBase({ rev: rev, at: Date.now(), src: 'first', blocks: nowBlocks });
       render();
       return api;
     }
-    touch();
+    if (!cmp) touch();
     if (base.rev === rev) { render(); return api; }
 
     var old = base.blocks, d = diffBlocks(old, now), rmAt = {};
