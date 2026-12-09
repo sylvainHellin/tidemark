@@ -546,7 +546,7 @@ class QuestionCards(Browser):
         q.locator("textarea[title='Edit RQ with Redis']").fill("RQ Valkey")
         q.locator("textarea[title='Edit RQ with Redis']").press("Enter")
         self.assertEqual(self.search(q, "valkey"), 1)
-        self.page.evaluate("document.querySelector('.anno-clear').click()")
+        self.page.evaluate("document.getElementById('bn-clear').click()")
         self.page.get_by_role("alertdialog").get_by_role("button", name="Clear all").click()
         self.assertEqual([q.locator("mark.bn-hit").count(), self.page.text_content("#bn-count")], [0, "0"],
                          "the cleared edit takes its hit with it")
@@ -1255,8 +1255,12 @@ class Commands(Browser):
         self.assertTrue(self.page.evaluate("document.activeElement.id === 'bn-notes'"))
         kb.type("c d ]n?/")
         self.assertEqual(self.page.evaluate("bn.review.notes()"), "c d ]n?/", "keys typed in a box stay text")
-        self.assertTrue(self.page.evaluate("bn.review.isOpen()"))
+        self.assertTrue(self.page.get_by_role("dialog", name="General notes").is_visible(), "n opens the notes dialog")
+        self.assertFalse(self.page.evaluate("bn.review.isOpen()"), "and leaves the panel closed")
         self.assertFalse(self.page.evaluate("bnChanges.state().on"))
+        kb.press("Escape")
+        self.assertIsNone(self.page.evaluate("bn.review.dialog()"))
+        self.page.focus("#bn-q")
         kb.press("Control+Shift+E")
         self.assertTrue(self.page.evaluate("bn.review.picking()"), "Cmd+Shift+E works from a text box too")
         self.page.evaluate("document.activeElement.blur()")
@@ -1374,7 +1378,7 @@ class Commands(Browser):
         self.assertEqual(len(posts), 1, "a hidden Start a new agent posts nothing")
         self.page.keyboard.press(" ")
         self.page.keyboard.press("c")
-        self.assertTrue(self.cmd("send.again", "when"), "the panel shows its Start a new agent")
+        self.assertFalse(self.cmd("send.again", "when"), "the open panel has no Start button of its own")
 
     def test_filter_waits_for_a_query_and_a_dialog_covers_the_bar(self):
         self.revised("commands-filter")
@@ -1419,6 +1423,149 @@ class Commands(Browser):
         self.assertTrue(self.cmd("close", "when"), "the open More menu")
         self.cmd("close")
         self.assertTrue(self.page.evaluate("document.getElementById('bn-menu').hidden"), "close closes the More menu")
+
+class Panel(Browser):
+    """The panel holds the questions and the comments, as two collapsible sections; it scrolls as one piece and never
+    scrolls the page behind it. The general notes open in a centred dialog; every command sits in the More menu."""
+
+    def page_with(self, doc_id: str, questions: bool = True) -> Path:
+        body = sections((QuestionCards.SINGLE if questions else "") + "<p>Alpha one.</p>")
+        return self.write(body, doc_id)
+
+    def add_comment(self) -> None:
+        self.page.evaluate("""() => { const t = [...document.querySelectorAll('main p')].find(p => p.textContent === 'Alpha one.')
+          .firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 5); bn.review.addForRange(r, 'A remark'); }""")
+
+    def open_panel(self) -> None:
+        self.page.evaluate("bn.review.open(true)")
+        self.page.wait_for_timeout(300)  # the slide-in transition
+
+    def wheel_at(self, x: float, y: float) -> int:
+        self.page.evaluate("window.scrollTo(0, 0)")
+        self.page.mouse.move(x, y)
+        self.page.mouse.wheel(0, 400)
+        self.page.wait_for_timeout(300)
+        return self.page.evaluate("window.scrollY")
+
+    def test_a_wheel_over_the_panel_never_scrolls_the_page(self):
+        self.open(self.page_with("panel-wheel"))
+        self.open_panel()
+        head = self.page.locator(".anno-head").bounding_box()
+        drawer = self.page.locator(".anno-drawer").bounding_box()
+        self.assertEqual(self.wheel_at(head["x"] + 40, head["y"] + head["height"] / 2), 0, "a wheel over the head")
+        self.assertEqual(self.wheel_at(drawer["x"] + 40, drawer["y"] + drawer["height"] - 30), 0,
+                         "a wheel over the short lists")
+        self.assertGreater(self.wheel_at(200, 400), 0, "a wheel outside the panel scrolls the page")
+
+    def test_the_panel_holds_only_questions_and_comments(self):
+        self.open(self.page_with("panel-contents"))
+        self.add_comment()
+        self.open_panel()
+        d = self.page.locator(".anno-drawer")
+        self.assertEqual(d.get_attribute("aria-label"), "Questions and comments")
+        self.assertEqual(self.page.get_attribute("#bn-comments", "title"), "Questions and comments (c)")
+        text = d.inner_text()
+        for word in ("Export", "Send to agent", "Download", "Clear all", "Vim keys", "Shortcuts", "Restore"):
+            self.assertNotIn(word, text)
+        self.assertEqual(d.locator("textarea, input").count(), 0, "no notes box and no Vim keys checkbox")
+        self.assertEqual(d.locator(".anno-head button").count(), 2, "the head holds General notes and Close only")
+        self.assertEqual(d.locator(".anno-sec-h").evaluate_all("hs => hs.map(h => h.textContent)"),
+                         ["Questions0/1", "Comments1"])
+
+    def test_sections_collapse_and_stay_collapsed_on_every_page(self):
+        p = self.page_with("panel-collapse")
+        self.open(p)
+        self.add_comment()
+        self.open_panel()
+        qh, ch = self.page.locator(".anno-sec-h").all()
+        self.assertEqual([qh.get_attribute("aria-expanded"), ch.get_attribute("aria-expanded")], ["true", "true"])
+        ch.click()
+        self.assertEqual(ch.get_attribute("aria-expanded"), "false")
+        self.assertTrue(self.page.locator(".anno-list:not(.anno-answers)").is_hidden(), "the comment list folds away")
+        self.assertTrue(self.page.locator(".anno-answers").is_visible())
+        self.open(p)
+        self.open_panel()
+        self.assertEqual(self.page.locator(".anno-sec-h").evaluate_all("hs => hs.map(h => h.getAttribute('aria-expanded'))"),
+                         ["true", "false"], "the folded state survives a reload")
+        self.open(self.page_with("panel-collapse-other"))
+        self.open_panel()
+        self.assertEqual(self.page.locator(".anno-sec-h").evaluate_all("hs => hs.map(h => h.getAttribute('aria-expanded'))"),
+                         ["true", "false"], "one setting for every page")
+        self.page.locator(".anno-sec-h").nth(1).click()
+        self.assertTrue(self.page.locator(".anno-list:not(.anno-answers)").is_visible())
+
+    def dialog_box(self):
+        return self.page.get_by_role("dialog", name="General notes")
+
+    def test_general_notes_open_in_a_centred_dialog(self):
+        p = self.page_with("panel-notes")
+        self.open(p)
+        self.page.evaluate("bn.review.vim(false)")
+        self.open_panel()
+        btn = self.page.locator(".anno-head").get_by_role("button", name="General notes")
+        btn.click()
+        dlg = self.dialog_box()
+        self.assertTrue(dlg.is_visible())
+        box, vw, vh = dlg.bounding_box(), 1200, 800
+        self.assertAlmostEqual(box["x"] + box["width"] / 2, vw / 2, delta=2, msg="centred across")
+        self.assertAlmostEqual(box["y"] + box["height"] / 2, vh / 2, delta=2, msg="centred down")
+        self.assertEqual(self.page.evaluate("document.activeElement.id"), "bn-notes")
+        self.page.keyboard.type("First note")
+        self.page.keyboard.press("Escape")
+        self.assertEqual(dlg.count(), 0, "Esc closes the dialog")
+        self.assertEqual(self.page.evaluate("document.activeElement.textContent.trim()"), "General notes",
+                         "the focus goes back to the button")
+        self.assertIn("has-notes", btn.get_attribute("class"), "the button marks notes that are not empty")
+        self.open(p)
+        self.assertEqual(self.page.evaluate("bn.review.notes()"), "First note", "the notes persist")
+        self.assertFalse(self.page.evaluate("bn.review.isOpen()"))
+        self.page.keyboard.press("n")
+        self.assertTrue(dlg.is_visible(), "n opens the dialog with the panel closed")
+        self.assertFalse(self.page.evaluate("bn.review.isOpen()"), "and leaves the panel closed")
+        self.assertEqual(self.page.evaluate("[document.activeElement.id, document.activeElement.selectionStart]"),
+                         ["bn-notes", len("First note")], "the cursor at the end of the notes")
+        self.page.keyboard.press("Control+Enter")
+        self.assertEqual(dlg.count(), 0, "Cmd+Enter closes the dialog")
+        self.page.keyboard.press("n")
+        dlg.get_by_role("button", name="Done").click()
+        self.assertEqual(dlg.count(), 0, "Done closes the dialog")
+        self.page.keyboard.press("n")
+        self.page.mouse.click(10, 790)
+        self.assertEqual(dlg.count(), 0, "a click on the backdrop closes the dialog")
+
+    def test_the_more_menu_holds_the_commands(self):
+        p = self.page_with("panel-menu", questions=False)
+        self.open(p)
+        self.add_comment()
+        self.page.click("#bn-more")
+        menu = self.page.locator("#bn-menu")
+        names = [n.strip() for n in menu.get_by_role("menuitem").all_inner_texts()]
+        for want in ("General notes", "Download Markdown", "Export Markdown", "Clear all\u2026"):
+            self.assertTrue(any(n.startswith(want) for n in names), f"{want} in {names}")
+        self.assertFalse(any("Restore" in n for n in names), "no Restore without a cleared round")
+        with self.page.expect_download() as dl:
+            menu.get_by_role("menuitem", name="Download Markdown").click()
+        self.assertEqual(dl.value.suggested_filename, "page-comments.md")
+        self.page.click("#bn-more")
+        menu.get_by_role("menuitem", name="General notes").click()
+        self.assertTrue(self.dialog_box().is_visible())
+        self.page.keyboard.press("Escape")
+        self.page.evaluate("""localStorage.setItem('anno:panel-menu:prev',
+          JSON.stringify({comments: [], answers: {}, notes: 'Old notes'}))""")
+        self.open(p)
+        self.page.click("#bn-more")
+        menu.get_by_role("menuitem", name="Restore cleared round").click()
+        self.assertEqual(self.page.evaluate("bn.review.notes()"), "Old notes")
+        self.page.click("#bn-more")
+        self.assertFalse(menu.get_by_role("menuitem", name="Restore cleared round").is_visible())
+
+    def test_messages_show_as_a_toast_with_the_panel_open(self):
+        self.open(self.page_with("panel-toast", questions=False))
+        self.open_panel()
+        self.page.evaluate("bn.commands.find(c => c.id === 'export').run()")
+        self.assertTrue(self.page.is_visible(".bn-toast"))
+        self.assertEqual(self.page.inner_text(".bn-toast"), "Nothing to export yet.")
+
 
 class FigureLightbox(Browser):
     def test_pinch_zooms_the_figure_not_the_page(self):
@@ -1619,7 +1766,7 @@ class Leader(Browser):
         kb.type(" r")
         self.assertEqual(self.page.evaluate("bn.review.notes()"), " r")
         self.assertGreater(self.marks(), 0)
-        self.page.evaluate("document.activeElement.blur()")
+        self.page.evaluate("bn.review.closeNotes()")
         self.page.evaluate("""() => [[' ', true], ['r', false]].forEach(([key, isComposing]) => document.body.dispatchEvent(
           new KeyboardEvent('keydown', { key, isComposing, bubbles: true, cancelable: true })))""")
         self.assertGreater(self.marks(), 0, "a Space an input method composes starts nothing")
@@ -2120,8 +2267,7 @@ class PageVisual(Browser):
         self.assertFalse(self.when()["visual.copy"], "commenting left visual mode")
         self.keys("y")
         self.assertIsNone(self.page.evaluate("window.copied"))
-        self.assertNotIn("Copied", self.page.evaluate("document.querySelector('.bn-toast').textContent + "
-                                                      "document.querySelector('.anno-status').textContent"))
+        self.assertNotIn("Copied", self.page.evaluate("document.querySelector('.bn-toast').textContent"))
 
     def test_the_palette_offers_comment_on_the_selection_once_in_visual_mode(self):
         self.at("Gamma")
@@ -2967,7 +3113,7 @@ class Palette(Browser):
         kb.press("Escape")
         self.assertFalse(self.is_open())
         self.assertEqual(self.page.evaluate("document.activeElement.id"), "bn-notes")
-        self.assertTrue(self.page.evaluate("bn.review.isOpen()"), "Esc closed only the palette")
+        self.assertTrue(self.page.get_by_role("dialog", name="General notes").is_visible(), "Esc closed only the palette")
         kb.type(" more")
         self.assertEqual(self.page.evaluate("bn.review.notes()"), "draft more")
 

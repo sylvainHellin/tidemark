@@ -1,5 +1,16 @@
 # Decision log
 
+## 2026-12-09 - The panel holds only questions and comments; general notes open in a centred dialog; commands live in the More menu
+Why: on the iPad, a swipe over the panel's head, notes or buttons scrolled the page behind it, and the panel mixed reading the answers with export and agent commands.
+Rule: the whole panel is one scroll container with its title row sticky at the top; it contains its own scrolling, also when its lists are shorter than the panel, and a gesture outside it still scrolls the page.
+Rule: the panel head holds only the title, a General notes button (marked when the notes are not empty) and the close button.
+Rule: the body holds a Questions section (only on a page with question cards, with the answered count) and then a Comments section (with its count); each header folds its list, and the folded state is kept for every page under one localStorage key; both start open.
+Rule: General notes open in a centred dialog from that button, `n`, Space n or the More menu, with the cursor at the end; Esc, Cmd+Enter, Done or a click on the backdrop close it and give the focus back.
+Rule: the bar keeps two buttons for the review, the panel button and the More menu; Send to agent, Export Markdown, Download Markdown, Restore cleared round, Clear all and Vim keys live in the More menu, and messages show as the toast under the bar.
+Rejected: keeping smaller action buttons in the panel (they still take its head space and keep the page scrolling under a swipe over them).
+Source: chat with Sylvain, 2026-12-09.
+Status: accepted
+
 ## 2026-12-09 - Highlight in the page bar: a pen or mouse drag over text opens the comment box, and the panel button drops the comment count
 Why: on the iPad, commenting on text with the Pencil meant timing a long press, then hitting Add comment under the system's Copy and Find menu, and a missed press scrolled the page.
 Rule: Highlight sits after Pick; while it is on, a drag with a pen or a mouse selects whole words and its release opens the comment box through the same path as a text selection; a finger still scrolls and long-presses as before.

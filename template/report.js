@@ -257,11 +257,14 @@
     var help = (c.help || '').replace(/<[^>]*>/g, '').toLowerCase().replace(/\s+/g, '');
     return Math.max(2 * fuzzy(q, c.name), 1.5 * fuzzy(q, c.id), help.indexOf(q) !== -1 ? q.length : -1);
   }
+  function palKey(e) { return (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || e.code === 'KeyK'); }
   function openPalette(o) {
     o = o || {};
     if (pal) return pal;
     var lb = $('bn-lightbox');
-    if (modal || (lb && !lb.hidden)) return null;
+    /* A dialog marked under (the general notes) keeps its place below the palette and gets it back after. */
+    if ((modal && !modal.under) || (lb && !lb.hidden)) return null;
+    var below = modal;
     /* The palette's box takes the focus and with it the page's selection; close() gives both back, so a command
        listed for the selection (Comment on the selection) runs on it. */
     var prev = document.activeElement, rank = {}, pageSel = window.getSelection();
@@ -361,7 +364,7 @@
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('focusin', onFocus, true);
       if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-      modal = null; pal = null;
+      modal = below && below.wrap.parentNode ? below : null; pal = null;
       if (prev && prev !== document.body && prev.focus && document.contains(prev)) prev.focus({ preventScroll: true });
       if (keep && document.contains(keep.commonAncestorContainer)) {
         var s = window.getSelection();
@@ -378,8 +381,8 @@
     return pal;
   }
   document.addEventListener('keydown', function (e) {
-    if (pal || modal || e.isComposing) return;
-    var modK = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || e.code === 'KeyK');
+    if (pal || (modal && !modal.under) || e.isComposing) return;
+    var modK = palKey(e);
     var colon = e.key === ':' && !e.metaKey && !e.ctrlKey && !e.altKey && vimKeys() && !editable(e.target);
     if (!modK && !colon) return;
     e.preventDefault();
@@ -534,6 +537,9 @@
     more: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
     keys: '<svg class="i" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></svg>',
     check: '<svg class="i ck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+    notes: '<svg class="i" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>',
+    download: '<svg class="i" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>',
+    undo: '<svg class="i" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>',
     read: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>'
   };
 
@@ -586,13 +592,16 @@
       '<button class="bn-btn bn-pick" id="bn-pick" type="button" aria-pressed="false" title="Comment on an element (Cmd+Shift+E)">' + ICON.pick + '<span class="lbl">Pick</span></button>' +
       '<button class="bn-btn bn-hl" id="bn-hl" type="button" aria-pressed="false" title="Highlight: drag over text with the pen or the mouse to comment on it; a finger still scrolls">' + ICON.highlight + '<span class="lbl">Highlight</span></button>' +
       /* The panel button: the comment symbol, or on a page with question cards the answered count in its place. */
-      '<button class="bn-btn bn-comments" id="bn-comments" type="button" aria-pressed="false" title="Comments, notes and export (c)"><span class="bn-cicon">' + ICON.comment + '</span><span class="bn-qcount" id="bn-q-wrap" hidden>' + ICON.question + '<span class="n" id="bn-q-n">0/0</span></span></button>' +
-      /* Actions used once per round and settings sit in the More menu; the app adds its own items to #bn-menu-app. */
+      '<button class="bn-btn bn-comments" id="bn-comments" type="button" aria-pressed="false" title="Questions and comments (c)"><span class="bn-cicon">' + ICON.comment + '</span><span class="bn-qcount" id="bn-q-wrap" hidden>' + ICON.question + '<span class="n" id="bn-q-n">0/0</span></span></button>' +
+      /* Every command and setting sits in the More menu; the app adds its own items to #bn-menu-app. */
       '<span class="bn-more-wrap" id="bn-more-wrap">' +
-      '<button class="bn-btn bn-more" id="bn-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="bn-menu" aria-label="More" title="More: export, send, clear, light or dark, Vim keys">' + ICON.more + '</button>' +
+      '<button class="bn-btn bn-more" id="bn-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="bn-menu" aria-label="More" title="More: general notes, send, export, download, clear, light or dark, Vim keys">' + ICON.more + '</button>' +
       '<div class="bn-menu" id="bn-menu" role="menu" aria-label="More" hidden>' +
+      '<button class="bn-mi" id="bn-open-notes" type="button" role="menuitem" title="Notes on the whole page, not tied to one place">' + ICON.notes + '<span class="t">General notes</span><kbd>n</kbd></button>' +
       '<button class="bn-mi bn-send" id="bn-send" type="button" role="menuitem" hidden title="Send comments, answers and notes to the agent session that wrote this page">' + ICON.send + '<span class="t">Send to agent</span></button>' +
       '<button class="bn-mi" id="bn-export" type="button" role="menuitem" title="Copy comments, answers and notes as Markdown to the clipboard">' + ICON.copy + '<span class="t">Export Markdown</span><kbd>\u2318\u21e7X</kbd></button>' +
+      '<button class="bn-mi" id="bn-download" type="button" role="menuitem" title="Save comments, answers and notes as a Markdown file">' + ICON.download + '<span class="t">Download Markdown</span></button>' +
+      '<button class="bn-mi" id="bn-restore" type="button" role="menuitem" hidden title="Bring back the comments, answers and notes that the last revision cleared after your export">' + ICON.undo + '<span class="t">Restore cleared round</span></button>' +
       '<button class="bn-mi danger" id="bn-clear" type="button" role="menuitem" title="Clear all comments, answers and notes on this page">' + ICON.trash + '<span class="t">Clear all\u2026</span></button>' +
       '<div class="bn-menu-sep" role="separator"></div>' +
       '<button class="bn-mi bn-theme" id="bn-theme" type="button" role="menuitem">' + ICON.sun + ICON.moon + '<span class="t">Dark mode</span></button>' +
@@ -2856,79 +2865,80 @@
 
     /* ---------- Panel ---------- */
     var trigger = $('bn-comments'), pickBtn = $('bn-pick');
+    /* The panel holds the questions and the comments, two sections that fold. The whole aside is one scroll
+       container, its title row sticky at the top. overscroll-behavior: contain keeps a scroll that reaches the end
+       from chaining to the page, but a browser applies it only to a box that can scroll; with short lists the aside
+       could not, and a wheel or a finger over it scrolled the page behind (iPad Safari too). .anno-scroll is
+       therefore always 1px taller than the aside, so the aside always scrolls and always contains the gesture. A
+       CSS rule rather than a non-passive touchmove or wheel handler: it keeps scrolling on the compositor and
+       needs no per-gesture bookkeeping of which edge the list sits at. */
     var drawer = ui(el('aside', 'anno-drawer'));
-    drawer.setAttribute('aria-label', 'Comments');
+    drawer.setAttribute('aria-label', 'Questions and comments');
+    var panelIn = el('div', 'anno-scroll');
     var head = el('div', 'anno-head');
-    var title = el('h2', 'bn-notoc');
-    var headCount = el('span', 'n', '0');
-    var headAns = el('span', 'anno-head-ans'), headAnsN = el('span', 'n', '0');
-    title.appendChild(document.createTextNode('Comments'));
-    title.appendChild(headCount);
-    headAns.appendChild(el('span', 'sep', '\u00b7'));
-    headAns.appendChild(document.createTextNode('Answers'));
-    headAns.appendChild(headAnsN);
-    title.appendChild(headAns);
+    var title = el('h2', 'bn-notoc', 'Comments');
+    var notesBtn = el('button', 'anno-notes-btn');
+    notesBtn.type = 'button';
+    notesBtn.title = 'General notes (n)';
+    notesBtn.innerHTML = ICON.notes + '<span class="t">General notes</span><span class="dot" aria-hidden="true"></span>';
     var btnClose = el('button', 'bn-btn x');
     btnClose.type = 'button';
-    btnClose.setAttribute('aria-label', 'Close comments');
+    btnClose.setAttribute('aria-label', 'Close the panel');
     btnClose.title = 'Close (c or Esc)';
     btnClose.innerHTML = ICON.close;
-    title.appendChild(btnClose);
-    var notesLabel = el('label', 'anno-notes-l', 'General notes');
+    [title, notesBtn, btnClose].forEach(function (n) { head.appendChild(n); });
+    /* Sections: Questions (on a page with question cards), then Comments. Each header folds its list; the folded
+       state is one setting for every page. */
+    var SKEY = 'bn-panel-sections', folded = load(SKEY, {});
+    if (!folded || typeof folded !== 'object') folded = {};
+    function section(key, label, ul) {
+      var wrap = el('section', 'anno-section'), h = el('button', 'anno-sec anno-sec-h'), sum = el('span', 'sum');
+      h.type = 'button';
+      ul.id = 'bn-panel-' + key;
+      h.setAttribute('aria-controls', ul.id);
+      h.innerHTML = ICON.fold;
+      h.appendChild(document.createTextNode(label));
+      h.appendChild(sum);
+      function show() {
+        var open = !folded[key];
+        h.setAttribute('aria-expanded', open ? 'true' : 'false');
+        ul.hidden = !open;
+      }
+      h.addEventListener('click', function () {
+        folded = load(SKEY, {}) || {}; // another page may have changed the other section meanwhile
+        folded[key] = !folded[key];
+        put(SKEY, folded);
+        show();
+      });
+      show();
+      wrap.appendChild(h); wrap.appendChild(ul);
+      return { wrap: wrap, sum: sum };
+    }
+    var list = el('ul', 'anno-list');
+    var ansList = el('ul', 'anno-list anno-answers');
+    var ansSec = section('questions', 'Questions', ansList), comSec = section('comments', 'Comments', list);
+    var ansSum = ansSec.sum, comSum = comSec.sum;
+    var panelBody = el('div', 'anno-body');
+    panelBody.appendChild(ansSec.wrap); panelBody.appendChild(comSec.wrap);
+    panelIn.appendChild(head); panelIn.appendChild(panelBody);
+    drawer.appendChild(panelIn);
+    /* General notes: a textarea shown in a centred dialog (openNotes). While the dialog is closed it waits in a
+       hidden holder, so an image upload that ends meanwhile still lands in it. */
     var notesWrap = el('div', 'anno-notes-wrap');
     var notesTa = el('textarea');
     notesTa.id = 'bn-notes';
-    notesLabel.htmlFor = 'bn-notes';
+    notesTa.setAttribute('aria-label', 'General notes');
     notesTa.placeholder = 'Anything not tied to one place in the page';
     notesTa.value = notes;
     var notesInd = el('span', 'vim-mode');
     var notesFoot = el('div', 'anno-foot');
     notesFoot.appendChild(notesInd);
-    notesFoot.appendChild(el('span', 'hint', 'Saved as you type \u00b7 Cmd+Enter done'));
+    notesFoot.appendChild(el('span', 'hint', 'Saved as you type \u00b7 Cmd+Enter or Esc closes'));
     notesWrap.appendChild(notesTa); notesWrap.appendChild(notesFoot);
-    var actions = el('div', 'anno-actions');
-    var btnExport = el('button', 'anno-btn primary', 'Export Markdown');
-    var btnDownload = el('button', 'anno-btn', 'Download .md');
-    var btnClear = el('button', 'anno-btn danger anno-clear', 'Clear all');
-    btnClear.title = 'Delete all comments, answers and notes on this page';
-    var btnSend = el('button', 'anno-btn anno-send', 'Send to agent');
-    btnSend.title = 'Send comments, answers and notes to the agent session that wrote this page';
-    btnSend.hidden = true;
-    [btnExport, btnSend, btnDownload, btnClear].forEach(function (b) { b.type = 'button'; actions.appendChild(b); });
-    /* Send to agent's status line in the panel, with Start a new agent when no agent holds the page's sessions. */
-    var sendLine = el('p', 'anno-send-st'), sendText = el('span', 'txt'), sendNew = el('button', 'anno-btn', 'Start a new agent');
-    sendLine.setAttribute('role', 'status');
-    sendLine.hidden = true;
-    sendNew.type = 'button';
-    sendLine.appendChild(sendText); sendLine.appendChild(sendNew);
-    var status = el('p', 'anno-status', '');
-    var minor = el('div', 'anno-actions minor');
-    var vimLabel = el('label', 'anno-vim');
-    var vimBox = el('input');
-    vimBox.type = 'checkbox';
-    vimLabel.appendChild(vimBox);
-    vimLabel.appendChild(document.createTextNode('Vim keys'));
-    minor.appendChild(vimLabel);
-    var restoreBtn = el('button', 'anno-link');
-    restoreBtn.type = 'button';
-    restoreBtn.title = 'Bring back the comments, answers and notes that the last revision cleared after your export';
-    minor.appendChild(restoreBtn);
-    /* the shortcuts sit in the ? dialog; the panel keeps one link to it */
-    var keysBtn = el('button', 'anno-link anno-keys-link');
-    keysBtn.type = 'button';
-    keysBtn.title = 'Every shortcut (?); c opens and closes this panel';
-    keysBtn.innerHTML = 'Shortcuts <kbd>?</kbd>';
-    minor.appendChild(keysBtn);
-    [title, notesLabel, notesWrap, actions, sendLine, status, minor].forEach(function (n) { head.appendChild(n); });
-    /* Scrolling body in the export order: comments, then answers (the general notes sit above, in the head). */
-    var panelBody = el('div', 'anno-body');
-    var listL = el('p', 'anno-sec', 'Comments');
-    var list = el('ul', 'anno-list');
-    var ansL = el('p', 'anno-sec', 'Answers'), ansSum = el('span', 'sum');
-    ansL.appendChild(ansSum);
-    var ansList = el('ul', 'anno-list anno-answers');
-    [listL, list, ansL, ansList].forEach(function (n) { panelBody.appendChild(n); });
-    drawer.appendChild(head); drawer.appendChild(panelBody);
+    var notesPark = ui(el('div', 'bn-notes-park'));
+    notesPark.hidden = true;
+    notesPark.appendChild(notesWrap);
+    document.body.appendChild(notesPark);
     var addBtn = ui(el('button', 'anno-add', 'Add comment'));
     addBtn.type = 'button';
     addBtn.hidden = true;
@@ -3055,12 +3065,16 @@
     var notesShots = pasteImages(notesTa, notesVim.mode);
     notesWrap.insertBefore(notesShots.strip, notesFoot);
 
-    /* Notes grow with their content up to half the window; a height dragged by hand becomes the floor. */
-    var notesFloor = 0, notesSet = 0;
+    /* Notes grow with their content up to half the visible height (the part above an on-screen keyboard, where the
+       browser tells it); a height dragged by hand becomes the floor. The closed dialog's textarea is left alone. */
+    var notesFloor = 0, notesSet = 0, notesDlg = null;
     function fitNotes() {
       notesShots.show(); // the notes changed: Clear all, Restore, typing
+      notesBtn.classList.toggle('has-notes', !!notes.trim());
+      if (!notesDlg) return;
       if (notesSet && Math.abs(notesTa.offsetHeight - notesSet) > 1) notesFloor = notesTa.offsetHeight;
-      var max = Math.max(notesFloor, Math.round(window.innerHeight * 0.5));
+      var vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      var max = Math.max(notesFloor, Math.round(vh * 0.5));
       notesTa.style.height = 'auto';
       var h = notesTa.scrollHeight + (notesTa.offsetHeight - notesTa.clientHeight);
       notesTa.style.height = Math.min(Math.max(h, notesFloor), max) + 'px';
@@ -3077,16 +3091,74 @@
         notes = notesTa.value;
         put(NKEY, notes.trim() ? notes : null);
         notesVim.normal();
-        notesTa.blur();
+        closeNotes();
         say(notes.trim() ? 'Notes saved.' : '');
       }
     });
     window.addEventListener('resize', fitNotes);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', fitNotes);
 
-    /* Vim keys: one setting in localStorage, shown by the More menu item and the panel checkbox. */
+    /* The general notes dialog: centred like the Clear all confirmation (.bn-modal), but with its own keys, since
+       dialog() takes every key in the capture phase and the textarea needs its Vim keys. Esc (a bare one, after Vim
+       leaves insert mode), Cmd+Enter, Done and a click on the backdrop close it; the focus goes back where it was. */
+    function openNotes() {
+      if (notesDlg) { modal = notesDlg; return notesCursor(); }
+      if (modal) modal.close();
+      var prev = document.activeElement;
+      var wrap = ui(el('div', 'bn-modal bn-notes-modal'));
+      var box = el('div', 'bn-dialog bn-dialog-notes');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby', 'bn-notes-t');
+      var h = el('h2', 'bn-notoc bn-dialog-t', 'General notes');
+      h.id = 'bn-notes-t';
+      var row = el('div', 'bn-dialog-row'), done = el('button', 'anno-btn primary', 'Done');
+      done.type = 'button';
+      done.addEventListener('click', closeNotes);
+      row.appendChild(done);
+      box.appendChild(h); box.appendChild(notesWrap); box.appendChild(row);
+      wrap.appendChild(box);
+      box.addEventListener('keydown', function (e) {
+        // No page shortcut runs while the dialog is open, Cmd+K aside (the palette opens over it); Vim's own keys
+        // ran on the textarea first.
+        if (!palKey(e)) e.stopPropagation();
+        if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); closeNotes(); }
+        else if (e.key === 'Tab' && (e.target === done) !== e.shiftKey) { e.preventDefault(); (e.shiftKey ? done : notesTa).focus(); }
+      });
+      function onFocus(e) { if (!pal && !box.contains(e.target)) notesTa.focus({ preventScroll: true }); }
+      wrap.addEventListener('mousedown', function (e) { if (e.target === wrap) e.preventDefault(); });
+      wrap.addEventListener('click', function (e) { if (e.target === wrap) closeNotes(); });
+      document.addEventListener('focusin', onFocus, true);
+      document.body.appendChild(wrap);
+      notesDlg = modal = {
+        box: box, wrap: wrap, buttons: [done], under: true,
+        close: function () {
+          document.removeEventListener('focusin', onFocus, true);
+          notesPark.appendChild(notesWrap);
+          if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+          notesDlg = null;
+          if (modal && modal.wrap === wrap) modal = null;
+          if (prev && prev !== document.body && prev.focus && document.contains(prev)) prev.focus({ preventScroll: true });
+          else if (document.activeElement === notesTa) notesTa.blur();
+        }
+      };
+      notesCursor();
+    }
+    function notesCursor() {
+      notesVim.reset();
+      fitNotes();
+      notesTa.focus({ preventScroll: true });
+      var n = notesTa.value.length;
+      notesTa.setSelectionRange(n, n);
+      notesTa.scrollTop = notesTa.scrollHeight;
+    }
+    function closeNotes() { if (notesDlg) notesDlg.close(); }
+    notesBtn.addEventListener('click', function () { openNotes(); });
+    $('bn-open-notes').addEventListener('click', function () { openNotes(); });
+
+    /* Vim keys: one setting in localStorage, shown by the More menu item. */
     var vimTop = $('bn-vim');
     function showVim() {
-      vimBox.checked = vimOn;
       vimTop.setAttribute('aria-checked', vimOn ? 'true' : 'false');
       vimTop.title = 'Vim keys in comment boxes, answers and general notes: ' + (vimOn ? 'on' : 'off');
     }
@@ -3100,19 +3172,16 @@
       page.cursor.sync();
       publish();
     }
-    vimBox.addEventListener('change', function () { setVim(vimBox.checked); });
     vimTop.addEventListener('click', function () { setVim(!vimOn); });
     showVim();
 
-    /* Status line in the panel; with the panel closed (the More menu), the same message shows as a toast under the bar. */
+    /* Messages show as a toast under the bar, left of the open panel where there is room. */
     var toast = ui(el('div', 'bn-toast'));
     toast.setAttribute('role', 'status');
     toast.hidden = true;
     document.body.appendChild(toast);
     function say(msg, ms) {
-      status.textContent = msg || '';
-      if (msg) setTimeout(function () { if (status.textContent === msg) status.textContent = ''; }, Math.max(ms || 0, 4000));
-      if (!msg || drawer.classList.contains('open')) { toast.hidden = true; return; }
+      if (!msg) { toast.hidden = true; return; }
       toast.textContent = msg;
       toast.hidden = false;
       setTimeout(function () { if (toast.textContent === msg) toast.hidden = true; }, ms || 3000);
@@ -3132,12 +3201,11 @@
     function editKeys(a) { return filledKeys(a && a.edits); }
     function onPage(id) { return questions.some(function (q) { return q.id === id; }); }
     function savedAnswers() { return Object.keys(answers).filter(function (id) { return hasContent(answers[id]); }); }
-    function respondedCount() { return questions.filter(function (q) { return hasContent(answers[q.id]); }).length; }
     function renderAnswers() {
       ansList.textContent = '';
       var stale = savedAnswers().filter(function (id) { return !onPage(id); }).length;
-      ansL.hidden = ansList.hidden = !questions.length && !stale;
-      ansSum.textContent = questions.length ? answeredCount() + ' of ' + questions.length + ' answered' : '';
+      ansSec.wrap.hidden = !questions.length && !stale;
+      ansSum.textContent = questions.length ? answeredCount() + '/' + questions.length : '';
       questions.forEach(function (q) {
         var a = answers[q.id], li;
         if (!hasContent(a)) {
@@ -3172,9 +3240,7 @@
       if (qWrap) { qWrap.hidden = !questions.length; $('bn-q-n').textContent = answeredCount() + '/' + questions.length; }
       trigger.classList.toggle('has-q', !!questions.length);
       trigger.setAttribute('aria-label', store.length + ' comments' + (questions.length ? ', ' + answeredCount() + ' of ' + questions.length + ' questions answered' : ''));
-      headCount.textContent = String(store.length);
-      headAns.hidden = !questions.length;
-      headAnsN.textContent = String(respondedCount());
+      comSum.textContent = String(store.length);
       renderAnswers();
       list.textContent = '';
       if (!ordered.length) {
@@ -3196,26 +3262,17 @@
       if (open === undefined) open = !drawer.classList.contains('open');
       drawer.classList.toggle('open', open);
       trigger.setAttribute('aria-pressed', open ? 'true' : 'false');
-      if (open) fitNotes();
     }
     trigger.addEventListener('click', function () { openDrawer(); });
     btnClose.addEventListener('click', function () { openDrawer(false); });
-    function focusNotes() {
-      openDrawer(true);
-      notesVim.reset();
-      notesTa.focus({ preventScroll: true });
-      var n = notesTa.value.length;
-      notesTa.setSelectionRange(n, n);
-      notesTa.scrollTop = notesTa.scrollHeight;
-    }
     function togglePanel() {
       var open = !drawer.classList.contains('open');
       if (!open && drawer.contains(document.activeElement)) document.activeElement.blur();
       openDrawer(open);
     }
     function unpick(fn) { return function () { if (picking) setPick(false); fn(); }; }
-    command({ id: 'notes', leader: 'n', name: 'General notes', keys: ['n'], order: 10, help: 'Open the panel with the cursor in General notes',
-              run: unpick(focusNotes) });
+    command({ id: 'notes', leader: 'n', name: 'General notes', keys: ['n'], order: 10, help: 'Open the general notes in a dialog, with the cursor at the end',
+              run: unpick(openNotes) });
     command({ id: 'panel', leader: 'c', name: 'Comments panel', keys: ['c'], order: 20, help: 'Open or close the panel', run: unpick(togglePanel) });
     command({ id: 'keys', leader: '?', name: 'Keyboard shortcuts', keys: ['?'], order: 40, help: 'This list', run: unpick(showKeys) });
     command({ id: 'comment.selection', name: 'Comment on the selection', keys: ['Mod+Shift+M'], repeat: true, order: 50,
@@ -3228,7 +3285,7 @@
               help: 'Drag over text with the pen or the mouse to comment on it; Esc leaves the mode',
               run: function () { setHighlight(!highlighting); } });
     command({ id: 'export', leader: 'e', name: 'Export Markdown', keys: ['Mod+Shift+X'], order: 70,
-              help: 'Export comments, answers and notes as Markdown to the clipboard', run: function () { exportMd(true); } });
+              help: 'Export comments, answers and notes as Markdown to the clipboard', run: function () { exportMd(); } });
     /* Cmd+Enter acts in the comment box, the general notes and an answer box; Esc everywhere, as its handlers decide. */
     function doneBox() {
       var a = document.activeElement;
@@ -3250,18 +3307,19 @@
     command({ id: 'close', name: 'Close', keys: ['Esc'], local: true, order: 110, when: escapable,
               help: 'Leave pick or highlight mode, the search, a comment box or the panel; close the outline, a figure, a change note or the More menu',
               run: function () { press('Escape'); } });
-    /* Send sits in the More menu and the panel, offered while not busy; Start a new agent (or Resume anyway) only
-       while the status line or the open panel shows its button. */
+    /* Send sits in the More menu, offered while not busy; Start a new agent (or Resume anyway) only while the
+       status line under the bar shows its button. */
     function sendState() { return sender ? sender.state() : null; }
     function canSend() { var s = sendState(); return !!s && !s.busy; }
-    function canAgain() { var s = sendState(); return !!s && !s.busy && !!s.offer && (shown(sendBoxNew) || shown(sendNew)); }
+    function canAgain() { var s = sendState(); return !!s && !s.busy && !!s.offer && shown(sendBoxNew); }
     command({ id: 'send', leader: 's', name: 'Send to agent', when: canSend,
               help: 'Send comments, answers and notes to the agent session that wrote this page',
               run: function () { sendGone = null; sender.send(); } });
     command({ id: 'send.again', leader: 'a', name: 'Start a new agent', when: canAgain,
               help: 'Start a new agent, or resume anyway when the server held a resume back',
               run: function () { sendGone = null; sender.again(); } });
-    command({ id: 'download', leader: 'w', name: 'Download .md', run: function () { btnDownload.click(); } });
+    command({ id: 'download', leader: 'w', name: 'Download Markdown', help: 'Download comments, answers and notes as a Markdown file',
+              run: function () { downloadMd(); } });
     command({ id: 'clear', leader: 'x', name: 'Clear all', help: 'Delete all comments, answers and notes on this page', run: askClear });
     command({ id: 'restore', leader: 'u', name: 'Restore cleared round', when: function () { return !!prevArchive(); }, run: restorePrev });
     command({ id: 'vim', leader: 'v', name: 'Vim keys', help: 'Turn Vim keys in the text boxes on or off', run: function () { setVim(!vimOn); } });
@@ -3477,7 +3535,6 @@
         buttons: [{ label: 'Close', cls: 'primary' }]
       });
     }
-    keysBtn.addEventListener('click', showKeys);
 
     function anchorNode(c) {
       if (c.kind === 'el') return anchors[c.id] ? anchors[c.id].el : null;
@@ -3576,21 +3633,19 @@
       return out.join('\n').replace(/\n+$/, '\n');
     }
     function exportable() { return store.length || savedAnswers().length || notes.trim(); }
-    /* The More menu item and Cmd+Shift+X fall back to a download when the clipboard is blocked, since Download .md sits in the closed panel. */
-    function exportMd(fromBar) {
+    /* The More menu item and Cmd+Shift+X fall back to a download when the clipboard is blocked. */
+    function exportMd() {
       if (!exportable()) { say('Nothing to export yet.'); return; }
       copyText(markdown(), function (ok) {
         if (ok) { markSent(); say('Copied to clipboard as Markdown.'); }
-        else if (fromBar) { download(); markSent(); say('Copy blocked, downloaded ' + FILE + ' instead.'); }
-        else say('Copy blocked, use Download .md.');
+        else { download(); markSent(); say('Copy blocked, downloaded ' + FILE + ' instead.'); }
       });
     }
-    btnExport.addEventListener('click', function () { exportMd(false); });
-    $('bn-export').addEventListener('click', function () { exportMd(true); });
+    $('bn-export').addEventListener('click', function () { exportMd(); });
 
     /* ---------- Send to agent (agent-send.js, only on a page tidemark serves) ---------- */
-    /* The More menu item's line sits under the bar like the toast, with a close button; the panel has its own line.
-       Both show the same send. A Sent line under the bar goes away after a while, the panel's stays. */
+    /* The More menu item's line sits under the bar like the toast, with a close button. A Sent line goes away
+       after a while. */
     var sender = window.AgentSend && window.AgentSend.controller ? window.AgentSend.controller({
       markdown: markdown,
       exportable: function () { return !!exportable(); },
@@ -3600,7 +3655,6 @@
     }) : null;
     var sendBox = null, sendBoxText = null, sendBoxNew = null, sendGone = null, sendHide = 0;
     function sendChanged(s) {
-      sendLine.hidden = !s.text;
       if (!sendBox) return;
       if (s.text !== sendGone) sendGone = null;
       sendBox.hidden = !s.text || sendGone === s.text;
@@ -3626,10 +3680,9 @@
       sendBox.appendChild(sendBoxText); sendBox.appendChild(sendBoxNew); sendBox.appendChild(sendX);
       document.body.appendChild(sendBox);
       sender.view({ btn: $('bn-send'), line: sendBoxText, again: sendBoxNew });
-      sender.view({ btn: btnSend, line: sendText, again: sendNew });
-      [$('bn-send'), btnSend].forEach(function (b) { b.addEventListener('click', function () { sendGone = null; sender.send(); }); });
+      $('bn-send').addEventListener('click', function () { sendGone = null; sender.send(); });
       // Start a new agent, or Resume anyway when the server held a resume back: agent-send.js sets the label
-      [sendBoxNew, sendNew].forEach(function (b) { b.addEventListener('click', function () { sendGone = null; sender.again(); }); });
+      sendBoxNew.addEventListener('click', function () { sendGone = null; sender.again(); });
     }
     function download() {
       var url = URL.createObjectURL(new Blob([markdown()], { type: 'text/markdown;charset=utf-8' }));
@@ -3638,12 +3691,13 @@
       document.body.appendChild(a); a.click();
       setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 300);
     }
-    btnDownload.addEventListener('click', function () {
+    function downloadMd() {
       if (!exportable()) { say('Nothing to export yet.'); return; }
       download();
       markSent();
       say('Downloaded ' + FILE + '.');
-    });
+    }
+    $('bn-download').addEventListener('click', downloadMd);
     /* What Clear all deletes: every comment, every saved answer (a choice, a text or a note), the general notes. */
     function clearItems() {
       var n = store.length, na = savedAnswers().length, items = [];
@@ -3670,9 +3724,7 @@
       return p && typeof p === 'object' && ((p.comments && p.comments.length) || Object.keys(p.answers || {}).length || p.notes) ? p : null;
     }
     function showRestore() {
-      var p = prevArchive();
-      restoreBtn.hidden = !p;
-      if (p) restoreBtn.textContent = 'Restore cleared round';
+      $('bn-restore').hidden = !prevArchive();
     }
     function restorePrev() {
       var p = prevArchive();
@@ -3688,8 +3740,7 @@
       refresh(); showRestore();
       say('Restored the cleared round.');
     }
-    restoreBtn.addEventListener('click', restorePrev);
-    btnClear.addEventListener('click', askClear);
+    $('bn-restore').addEventListener('click', restorePrev);
     $('bn-clear').addEventListener('click', askClear);
     function askClear() {
       var items = clearItems();
@@ -3962,9 +4013,6 @@
       if (k === 'Escape' && !editable(e.target)) {
         closePop(); addBtn.hidden = true;
         if (drawer.classList.contains('open')) openDrawer(false);
-      } else if (k === 'Escape' && e.target === notesTa) {
-        if (vimOn) notesTa.blur(); /* back to the page, where the cursor waits */
-        openDrawer(false);
       }
     });
 
@@ -4799,6 +4847,8 @@
       restore: restorePrev,
       setNotes: function (s) { notesShots.set(s); notesTa.dispatchEvent(new Event('input')); },
       notesBox: function () { return notesTa; },
+      openNotes: openNotes,
+      closeNotes: closeNotes,
       addForRange: function (range, body) { return addComment(contextOf(range), body); },
       addForElement: function (t, body) { return addComment(elementContext(t), body); },
       selectorOf: selectorOf,

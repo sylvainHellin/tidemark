@@ -159,7 +159,7 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .bn-theme .sun { display: none; }
 :root[data-theme="dark"] .bn-theme .sun { display: block; }
 :root[data-theme="dark"] .bn-theme .moon { display: none; }
-.bn-send[hidden], .anno-send[hidden], .bn-send-st[hidden], .anno-send-st[hidden] { display: none; }
+.bn-send[hidden], .anno-send[hidden], .bn-send-st[hidden] { display: none; }
 .bn-search { flex: 0 1 25rem; min-width: 9rem; height: 2.25rem; display: flex; align-items: center;
              gap: .2rem; padding: 0 .3rem 0 .6rem; border: 1px solid var(--line); border-radius: var(--r-m);
              background: var(--surface); color: var(--muted); }
@@ -640,8 +640,8 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .bn-pick-hint { position: fixed; z-index: 66; left: 50%; bottom: 1.25rem; transform: translateX(-50%);
                 background: var(--ink); color: var(--bg); font: 500 .8rem/1.4 var(--font); padding: .45rem .8rem;
                 border-radius: var(--r-m); box-shadow: var(--shadow-lg); pointer-events: none; white-space: nowrap; }
-/* Feedback for the top bar Export and Clear buttons while the panel is closed. */
-.bn-toast { position: fixed; z-index: 66; top: calc(var(--bar-h) + .6rem); right: 1.25rem; max-width: min(24rem, calc(100vw - 2.5rem));
+/* Feedback for the commands (Export, Download, Clear all, the saved notes), under the bar and above the panel. */
+.bn-toast { position: fixed; z-index: 72; top: calc(var(--bar-h) + .6rem); right: 1.25rem; max-width: min(24rem, calc(100vw - 2.5rem));
             background: var(--ink); color: var(--bg); font: 500 .8rem/1.4 var(--font); padding: .45rem .8rem;
             border-radius: var(--r-m); box-shadow: var(--shadow-lg); pointer-events: none; animation: bn-fade .12s ease-out; }
 .bn-toast[hidden] { display: none; }
@@ -664,36 +664,48 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .bn-item-shown-btn { margin: .4rem 0 1.2rem; color: var(--muted); }
 .bn-item-shown-btn[hidden] { display: none; }
 @media print { .bn-item-bar, .bn-item-shown-btn { display: none !important; } }
-/* Send to agent: its status line under the bar (top bar button) and in the panel, one line each. */
-.bn-send-st { position: fixed; z-index: 65; top: calc(var(--bar-h) + .6rem); right: 1.25rem; max-width: min(28rem, calc(100vw - 1.5rem));
+/* Send to agent: its status line under the bar, one line with Start a new agent when the server offers it. */
+.bn-send-st { position: fixed; z-index: 72; top: calc(var(--bar-h) + .6rem); right: 1.25rem; max-width: min(28rem, calc(100vw - 1.5rem));
               display: flex; align-items: center; gap: .5rem; padding: .3rem .3rem .3rem .8rem; background: var(--surface);
               color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--shadow-lg);
               font: 500 .8rem/1.4 var(--font); animation: bn-fade .12s ease-out; }
-.bn-send-st .txt, .anno-send-st .txt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bn-send-st .anno-btn, .anno-send-st .anno-btn { flex: none; padding: .35rem .6rem; }
+.bn-send-st .txt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bn-send-st .anno-btn { flex: none; padding: .35rem .6rem; }
 .bn-send-st .x { height: 1.8rem; min-width: 1.8rem; padding: 0 .25rem; color: var(--muted); }
 .bn-send-st .x svg.i { width: 15px; height: 15px; }
-.anno-send-st { display: flex; align-items: center; gap: .5rem; margin: .55rem 0 0; font: 500 .8rem/1.4 var(--font); color: var(--ink); }
+/* Beside an open panel the toast and the send line move left of it, where a wide screen has room. */
+@media (min-width: 721px) {
+  .anno-drawer.open ~ .bn-toast, .anno-drawer.open ~ .bn-send-st { right: calc(min(380px, 92vw) + 1.25rem);
+    max-width: min(24rem, calc(100vw - min(380px, 92vw) - 2.5rem)); }
+}
 .anno-btn:disabled { opacity: .55; cursor: default; border-color: var(--line); color: var(--muted); }
 .anno-add { position: absolute; z-index: 60; display: inline-flex; align-items: center; gap: .35rem;
             font: 600 .76rem/1 var(--font); padding: .45rem .7rem; border: 0; border-radius: var(--r-s);
             background: var(--primary); color: var(--on-primary); cursor: pointer; box-shadow: var(--shadow); }
 .anno-add:hover { background: var(--primary-hover); }
+/* The panel: one scroll container (see report.js, Panel), its title row sticky at the top. overscroll-behavior
+   keeps a wheel or a finger over it from scrolling the page; .anno-scroll, 1px taller than the panel, makes sure
+   the panel can always scroll, which that rule needs to apply. */
 .anno-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; max-width: 92vw; z-index: 70;
                background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow-lg);
-               display: flex; flex-direction: column; transform: translateX(105%); transition: transform .18s ease;
-               visibility: hidden; }
+               overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+               transform: translateX(105%); transition: transform .18s ease; visibility: hidden; }
 .anno-drawer.open { transform: translateX(0); visibility: visible; }
-.anno-head { padding: 1rem 1rem .75rem; border-bottom: 1px solid var(--line); }
-.anno-head h2 { font: 600 1.05rem/1.2 var(--font-display); margin: 0; padding: 0; border: 0; display: flex; align-items: center; gap: .5rem; }
+.anno-scroll { min-height: calc(100% + 1px); }
+.anno-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: .5rem;
+             padding: .85rem .75rem .75rem 1rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+.anno-head h2 { flex: 1; min-width: 0; font: 600 1.05rem/1.2 var(--font-display); margin: 0; padding: 0; border: 0; }
 .anno-head h2::after { display: none; }
-.anno-head .n { color: var(--primary); font-variant-numeric: tabular-nums; }
-.anno-head-ans { display: inline-flex; align-items: center; gap: .5rem; }
-.anno-head-ans .sep { color: var(--faint); }
-.anno-head .x { margin-left: auto; }
-.anno-notes-l { display: block; font: 600 .66rem/1.4 var(--font); text-transform: uppercase; letter-spacing: .07em;
-                color: var(--muted); margin: .85rem 0 .3rem; }
-.anno-actions { display: flex; gap: .4rem; margin: .8rem 0 0; flex-wrap: wrap; align-items: center; }
+.anno-notes-btn { position: relative; flex: none; display: inline-flex; align-items: center; gap: .35rem; height: 2rem;
+                  padding: 0 .6rem; font: 500 .78rem/1 var(--font); color: var(--ink); background: var(--bg);
+                  border: 1px solid var(--line); border-radius: var(--r-s); cursor: pointer; }
+.anno-notes-btn:hover { border-color: var(--primary); color: var(--primary); }
+.anno-notes-btn:focus-visible { outline: none; box-shadow: var(--ring); }
+.anno-notes-btn svg.i { width: 15px; height: 15px; flex: none; }
+/* A dot on the button while the notes hold text. */
+.anno-notes-btn .dot { display: none; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%;
+                       background: var(--primary); box-shadow: 0 0 0 2px var(--surface); }
+.anno-notes-btn.has-notes .dot { display: block; }
 .anno-btn { font: 500 .8rem/1 var(--font); padding: .5rem .7rem; border: 1px solid var(--line); border-radius: var(--r-s);
             background: var(--bg); color: var(--ink); cursor: pointer; }
 .anno-btn:hover { border-color: var(--primary); color: var(--primary); }
@@ -703,27 +715,19 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .anno-btn.danger:hover { background: var(--danger); color: var(--on-primary); }
 .anno-btn.danger.solid { background: var(--danger); color: var(--on-primary); }
 .anno-btn.danger.solid:hover { filter: brightness(.9); }
-.anno-actions .anno-clear { margin-left: auto; background: none; border-color: transparent; padding-left: .45rem; padding-right: .45rem; }
-.anno-actions .anno-clear:hover { background: var(--danger-bg); color: var(--danger); }
-.anno-actions.minor { margin: .5rem 0 0; }
-.anno-actions.minor .anno-link { margin-left: auto; font: 500 .74rem/1 var(--font); }
-.anno-vim { display: inline-flex; align-items: center; gap: .35rem; font: 500 .74rem/1 var(--font); color: var(--muted); cursor: pointer; }
-.anno-vim input { accent-color: var(--primary); margin: 0; }
-@supports selector(:has(a)) {
-  .anno-vim { border-radius: 4px; }
-  .anno-vim input:focus-visible { outline: none; }
-  .anno-vim:has(input:focus-visible) { box-shadow: var(--ring); }
-}
-.anno-status { font-size: .76rem; color: var(--muted); margin: .5rem 0 0; min-height: 1em; }
-.anno-actions.minor .anno-keys-link { margin-left: .9rem; }
-.anno-keys-link kbd { font-size: .64rem; padding: 0 .3rem; color: var(--ink); }
-.anno-link { font: inherit; color: var(--primary); background: none; border: 0; padding: 0 .1rem; border-radius: 4px; cursor: pointer; }
-.anno-link:hover { text-decoration: underline; }
-/* Panel body, in the export order: comments, then answers. */
-.anno-body { flex: 1; min-height: 0; overflow-y: auto; padding: .2rem .85rem 2rem; }
-.anno-sec { display: flex; align-items: baseline; gap: .5rem; font: 600 .66rem/1.4 var(--font); text-transform: uppercase;
-            letter-spacing: .07em; color: var(--muted); margin: .85rem .1rem .45rem; }
-.anno-sec .sum { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: .72rem; }
+/* Panel body: Questions, then Comments; each header is a button that folds its list. */
+.anno-body { padding: .2rem .85rem 2rem; }
+.anno-section[hidden] { display: none; }
+.anno-sec { display: flex; align-items: center; gap: .4rem; font: 600 .66rem/1.4 var(--font); text-transform: uppercase;
+            letter-spacing: .07em; color: var(--muted); margin: .85rem 0 .45rem; }
+.anno-sec .sum { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: .72rem;
+                 font-variant-numeric: tabular-nums; }
+.anno-sec-h { width: 100%; padding: .3rem .25rem; background: none; border: 0; border-radius: var(--r-s); cursor: pointer; text-align: left; }
+.anno-sec-h:hover { color: var(--ink); }
+.anno-sec-h:focus-visible { outline: none; box-shadow: var(--ring); }
+.anno-sec-h svg.i { width: 14px; height: 14px; flex: none; transition: transform .15s ease; }
+.anno-sec-h[aria-expanded="false"] svg.i { transform: rotate(-90deg); }
+.anno-list[hidden] { display: none; }
 .anno-list { list-style: none; margin: 0; padding: 0; }
 .anno-list li { border: 1px solid var(--line); border-radius: var(--r-m);
                 padding: .6rem .75rem; margin: 0 0 .5rem; background: var(--bg); cursor: pointer; transition: border-color .12s; }
@@ -751,18 +755,19 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
             box-shadow: var(--shadow-lg); padding: .75rem .85rem; }
 .anno-pop .quote { margin: 0 0 .55rem; }
 .anno-pop .sel { margin: -.3rem 0 .55rem; }
-.anno-pop textarea, .anno-drawer textarea { display: block; width: 100%; font: 400 .88rem/1.5 var(--font); min-height: 5.5rem;
+.anno-pop textarea, .bn-dialog-notes textarea { display: block; width: 100%; font: 400 .88rem/1.5 var(--font); min-height: 5.5rem;
                      padding: .45rem .55rem; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg);
                      color: var(--ink); resize: vertical; }
-.anno-drawer textarea { min-height: min(12.75rem, 32vh); } /* about nine lines; report.js grows it to half the window */
-.anno-pop textarea:focus, .anno-drawer textarea:focus { outline: none; border-color: var(--primary); box-shadow: var(--ring-field); }
+/* about nine lines; report.js grows it to half the visible height, the part above an on-screen keyboard */
+.bn-dialog-notes textarea { min-height: min(12.75rem, 32dvh); }
+.anno-pop textarea:focus, .bn-dialog-notes textarea:focus { outline: none; border-color: var(--primary); box-shadow: var(--ring-field); }
 .anno-pop .row { display: flex; gap: .4rem; margin: .55rem 0 0; align-items: center; flex-wrap: wrap; }
 /* Line under a review textarea: Vim mode on the left, key hint on the right, never over the text. */
 .anno-foot { display: flex; align-items: center; gap: .5rem; margin: .35rem 0 0; min-height: 1.15rem; }
 .anno-foot .hint { font-size: .7rem; color: var(--muted); margin-left: auto; text-align: right; }
 .anno-foot .hint.warn { color: var(--accent); }
 /* A comment box or the general notes while a pasted image uploads: read-only and dimmed. */
-.anno-pop textarea[aria-busy="true"], .anno-drawer textarea[aria-busy="true"] { opacity: .6; cursor: progress; }
+.anno-pop textarea[aria-busy="true"], .bn-dialog-notes textarea[aria-busy="true"] { opacity: .6; cursor: progress; }
 /* Thumbnails of the images pasted into a comment box or the general notes, under the box. */
 .anno-shots { display: flex; flex-wrap: wrap; gap: .4rem; margin: .45rem 0 0; }
 .anno-shots img { display: block; max-width: 8rem; max-height: 5.5rem; border: 1px solid var(--line);
@@ -778,6 +783,13 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .bn-dialog { width: min(26rem, 100%); max-height: calc(100vh - 3rem); overflow: auto; background: var(--surface); color: var(--ink);
              border: 1px solid var(--line); border-radius: var(--r-l); box-shadow: var(--shadow-lg); padding: 1.2rem 1.35rem 1.1rem; }
 .bn-dialog-keys { width: min(36rem, 100%); }
+/* General notes: as wide as a phone allows, never taller than the part of the screen above the keyboard. */
+.bn-dialog-notes { width: min(34rem, 100%); max-height: calc(100dvh - 3rem); }
+.bn-dialog-notes .bn-dialog-row { margin-top: .75rem; }
+@media (max-width: 720px) {
+  .bn-notes-modal { padding: .75rem; }
+  .bn-dialog-notes { max-height: calc(100dvh - 1.5rem); padding: 1rem 1rem .9rem; }
+}
 .bn-dialog .bn-dialog-t { font: 600 1.15rem/1.3 var(--font-display); letter-spacing: -.01em; margin: 0 0 .65rem; padding: 0; border: 0; }
 .bn-dialog .bn-dialog-t::after { display: none; }
 .bn-dialog-b { font-size: .9rem; line-height: 1.5; }
@@ -898,7 +910,7 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
   body { font-size: 10pt; background: #fff; }
   .bn-bar, .bn-toc, .bn-lightbox, .bn-copy, .bn-skip, .anno-add, .anno-drawer, .anno-pop, .bn-pins,
   .bn-pick-hl, .bn-pick-hint, .bn-hl-live, .bn-modal, .bn-toast, .bn-send-st, .bn-fold, del.bn-del, .bn-chgbars, .bn-chg-pop, .q-foot,
-  .bn-cursor { display: none !important; }
+  .bn-cursor, .bn-notes-park { display: none !important; }
   mark.bn-ins { background: none; box-shadow: none; }
   .bn-chg-new:not(tr), .bn-chg-new > td, .bn-chg-new > th { background-color: transparent !important; box-shadow: none !important; }
   mark.anno { background: none; box-shadow: none; padding: 0; }
