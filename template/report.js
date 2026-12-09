@@ -258,6 +258,13 @@
     return Math.max(2 * fuzzy(q, c.name), 1.5 * fuzzy(q, c.id), help.indexOf(q) !== -1 ? q.length : -1);
   }
   function palKey(e) { return (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || e.code === 'KeyK'); }
+  /* The Mod chord of a page command that can run now (Cmd+Shift+X): a dialog that keeps the page's keys from the
+     page (the general notes) lets it through to the dispatcher. */
+  function modCommand(e) {
+    return commands.some(function (c) {
+      return !c.local && ownKeys(c).some(function (k) { return k.split('+').indexOf('Mod') !== -1 && keyMatches(e, k); }) && c.when();
+    });
+  }
   function openPalette(o) {
     o = o || {};
     if (pal) return pal;
@@ -376,8 +383,10 @@
     document.addEventListener('focusin', onFocus, true);
     document.body.appendChild(wrap);
     render();
-    q.focus({ preventScroll: true });
+    /* Active before the query takes the focus: a dialog below (the general notes) keeps the focus inside it only
+       while no palette is open, so it would pull the focus, and the typing, back to itself. */
     pal = modal = { close: close, box: box, wrap: wrap, buttons: [] };
+    q.focus({ preventScroll: true });
     return pal;
   }
   document.addEventListener('keydown', function (e) {
@@ -2919,7 +2928,9 @@
     var ansSec = section('questions', 'Questions', ansList), comSec = section('comments', 'Comments', list);
     var ansSum = ansSec.sum, comSum = comSec.sum;
     var panelBody = el('div', 'anno-body');
-    panelBody.appendChild(ansSec.wrap); panelBody.appendChild(comSec.wrap);
+    var staleLine = el('p', 'anno-stale');
+    staleLine.hidden = true;
+    panelBody.appendChild(ansSec.wrap); panelBody.appendChild(comSec.wrap); panelBody.appendChild(staleLine);
     panelIn.appendChild(head); panelIn.appendChild(panelBody);
     drawer.appendChild(panelIn);
     /* General notes: a textarea shown in a centred dialog (openNotes). While the dialog is closed it waits in a
@@ -3065,38 +3076,59 @@
     var notesShots = pasteImages(notesTa, notesVim.mode);
     notesWrap.insertBefore(notesShots.strip, notesFoot);
 
-    /* Notes grow with their content up to half the visible height (the part above an on-screen keyboard, where the
-       browser tells it); a height dragged by hand becomes the floor. The closed dialog's textarea is left alone. */
+    /* Notes grow with their content up to half the visible height, and never past the room the dialog leaves in
+       the visible part of the page (above an on-screen keyboard, where the browser tells it); a height dragged by
+       hand becomes the floor. The closed dialog's textarea is left alone. */
     var notesFloor = 0, notesSet = 0, notesDlg = null;
+    function markNotes() { notesBtn.classList.toggle('has-notes', !!notes.trim()); }
+    markNotes();
     function fitNotes() {
       notesShots.show(); // the notes changed: Clear all, Restore, typing
-      notesBtn.classList.toggle('has-notes', !!notes.trim());
+      markNotes();
       if (!notesDlg) return;
+      placeNotes();
       if (notesSet && Math.abs(notesTa.offsetHeight - notesSet) > 1) notesFloor = notesTa.offsetHeight;
-      var vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-      var max = Math.max(notesFloor, Math.round(vh * 0.5));
+      var vv = window.visualViewport, vh = vv ? vv.height : window.innerHeight;
+      var wcs = getComputedStyle(notesDlg.wrap), bcs = getComputedStyle(notesDlg.box);
+      // the room in the visible part once the dialog's padding, title, foot and Done row have theirs
+      var room = notesDlg.wrap.clientHeight - parseFloat(wcs.paddingTop) - parseFloat(wcs.paddingBottom) -
+        (notesDlg.box.scrollHeight - notesTa.offsetHeight) - parseFloat(bcs.borderTopWidth) - parseFloat(bcs.borderBottomWidth);
+      room = Math.max(48, Math.floor(room));
+      notesTa.style.minHeight = '';
+      if (parseFloat(getComputedStyle(notesTa).minHeight) > room) notesTa.style.minHeight = room + 'px';
+      var max = Math.min(Math.max(notesFloor, Math.round(vh * 0.5)), room);
       notesTa.style.height = 'auto';
       var h = notesTa.scrollHeight + (notesTa.offsetHeight - notesTa.clientHeight);
       notesTa.style.height = Math.min(Math.max(h, notesFloor), max) + 'px';
       notesSet = notesTa.offsetHeight;
+    }
+    /* The dialog covers the visual viewport, not the layout one: on iOS an on-screen keyboard shrinks only the
+       visual viewport and may scroll it down the layout one, so a dialog sized to the layout viewport would put
+       Done under the keyboard. Elsewhere both are the same. */
+    function placeNotes() {
+      var vv = window.visualViewport, s = notesDlg && notesDlg.wrap.style;
+      if (!s || !vv) return;
+      s.top = vv.offsetTop + 'px'; s.left = vv.offsetLeft + 'px';
+      s.width = vv.width + 'px'; s.height = vv.height + 'px';
+      s.right = 'auto'; s.bottom = 'auto';
     }
     notesTa.addEventListener('input', function () {
       notes = notesTa.value;
       put(NKEY, notes.trim() ? notes : null);
       fitNotes();
     });
-    notesTa.addEventListener('keydown', function (e) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        e.preventDefault();
-        notes = notesTa.value;
-        put(NKEY, notes.trim() ? notes : null);
-        notesVim.normal();
-        closeNotes();
-        say(notes.trim() ? 'Notes saved.' : '');
-      }
-    });
+    /* Cmd+Enter saves and closes, from the textarea or Done; Vim's keys on the textarea run first. */
+    function notesDone(e) {
+      if (!((e.metaKey || e.ctrlKey) && e.key === 'Enter') || e.defaultPrevented) return;
+      e.preventDefault();
+      notes = notesTa.value;
+      put(NKEY, notes.trim() ? notes : null);
+      notesVim.normal();
+      closeNotes();
+      say(notes.trim() ? 'Notes saved.' : '');
+    }
+    notesTa.addEventListener('keydown', notesDone);
     window.addEventListener('resize', fitNotes);
-    if (window.visualViewport) window.visualViewport.addEventListener('resize', fitNotes);
 
     /* The general notes dialog: centred like the Clear all confirmation (.bn-modal), but with its own keys, since
        dialog() takes every key in the capture phase and the textarea needs its Vim keys. Esc (a bare one, after Vim
@@ -3119,21 +3151,25 @@
       box.appendChild(h); box.appendChild(notesWrap); box.appendChild(row);
       wrap.appendChild(box);
       box.addEventListener('keydown', function (e) {
-        // No page shortcut runs while the dialog is open, Cmd+K aside (the palette opens over it); Vim's own keys
-        // ran on the textarea first.
-        if (!palKey(e)) e.stopPropagation();
+        // No bare page key runs while the dialog is open; Cmd+K (the palette opens over it) and the Mod chord of a
+        // command that can run (Cmd+Shift+X) go through. Vim's own keys ran on the textarea first.
+        if (!palKey(e) && !modCommand(e)) e.stopPropagation();
         if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); closeNotes(); }
         else if (e.key === 'Tab' && (e.target === done) !== e.shiftKey) { e.preventDefault(); (e.shiftKey ? done : notesTa).focus(); }
+        else if (e.target !== notesTa) notesDone(e);
       });
       function onFocus(e) { if (!pal && !box.contains(e.target)) notesTa.focus({ preventScroll: true }); }
       wrap.addEventListener('mousedown', function (e) { if (e.target === wrap) e.preventDefault(); });
       wrap.addEventListener('click', function (e) { if (e.target === wrap) closeNotes(); });
       document.addEventListener('focusin', onFocus, true);
+      var vv = window.visualViewport;
+      if (vv) { vv.addEventListener('resize', fitNotes); vv.addEventListener('scroll', fitNotes); }
       document.body.appendChild(wrap);
       notesDlg = modal = {
         box: box, wrap: wrap, buttons: [done], under: true,
         close: function () {
           document.removeEventListener('focusin', onFocus, true);
+          if (vv) { vv.removeEventListener('resize', fitNotes); vv.removeEventListener('scroll', fitNotes); }
           notesPark.appendChild(notesWrap);
           if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
           notesDlg = null;
@@ -3175,11 +3211,14 @@
     vimTop.addEventListener('click', function () { setVim(!vimOn); });
     showVim();
 
-    /* Messages show as a toast under the bar, left of the open panel where there is room. */
+    /* Messages show as a toast under the bar (and under the send line), left of the open panel where there is room. */
     var toast = ui(el('div', 'bn-toast'));
     toast.setAttribute('role', 'status');
     toast.hidden = true;
-    document.body.appendChild(toast);
+    /* The send line, the toast and the item toast stack in one column under the bar, so none covers another. */
+    var notices = ui(el('div', 'bn-notices'));
+    notices.appendChild(toast);
+    document.body.appendChild(notices);
     function say(msg, ms) {
       if (!msg) { toast.hidden = true; return; }
       toast.textContent = msg;
@@ -3204,7 +3243,11 @@
     function renderAnswers() {
       ansList.textContent = '';
       var stale = savedAnswers().filter(function (id) { return !onPage(id); }).length;
-      ansSec.wrap.hidden = !questions.length && !stale;
+      ansSec.wrap.hidden = !questions.length;
+      // Saved answers to questions no longer on the page: a line in the Questions list, or under the Comments
+      // on a page without question cards, so Clear all's count of answers never comes as a surprise.
+      staleLine.hidden = !!questions.length || !stale;
+      staleLine.textContent = stale ? staleText(stale) : '';
       ansSum.textContent = questions.length ? answeredCount() + '/' + questions.length : '';
       questions.forEach(function (q) {
         var a = answers[q.id], li;
@@ -3233,7 +3276,10 @@
         li.title = 'Show question ' + q.num + ' in the page';
         ansList.appendChild(li);
       });
-      if (stale) ansList.appendChild(el('li', 'anno-empty', stale + (stale === 1 ? ' saved answer belongs to a question' : ' saved answers belong to questions') + ' no longer on the page.'));
+      if (stale && questions.length) ansList.appendChild(el('li', 'anno-empty', staleText(stale)));
+    }
+    function staleText(n) {
+      return n + (n === 1 ? ' saved answer belongs to a question' : ' saved answers belong to questions') + ' no longer on the page.';
     }
     function renderPanel() {
       var qWrap = $('bn-q-wrap');
@@ -3276,11 +3322,11 @@
     command({ id: 'panel', leader: 'c', name: 'Comments panel', keys: ['c'], order: 20, help: 'Open or close the panel', run: unpick(togglePanel) });
     command({ id: 'keys', leader: '?', name: 'Keyboard shortcuts', keys: ['?'], order: 40, help: 'This list', run: unpick(showKeys) });
     command({ id: 'comment.selection', name: 'Comment on the selection', keys: ['Mod+Shift+M'], repeat: true, order: 50,
-              when: function () { return !!liveRange(); }, help: 'Comment on the selected text',
+              when: function () { return !notesDlg && !!liveRange(); }, help: 'Comment on the selected text',
               run: function () { startText(liveRange()); } });
     command({ id: 'pick', leader: 'p', name: 'Pick an element', keys: ['Mod+Shift+E'], repeat: true, order: 60,
               help: 'Pick an element; <kbd>\u2191</kbd> <kbd>\u2193</kbd> widen or narrow, <kbd>Enter</kbd> comments',
-              run: function () { setPick(!picking); } });
+              when: function () { return !notesDlg; }, run: function () { setPick(!picking); } });
     command({ id: 'highlight', leader: 'i', name: 'Highlight mode', repeat: true, order: 65,
               help: 'Drag over text with the pen or the mouse to comment on it; Esc leaves the mode',
               run: function () { setHighlight(!highlighting); } });
@@ -3678,7 +3724,7 @@
       sendX.innerHTML = ICON.close;
       sendX.addEventListener('click', function () { sendGone = sendBoxText.textContent; sendBox.hidden = true; });
       sendBox.appendChild(sendBoxText); sendBox.appendChild(sendBoxNew); sendBox.appendChild(sendX);
-      document.body.appendChild(sendBox);
+      notices.insertBefore(sendBox, toast);
       sender.view({ btn: $('bn-send'), line: sendBoxText, again: sendBoxNew });
       $('bn-send').addEventListener('click', function () { sendGone = null; sender.send(); });
       // Start a new agent, or Resume anyway when the server held a resume back: agent-send.js sets the label
@@ -3715,7 +3761,7 @@
       questions.forEach(function (q) { q.load(); });
       if (window.bnSearch) bnSearch.refresh(); // reloaded option texts move an open search's hits
       closePop();
-      refresh();
+      refresh(); showRestore();
       say('Cleared ' + items.join(', ') + '.');
     }
     /* Restore: merge the archive of the last sweep back; current items win on a clash. */
@@ -4202,7 +4248,7 @@
       if (!itemToast) {
         itemToast = ui(el('div', 'bn-toast bn-item-toast'));
         itemToast.setAttribute('role', 'status');
-        document.body.appendChild(itemToast);
+        notices.appendChild(itemToast);
       }
       clearTimeout(itemToastT);
       itemToast.textContent = '';

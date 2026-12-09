@@ -640,8 +640,12 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .bn-pick-hint { position: fixed; z-index: 66; left: 50%; bottom: 1.25rem; transform: translateX(-50%);
                 background: var(--ink); color: var(--bg); font: 500 .8rem/1.4 var(--font); padding: .45rem .8rem;
                 border-radius: var(--r-m); box-shadow: var(--shadow-lg); pointer-events: none; white-space: nowrap; }
-/* Feedback for the commands (Export, Download, Clear all, the saved notes), under the bar and above the panel. */
-.bn-toast { position: fixed; z-index: 72; top: calc(var(--bar-h) + .6rem); right: 1.25rem; max-width: min(24rem, calc(100vw - 2.5rem));
+/* Notices under the bar and above the panel, one column so none covers another: the send line, then a toast, then
+   the item toast. The column lets clicks through; the send line and the item toast take them. */
+.bn-notices { position: fixed; z-index: 72; top: calc(var(--bar-h) + .6rem); right: 1.25rem; display: flex; flex-direction: column;
+              align-items: flex-end; gap: .4rem; max-width: min(28rem, calc(100vw - 1.5rem)); pointer-events: none; }
+/* Feedback for the commands (Export, Download, Clear all, the saved notes). */
+.bn-toast { max-width: min(24rem, 100%);
             background: var(--ink); color: var(--bg); font: 500 .8rem/1.4 var(--font); padding: .45rem .8rem;
             border-radius: var(--r-m); box-shadow: var(--shadow-lg); pointer-events: none; animation: bn-fade .12s ease-out; }
 .bn-toast[hidden] { display: none; }
@@ -665,17 +669,16 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .bn-item-shown-btn[hidden] { display: none; }
 @media print { .bn-item-bar, .bn-item-shown-btn { display: none !important; } }
 /* Send to agent: its status line under the bar, one line with Start a new agent when the server offers it. */
-.bn-send-st { position: fixed; z-index: 72; top: calc(var(--bar-h) + .6rem); right: 1.25rem; max-width: min(28rem, calc(100vw - 1.5rem));
-              display: flex; align-items: center; gap: .5rem; padding: .3rem .3rem .3rem .8rem; background: var(--surface);
+.bn-send-st { max-width: 100%; pointer-events: auto; display: flex; align-items: center; gap: .5rem; padding: .3rem .3rem .3rem .8rem; background: var(--surface);
               color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--shadow-lg);
               font: 500 .8rem/1.4 var(--font); animation: bn-fade .12s ease-out; }
 .bn-send-st .txt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bn-send-st .anno-btn { flex: none; padding: .35rem .6rem; }
 .bn-send-st .x { height: 1.8rem; min-width: 1.8rem; padding: 0 .25rem; color: var(--muted); }
 .bn-send-st .x svg.i { width: 15px; height: 15px; }
-/* Beside an open panel the toast and the send line move left of it, where a wide screen has room. */
+/* Beside an open panel the notices move left of it, where a wide screen has room. */
 @media (min-width: 721px) {
-  .anno-drawer.open ~ .bn-toast, .anno-drawer.open ~ .bn-send-st { right: calc(min(380px, 92vw) + 1.25rem);
+  .anno-drawer.open ~ .bn-notices { right: calc(min(380px, 92vw) + 1.25rem);
     max-width: min(24rem, calc(100vw - min(380px, 92vw) - 2.5rem)); }
 }
 .anno-btn:disabled { opacity: .55; cursor: default; border-color: var(--line); color: var(--muted); }
@@ -734,6 +737,8 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .anno-list li:hover { border-color: var(--line-strong); }
 .anno-list li.orphan { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
 .anno-list li.orphan .meta { color: var(--danger); }
+.anno-stale { margin: .6rem .2rem 0; font-size: .86rem; color: var(--muted); }
+.anno-stale[hidden] { display: none; }
 .anno-list li.anno-empty { border: 0; background: none; cursor: default; font-size: .86rem; color: var(--muted); padding: .4rem .2rem; }
 .anno-list li.anno-ans .meta { color: var(--ok); }
 .anno-list li.anno-ans.partial .meta { color: var(--accent); }
@@ -783,12 +788,13 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .bn-dialog { width: min(26rem, 100%); max-height: calc(100vh - 3rem); overflow: auto; background: var(--surface); color: var(--ink);
              border: 1px solid var(--line); border-radius: var(--r-l); box-shadow: var(--shadow-lg); padding: 1.2rem 1.35rem 1.1rem; }
 .bn-dialog-keys { width: min(36rem, 100%); }
-/* General notes: as wide as a phone allows, never taller than the part of the screen above the keyboard. */
-.bn-dialog-notes { width: min(34rem, 100%); max-height: calc(100dvh - 3rem); }
+/* General notes: as wide as a phone allows, never taller than the overlay, which report.js sizes to the visible part
+   of the screen (above an on-screen keyboard). */
+.bn-dialog-notes { width: min(34rem, 100%); max-height: 100%; }
 .bn-dialog-notes .bn-dialog-row { margin-top: .75rem; }
 @media (max-width: 720px) {
   .bn-notes-modal { padding: .75rem; }
-  .bn-dialog-notes { max-height: calc(100dvh - 1.5rem); padding: 1rem 1rem .9rem; }
+  .bn-dialog-notes { padding: 1rem 1rem .9rem; }
 }
 .bn-dialog .bn-dialog-t { font: 600 1.15rem/1.3 var(--font-display); letter-spacing: -.01em; margin: 0 0 .65rem; padding: 0; border: 0; }
 .bn-dialog .bn-dialog-t::after { display: none; }
@@ -890,7 +896,7 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
   .bn-search.has-q:not(:focus-within) { color: var(--primary); background: var(--primary-soft); }
   .bn-search:focus-within { position: absolute; z-index: 3; left: .75rem; right: .75rem; top: 50%; transform: translateY(-50%);
                             background: var(--surface); }
-  .bn-send-st { right: .75rem; }
+  .bn-notices { right: .75rem; }
   /* An export from the panel still marks the page as read. */
   .bn-chg .bn-chg-read { display: none; }
   .bn-search { min-width: 5rem; }
@@ -909,7 +915,7 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
   @page { margin: 16mm 15mm; }
   body { font-size: 10pt; background: #fff; }
   .bn-bar, .bn-toc, .bn-lightbox, .bn-copy, .bn-skip, .anno-add, .anno-drawer, .anno-pop, .bn-pins,
-  .bn-pick-hl, .bn-pick-hint, .bn-hl-live, .bn-modal, .bn-toast, .bn-send-st, .bn-fold, del.bn-del, .bn-chgbars, .bn-chg-pop, .q-foot,
+  .bn-pick-hl, .bn-pick-hint, .bn-hl-live, .bn-modal, .bn-notices, .bn-fold, del.bn-del, .bn-chgbars, .bn-chg-pop, .q-foot,
   .bn-cursor, .bn-notes-park { display: none !important; }
   mark.bn-ins { background: none; box-shadow: none; }
   .bn-chg-new:not(tr), .bn-chg-new > td, .bn-chg-new > th { background-color: transparent !important; box-shadow: none !important; }

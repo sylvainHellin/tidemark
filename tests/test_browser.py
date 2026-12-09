@@ -1258,6 +1258,9 @@ class Commands(Browser):
         self.assertTrue(self.page.get_by_role("dialog", name="General notes").is_visible(), "n opens the notes dialog")
         self.assertFalse(self.page.evaluate("bn.review.isOpen()"), "and leaves the panel closed")
         self.assertFalse(self.page.evaluate("bnChanges.state().on"))
+        kb.press("Control+Shift+E")
+        self.assertFalse(self.page.evaluate("bn.review.picking()"), "Cmd+Shift+E does nothing from the notes dialog")
+        self.assertTrue(self.page.get_by_role("dialog", name="General notes").is_visible())
         kb.press("Escape")
         self.assertIsNone(self.page.evaluate("bn.review.dialog()"))
         self.page.focus("#bn-q")
@@ -1379,6 +1382,23 @@ class Commands(Browser):
         self.page.keyboard.press(" ")
         self.page.keyboard.press("c")
         self.assertFalse(self.cmd("send.again", "when"), "the open panel has no Start button of its own")
+
+    def test_the_send_line_and_a_toast_stack_without_covering_each_other(self):
+        self.send_page("commands-stack", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='{"route": "none", "state": "none"}'))
+        self.page.evaluate("bn.review.setNotes('a note')")
+        self.page.evaluate("navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }")
+        self.cmd("send")
+        self.page.wait_for_selector(".bn-send-st .anno-btn", state="visible")
+        for panel in (False, True):
+            self.page.evaluate(f"bn.review.open({'true' if panel else 'false'})")
+            self.page.wait_for_timeout(300)
+            self.cmd("export")
+            self.page.wait_for_selector(".bn-toast:not(.bn-item-toast)", state="visible")
+            s = self.page.locator(".bn-send-st").bounding_box()
+            t = self.page.locator(".bn-toast:not(.bn-item-toast)").bounding_box()
+            self.assertTrue(s["y"] + s["height"] <= t["y"] or t["y"] + t["height"] <= s["y"],
+                            f"panel open: {panel}; send line {s}, toast {t}")
 
     def test_filter_waits_for_a_query_and_a_dialog_covers_the_bar(self):
         self.revised("commands-filter")
@@ -1565,6 +1585,96 @@ class Panel(Browser):
         self.page.evaluate("bn.commands.find(c => c.id === 'export').run()")
         self.assertTrue(self.page.is_visible(".bn-toast"))
         self.assertEqual(self.page.inner_text(".bn-toast"), "Nothing to export yet.")
+
+    def open_notes(self, p: Path, text: str = "") -> None:
+        self.open(p)
+        self.page.evaluate("bn.review.vim(false)")
+        self.page.keyboard.press("n")
+        self.assertEqual(self.page.evaluate("document.activeElement.id"), "bn-notes")
+        if text:
+            self.page.keyboard.type(text)
+
+    def test_mod_k_from_the_notes_types_into_the_palette(self):
+        self.open_notes(self.page_with("panel-notes-pal", questions=False), "Kept")
+        self.page.keyboard.press("Control+k")
+        self.page.keyboard.type("clear all")
+        self.assertEqual(self.page.input_value(".bn-pal-q"), "clear all", "the palette takes the typing")
+        self.assertTrue(self.page.get_by_role("option").first.inner_text().startswith("Clear all"), "and filters")
+        self.assertEqual(self.page.evaluate("bn.review.notes()"), "Kept", "the notes stay as they were")
+
+    def test_mod_shift_x_exports_from_the_notes(self):
+        self.open_notes(self.page_with("panel-notes-export", questions=False))
+        self.page.evaluate("navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }")
+        self.page.keyboard.type("From the dialog")
+        self.page.keyboard.press("Control+Shift+X")
+        self.page.wait_for_function("window.copied")
+        self.assertIn("From the dialog", self.page.evaluate("window.copied"))
+        self.assertTrue(self.dialog_box().is_visible(), "the dialog stays open")
+
+    def test_the_notes_mark_shows_after_a_reload(self):
+        p = self.page_with("panel-notes-mark", questions=False)
+        self.open_notes(p, "Saved")
+        self.page.keyboard.press("Escape")
+        self.open(p)
+        self.assertIn("has-notes", self.page.get_attribute(".anno-notes-btn", "class"),
+                      "the mark shows before the dialog opens")
+
+    def test_mod_enter_closes_the_notes_from_the_done_button(self):
+        p = self.page_with("panel-notes-done", questions=False)
+        self.open_notes(p, "Done text")
+        self.dialog_box().get_by_role("button", name="Done").focus()
+        self.page.keyboard.press("Control+Enter")
+        self.assertEqual(self.dialog_box().count(), 0, "Cmd+Enter closes the dialog from Done too")
+        self.open(p)
+        self.assertEqual(self.page.evaluate("bn.review.notes()"), "Done text")
+
+    def test_no_questions_section_on_a_page_without_question_cards(self):
+        p = self.page_with("panel-stale", questions=False)
+        self.open(p)
+        self.page.evaluate("localStorage.setItem('anno:panel-stale:answers', JSON.stringify({'q-gone': {note: 'kept'}}))")
+        self.open(p)
+        self.open_panel()
+        self.assertTrue(self.page.locator(".anno-sec-h", has_text="Questions").is_hidden())
+        stale = self.page.locator(".anno-drawer .anno-stale")
+        self.assertTrue(stale.is_visible(), "the stale answer is still mentioned")
+        self.assertEqual(stale.inner_text(), "1 saved answer belongs to a question no longer on the page.")
+
+    def test_clear_all_takes_restore_out_of_the_more_menu(self):
+        p = self.page_with("panel-clear-restore", questions=False)
+        self.open(p)
+        self.page.evaluate("""localStorage.setItem('anno:panel-clear-restore:prev',
+          JSON.stringify({comments: [], answers: {}, notes: 'Old notes'}))""")
+        self.open(p)
+        self.add_comment()
+        self.page.click("#bn-more")
+        menu = self.page.locator("#bn-menu")
+        self.assertTrue(menu.get_by_role("menuitem", name="Restore cleared round").is_visible())
+        menu.get_by_role("menuitem", name="Clear all").click()
+        self.page.get_by_role("alertdialog").get_by_role("button", name="Clear all").click()
+        self.page.click("#bn-more")
+        self.assertFalse(menu.get_by_role("menuitem", name="Restore cleared round").is_visible())
+        self.assertFalse(self.page.evaluate("bn.commands.find(c => c.id === 'restore').when()"))
+
+    def test_the_notes_dialog_fits_the_visible_part_above_a_keyboard(self):
+        """An on-screen keyboard shrinks the visual viewport, not the layout one: the dialog, Done included, stays in
+        the part the reader sees, also when that part scrolls down the layout viewport."""
+        self.open(self.page_with("panel-notes-vv", questions=False))
+        self.page.evaluate("""() => { const vv = new EventTarget();
+          Object.assign(vv, { width: 1200, height: 360, offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 });
+          Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => vv }); window.fakeVV = vv; }""")
+        self.page.evaluate("bn.review.vim(false)")
+        self.page.keyboard.press("n")
+        self.page.keyboard.type("line\n" * 40)
+        done = self.dialog_box().get_by_role("button", name="Done")
+
+        def inside(top: float, bottom: float, msg: str) -> None:
+            d, b = done.bounding_box(), self.dialog_box().bounding_box()
+            self.assertGreaterEqual(b["y"], top - 1, msg)
+            self.assertLessEqual(d["y"] + d["height"], bottom + 1, msg)
+        inside(0, 360, "Done above the keyboard")
+        self.page.evaluate("Object.assign(fakeVV, { height: 300, offsetTop: 120 }); "
+                           "fakeVV.dispatchEvent(new Event('resize')); fakeVV.dispatchEvent(new Event('scroll'))")
+        inside(120, 420, "the dialog follows the visual viewport")
 
 
 class FigureLightbox(Browser):
@@ -3422,6 +3532,13 @@ class PasteImage(Browser):
         self.page.click(".anno-add")
         return self.page.wait_for_selector(".anno-pop textarea")
 
+    def open_notes(self) -> None:
+        """Opens the general notes the reader's way, the panel button then General notes."""
+        self.page.click("#bn-comments")
+        self.page.locator(".anno-head").get_by_role("button", name="General notes").click()
+        self.assertTrue(self.page.get_by_role("dialog", name="General notes").is_visible())
+        self.assertEqual(self.page.evaluate("document.activeElement.id"), "bn-notes")
+
     def test_pasted_image_in_a_comment_shows_and_exports_its_path(self):
         self.page.goto(self.serve())
         self.page.wait_for_selector(".bn-bar")
@@ -3450,8 +3567,8 @@ class PasteImage(Browser):
     def test_pasted_image_in_the_general_notes(self):
         self.page.goto(self.serve())
         self.page.wait_for_selector(".bn-bar")
-        self.page.evaluate("bn.review.open(true)")
         self.page.evaluate("bn.review.setNotes('Overall fine.\\n')")
+        self.open_notes()
         self.assertTrue(self.page.evaluate(PASTE, ["#bn-notes", "image"]))
         self.page.wait_for_function("() => { const i = document.querySelector('.anno-notes-wrap .anno-shots img'); return i && i.naturalWidth > 0; }")
         (shot,) = (self.docs / "review.assets").iterdir()
@@ -3552,9 +3669,8 @@ class PasteImage(Browser):
         self.page.goto(self.serve())
         self.page.wait_for_selector(".bn-bar")
         self.page.evaluate(HOLD)
-        self.page.evaluate("bn.review.open(true)")
         self.page.evaluate("bn.review.setNotes('Overall fine.\\n')")
-        self.page.focus("#bn-notes")
+        self.open_notes()
         self.page.evaluate(CLIP, ["#bn-notes", "paste", "one"])
         self.page.keyboard.type("More")
         self.assertEqual(self.page.evaluate("bn.review.notes()"), "Overall fine.\n")
@@ -3579,9 +3695,8 @@ class PasteImage(Browser):
         self.page.goto(self.serve())
         self.page.wait_for_selector(".bn-bar")
         self.page.evaluate(HOLD)
-        self.page.evaluate("bn.review.open(true)")
         self.page.evaluate("bn.review.setNotes('abc def')")
-        self.page.focus("#bn-notes")
+        self.open_notes()
         self.page.evaluate("document.querySelector('#bn-notes').setSelectionRange(4, 7)")
         self.page.evaluate(CLIP, ["#bn-notes", "paste", "one"])
         self.page.evaluate("localStorage.setItem('anno:paste-image:prev', JSON.stringify({at: 1, comments: [], answers: {}, notes: 'Prior round notes'}))")
