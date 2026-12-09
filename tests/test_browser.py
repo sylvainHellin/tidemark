@@ -1443,6 +1443,36 @@ class Commands(Browser):
         self.assertIn("a note", posts[-1]["markdown"])
         self.assertIsNone(self.page.evaluate("window.copied"), "Yes copies nothing")
 
+    def test_no_with_a_blocked_clipboard_says_so_and_marks_nothing_sent(self):
+        self.send_page("send-confirm-blocked", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='{"route": "confirm", "state": null}'))
+        self.page.evaluate("bn.review.setNotes('a note')")
+        self.page.evaluate("document.execCommand = () => false")  # the textarea fallback fails too
+        sent = """Object.keys(localStorage).filter(k => k.endsWith(':round'))
+                  .some(k => (JSON.parse(localStorage.getItem(k)) || {}).sent)"""
+        dlg = ".bn-modal [role=alertdialog]"
+        blocks = ("delete navigator.clipboard; delete Navigator.prototype.clipboard",  # no Clipboard API
+                  "Object.defineProperty(navigator, 'clipboard', {configurable: true, value: "
+                  "{writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError'))}})")
+        for width in (1200, 390):  # desktop and phone
+            for block in blocks:
+                self.page.set_viewport_size({"width": width, "height": 800})
+                self.page.evaluate(block)
+                self.cmd("send")
+                self.page.wait_for_selector(dlg, state="visible")
+                self.page.mouse.click(3, 3)  # No by a click on the backdrop
+                self.page.wait_for_selector(".bn-modal", state="detached")
+                self.page.wait_for_function(
+                    "document.querySelector('.bn-send-st .txt').textContent === 'Copy blocked: use Download .md'")
+                self.assertFalse(self.page.evaluate(sent), f"{width} px, {block[:30]}: a failed copy marks nothing sent")
+        self.page.evaluate("""Object.defineProperty(navigator, 'clipboard', {configurable: true, value:
+                              {writeText: t => { window.copied = t; return Promise.resolve(); }}})""")
+        self.cmd("send")
+        self.page.wait_for_selector(dlg, state="visible")
+        self.page.mouse.click(3, 3)
+        self.page.wait_for_function("window.copied")
+        self.assertTrue(self.page.evaluate(sent), "a copy that went through marks the review sent")
+
     def test_filter_waits_for_a_query_and_a_dialog_covers_the_bar(self):
         self.revised("commands-filter")
         kb = self.page.keyboard

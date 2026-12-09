@@ -178,7 +178,9 @@ The server adds that script and the page's id to every page it serves with the r
 - `live`: a pi holds one of the sessions; it gets the send, fetches the export, claims it and queues it as a follow-up; the claim names the pi's pid and host, so a retry whose first answer was lost is answered again for that same pi only.
 - `pending`: a session's pi is registered but not connected (a live process on this machine, or another machine's pi that never closed its registration and was connected in the last 24 hours), a Paseo agent holding the session is running, or the server started less than a minute ago; the send goes to that pi when it connects, and one waiting for the start is routed again after that minute.
   A send waiting on a running Paseo agent is also checked every 30 s: once the agent is idle the server sends it with `paseo send --no-wait`, since a send to a running agent would abort its turn, and after 30 minutes of a busy agent it is stored as `confirm`.
-  The server asks Paseo for the agent's status with `paseo inspect` for at most 5 s, then reads the status Paseo stored.
+  The server asks Paseo for the agent's status with `paseo inspect` for at most 5 s.
+  Only an agent that Paseo has loaded counts as live (its inspect answer reports streaming), and only while it is idle or running.
+  A closed agent, the stored record of an agent Paseo has not loaded, an unknown status or an inspect that times out leaves the send to `confirm`, both when it is posted and while it waits.
 - `paseo`: an idle Paseo agent holds the session; the server sends the export to it with `paseo send`.
 - `confirm`: nothing live holds the page's sessions, or the page names none; the server starts nothing and never resumes or imports a session by itself, even when the session's pi file is on this machine, since that session may live on in another agent.
   The page asks "No live session holds this page. Start a new one?"; No, its default button and Esc, copies the export to the clipboard to paste into the session the reader works in, and Yes posts `POST /api/send` with `"new": true`.

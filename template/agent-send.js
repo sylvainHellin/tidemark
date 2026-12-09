@@ -4,9 +4,12 @@
    whether the server can start a new agent. A page opened as a file never loads it, so it has no Send button.
      AgentSend.controller(hooks)  report.js, once the review layer is built; null when the page has nothing to send
                                   to (no AgentSend.page(), or no tidemark-session meta and no new agent).
-                                  hooks = {markdown(), exportable(), copy(text, done(ok)), sent(), change?(state),
-                                  confirm?(done(yes))}: the export, whether there is one, the clipboard copy, the
-                                  mark Export uses, and the dialog asking whether to start a new agent.
+                                  hooks = {markdown(), exportable(), copy(text, done(ok)), snapshot?(), sent(snap),
+                                  change?(state), confirm?(done(yes))}: the export, whether there is one, the
+                                  clipboard copy, the review as the export carries it (taken with the export) and the
+                                  mark Export uses with it, and the dialog asking whether to start a new agent.
+                                  sent(snap) runs only once the export went out: a live queue took it, a delivery
+                                  started, or a copy succeeded; never for confirm, failed or a copy that failed.
        .view({btn, line, again})  one place showing the send: the button, its status line and the second button
                                   (Start a new agent); every view shows the same state
        .send()                    POST /api/send {page, id, markdown}; answers at once with a route, then
@@ -91,10 +94,22 @@
     var api = boot.api, pg = boot.page, KEY = 'bn-send:' + pg;
     var views = [], cur = null, text = '', offer = '', timer = null, misses = 0;
     // claimed: the server cancels only a pending send, so a new click would deliver the export twice
-    function busy() { return !!cur && (cur.phase === 'posting' || (cur.phase === 'waiting' && cur.state === 'claimed')); }
+    // copying: No's clipboard write is out, and its answer finishes this send, not a newer one
+    function busy() { return !!cur && (cur.phase === 'posting' || cur.phase === 'copying' || (cur.phase === 'waiting' && cur.state === 'claimed')); }
+    function snap() { return h.snapshot ? h.snapshot() : null; }
+    /* The export this page posted reached an agent: a connected pi's or Amp thread's queue (route live) takes it at
+       once; a waiting send, a Paseo delivery or a new agent once it started, since a wait can still end as confirm.
+       Marked once, with the review as it was when the export was built, never by a page that reloaded meanwhile. */
+    function mark(r, d) {
+      if (!cur || !cur.posted || cur.marked) return;
+      if (d.state === 'started' || (!d.final && r.route === 'live')) {
+        cur.marked = true;
+        h.sent(cur.snap);
+      }
+    }
     function save() {
       try {
-        if (cur && cur.phase !== 'final') localStorage.setItem(KEY, JSON.stringify({ id: cur.id, isNew: cur.isNew, phase: cur.phase }));
+        if (cur && cur.phase !== 'final' && cur.phase !== 'copying') localStorage.setItem(KEY, JSON.stringify({ id: cur.id, isNew: cur.isNew, phase: cur.phase }));
         else localStorage.removeItem(KEY);
       } catch (e) {}
     }
@@ -122,8 +137,9 @@
       render();
     }
     function apply(r) {
-      var d = describe(r);
+      var d = describe(r); // a stored none or held (a retried id) reads as confirm here, before anything is marked
       misses = 0;
+      mark(r, d);
       set(d.final ? 'final' : 'waiting', d.text, d.offer, d.state);
       if (!d.final) schedule(POLL_MS);
       else if (d.confirm) ask();
@@ -139,12 +155,15 @@
         else copyExport();
       });
     }
+    /* Send stays busy until the copy settles; only a copy that succeeded marks the review it carried as sent. */
     function copyExport() {
       if (busy() || !h.exportable()) return;
-      var md = h.markdown();
-      if (!cur) cur = { id: null, isNew: false, phase: 'final' };
+      var md = h.markdown(), s = snap();
+      var mine = cur = { id: null, isNew: false, phase: 'copying', asked: true };
+      set('copying', 'Copying the export', '');
       h.copy(md, function (ok) {
-        if (ok) h.sent();
+        if (cur !== mine) return;
+        if (ok) h.sent(s);
         set('final', ok ? 'Export copied: paste it into your session' : 'Copy blocked: use Download .md', '');
       });
     }
@@ -169,30 +188,27 @@
         })
         .catch(function () { if (cur && cur.id === id && cur.phase === 'waiting') schedule(POLL_MS); });
     }
-    function offline(md) {
+    function offline(md, s) {
       h.copy(md, function (ok) {
-        if (ok) h.sent();
+        if (ok) h.sent(s);
         set('offline', ok ? 'Offline: export copied' : 'Offline: copy blocked, use Download .md');
       });
     }
     function post(id, isNew) {
-      cur = { id: id, isNew: !!isNew, phase: 'posting' };
+      var md = h.markdown(), s = snap(), body = { page: pg, id: id, markdown: md };
+      cur = { id: id, isNew: !!isNew, phase: 'posting', posted: true, snap: s };
       misses = 0;
       set('posting', isNew ? 'Starting a new agent' : 'Sending');
-      var md = h.markdown(), body = { page: pg, id: id, markdown: md };
       if (isNew) body['new'] = true;
       fetch(api + 'send', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         .then(function (r) {
           return r.json().catch(function () { return {}; }).then(function (j) {
             if (!cur || cur.id !== id) return;
-            if (r.ok) {
-              if (j.route !== 'confirm' && j.state !== 'failed' && j.state !== 'confirm') h.sent();
-              return apply(j);
-            }
+            if (r.ok) return apply(j);
             if (r.status === 409 && !(j && j.urls)) { set('waiting', 'Sending'); return schedule(POLL_MS); } // being routed
             set('final', 'Failed: ' + ((j && j.error) || 'the server answered ' + r.status));
           });
-        }, function () { if (cur && cur.id === id) offline(md); });
+        }, function () { if (cur && cur.id === id) offline(md, s); });
     }
     function send() {
       if (busy()) return;

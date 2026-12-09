@@ -2794,7 +2794,9 @@
       Object.keys(answers).forEach(function (id) { s.a[id] = sig(answers[id]); });
       return s;
     }
-    function markSent() { round = { rev: rev, sent: snapshot() }; put(RKEY, round); page.changes.markRead(); }
+    /* r: a round taken when an export was built (sentRound), marked once it went out; else the review as it is now. */
+    function sentRound() { return { rev: rev, sent: snapshot() }; }
+    function markSent(r) { round = r && r.sent ? r : sentRound(); put(RKEY, round); page.changes.markRead(); }
     function sweep(sent) {
       var gone = { at: Date.now(), comments: [], answers: {}, notes: '' }, n = 0;
       store = store.filter(function (c) {
@@ -3989,6 +3991,7 @@
       markdown: markdown,
       exportable: function () { return !!exportable(); },
       copy: copyText,
+      snapshot: sentRound,
       sent: markSent,
       change: sendChanged,
       confirm: sendConfirm

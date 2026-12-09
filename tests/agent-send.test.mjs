@@ -10,7 +10,8 @@ import vm from 'node:vm'
 const SRC = readFileSync(new URL('../template/agent-send.js', import.meta.url), 'utf8')
 const PAGE = 'r0123456789abcdef'
 
-function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = false } = {}) {
+// copy: 'ok' copies at once, 'fail' is a blocked clipboard, 'defer' leaves done(ok) in copyDone for the test to call
+function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = false, copy = 'ok' } = {}) {
   const store = new Map()
   const listeners = {}
   const calls = []
@@ -43,13 +44,20 @@ function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = fals
   vm.createContext(win)
   vm.runInContext(SRC, win)
   const copied = []
-  let sentMarks = 0
+  const marked = [] // each sent(snap): the review snapshot the page records as sent
+  const copyDone = [] // with copy: 'defer', the pending done(ok) callbacks
   const asks = [] // the confirmation dialogs report.js would open: each is its done(yes)
+  let round = 0 // the review as the page holds it; snapshot() reads it when an export is built
   const hooks = {
     markdown: () => '# Comments on Page\n\n## Comment 1\n\nfix it\n',
     exportable: () => true,
-    copy: (text, done) => { copied.push(text); done(true) },
-    sent: () => { sentMarks++ },
+    copy: (text, done) => {
+      if (copy === 'defer') return copyDone.push((ok) => { if (ok) copied.push(text); done(ok) })
+      if (copy === 'ok') copied.push(text)
+      done(copy === 'ok')
+    },
+    snapshot: () => ({ round }),
+    sent: (snap) => { marked.push(snap) },
   }
   if (ask) hooks.confirm = (done) => { asks.push(done) }
   const view = () => ({
@@ -59,8 +67,9 @@ function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = fals
   })
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)) }
   return {
-    win, calls, answers, copied, store, view, settle, listeners, asks,
-    sentMarks: () => sentMarks,
+    win, calls, answers, copied, store, view, settle, listeners, asks, marked, copyDone,
+    sentMarks: () => marked.length,
+    edit: () => { round++ }, // the reader changes the review after an export was built
     controller: () => win.AgentSend.controller(hooks),
     // run the timers due now (the 3 s poll), as the browser would after the delay
     tick: async () => {
@@ -509,4 +518,131 @@ test('a confirm answer for a send already replaced does nothing', async () => {
   b.asks[0](false)
   await b.settle()
   assert.deepEqual(b.copied, [])
+})
+
+const confirmed = () => ({ status: 200, body: rec({ state: null, route: 'confirm', where: '', harness: '' }) })
+
+test('confirm: No with a blocked clipboard says so and marks nothing sent', async () => {
+  const b = browser({ ask: true, copy: 'fail' })
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const c = b.controller()
+  const v = b.view()
+  c.view(v)
+  b.answers.post.push(confirmed())
+  c.send()
+  await b.settle()
+  b.asks[0](false)
+  await b.settle()
+  assert.equal(v.line.textContent, 'Copy blocked: use Download .md')
+  assert.equal(b.sentMarks(), 0)
+  assert.equal(v.btn.disabled, false) // settled: the reader can send again
+  assert.equal(b.calls.length, 1)
+})
+
+test('a confirm answer marks nothing; a stored held or none for a retried id reads as confirm and marks nothing', async () => {
+  for (const state of ['held', 'none']) {
+    const b = browser({ ask: true })
+    b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+    const c = b.controller()
+    const v = b.view()
+    c.view(v)
+    b.answers.post.push('offline')
+    c.send()
+    await b.settle()
+    assert.equal(b.sentMarks(), 1) // offline: copied as Export does
+    const id = b.calls[0].body.id
+    b.answers.post.push({ status: 200, body: rec({ id, state, route: state === 'held' ? 'held' : 'none', where: '', harness: '' }) })
+    c.send()
+    await b.settle()
+    assert.equal(b.calls[1].body.id, id) // the retry reuses the id
+    assert.equal(b.sentMarks(), 1, state) // the server's answer marks nothing more
+    assert.equal(b.asks.length, 1, state) // and the page asks
+    assert.equal(v.line.textContent, 'No live session holds this page')
+  }
+})
+
+test('live marks the review once, as it was when the export was built; pending marks only once started', async () => {
+  const b = browser()
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const c = b.controller()
+  c.view(b.view())
+  b.answers.post.push({ status: 200, body: rec() })
+  c.send()
+  b.edit() // the reader adds a comment while the post is out
+  await b.settle()
+  assert.deepEqual(b.marked, [{ round: 0 }])
+  const id = b.calls[0].body.id
+  b.answers.get.push({ status: 200, body: { sends: [rec({ id, state: 'started' })] } })
+  await b.tick()
+  assert.equal(b.sentMarks(), 1) // once
+  const p = browser()
+  p.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const q = p.controller()
+  q.view(p.view())
+  p.answers.post.push({ status: 200, body: rec({ route: 'pending', harness: '', where: 'agents reconnecting', host: '' }) })
+  q.send()
+  await p.settle()
+  assert.equal(p.sentMarks(), 0) // a wait can still end as confirm
+  const pid = p.calls[0].body.id
+  p.answers.get.push({ status: 200, body: { sends: [rec({ id: pid, route: 'paseo', state: 'started' })] } })
+  await p.tick()
+  assert.equal(p.sentMarks(), 1)
+})
+
+test('a waiting send that ends as confirm marks nothing', async () => {
+  const b = browser({ ask: true })
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const c = b.controller()
+  c.view(b.view())
+  b.answers.post.push({ status: 200, body: rec({ route: 'pending', harness: '', where: 'agents reconnecting', host: '' }) })
+  c.send()
+  await b.settle()
+  const id = b.calls[0].body.id
+  b.answers.get.push({ status: 200, body: { sends: [rec({ id, state: 'confirm', route: 'confirm' })] } })
+  await b.tick()
+  assert.equal(b.sentMarks(), 0)
+  assert.equal(b.asks.length, 1)
+})
+
+test('while No copies, Send stays busy; the copy marks the review it carried, and a late answer cannot finish a newer send', async () => {
+  const b = browser({ ask: true, copy: 'defer' })
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const c = b.controller()
+  const v = b.view()
+  c.view(v)
+  b.answers.post.push(confirmed())
+  c.send()
+  await b.settle()
+  b.asks[0](false)
+  await b.settle()
+  assert.equal(v.line.textContent, 'Copying the export')
+  assert.equal(v.btn.disabled, true)
+  assert.equal(c.state().busy, true)
+  c.send() // a second click while the copy is out
+  c.startNew()
+  await b.settle()
+  assert.equal(b.calls.length, 1) // posts nothing
+  assert.equal(b.store.size, 0) // a copy is not a send to pick up after a reload
+  b.edit() // the review changes before the clipboard answers
+  b.copyDone[0](true)
+  await b.settle()
+  assert.deepEqual(b.marked, [{ round: 0 }]) // the review the export carried, not the one edited since
+  assert.equal(v.line.textContent, 'Export copied: paste it into your session')
+  assert.equal(v.btn.disabled, false)
+  // a second send asks again; its No's copy fails: the line says so and nothing more is marked
+  b.answers.post.push(confirmed())
+  c.send()
+  await b.settle()
+  b.asks[1](false)
+  await b.settle()
+  assert.equal(b.copyDone.length, 2)
+  assert.equal(c.state().busy, true)
+  b.copyDone[1](false)
+  await b.settle()
+  assert.equal(v.line.textContent, 'Copy blocked: use Download .md')
+  assert.equal(b.sentMarks(), 1)
+  b.copyDone[0](true) // a stray second answer from the first clipboard write changes nothing
+  await b.settle()
+  assert.equal(v.line.textContent, 'Copy blocked: use Download .md')
+  assert.equal(b.sentMarks(), 1)
 })

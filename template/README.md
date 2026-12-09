@@ -186,6 +186,9 @@ The buttons wait while the post is out and while an agent or the server has clai
 While no agent has taken the send yet, a click makes a new send, which replaces the waiting one.
 When no live agent holds the page's sessions, the server starts nothing, and the page asks once for that send in a dialog, No live session holds this page, "Start a new one?".
 No, the focused default that Enter, Esc and a click on the backdrop also choose, copies the export to the clipboard to paste into the session the reader works in, and the line reads Export copied: paste it into your session (Copy blocked: use Download .md when the browser refuses).
+While the clipboard write is out, the line reads Copying the export and the buttons wait.
+The page records its review as sent, as Export does, only once the export went out: a live agent queued it, an agent started on it, or No copied it.
+The review it records is the one the export carried, even when the reader changed it meanwhile.
 Start a new one posts the export again with `"new": true`, which starts an agent of the server's `[harness] new_agent`, an Amp thread by default.
 Behind the dialog the line reads No live session holds this page (This page records no agent session on a page without a session line), with a second button, Start a new agent; the line points to Export instead, and no dialog opens, when the server cannot start one.
 Start a new agent also shows while a send waits for a pi that is away.

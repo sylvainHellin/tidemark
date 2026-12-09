@@ -71,7 +71,11 @@ if cmd == "inspect":
         import time
         time.sleep(30)
     st = state / ("status-" + agent)
-    print(json.dumps({{"Id": agent, "Status": st.read_text().strip() if st.exists() else "idle"}}))
+    status = st.read_text().strip() if st.exists() else "idle"
+    # Paseo 0.18.1: an agent it has not loaded (closed, or stored-<id> here) answers with its stored record's
+    # projection, lastStatus as Status and default capabilities that do not stream; a loaded pi agent streams
+    stored = status == "closed" or (state / ("stored-" + agent)).exists()
+    print(json.dumps({{"Id": agent, "Status": status, "Capabilities": {{"Streaming": not stored, "Persistence": True}}}}))
 elif cmd == "import":
     print(json.dumps({{"agentId": "{imported}", "status": "created", "provider": "pi"}}))
 elif cmd == "run":
@@ -532,13 +536,53 @@ class SendToAgent(unittest.TestCase):
         self.assertEqual((body["route"], body["harness"], body["where"]), ("pending", "paseo", AGENT))
         self.assertNotIn("send", [c[0] for c in self.paseo_calls()])  # never interrupts a running turn
 
-    def test_inspect_that_hangs_falls_back_to_the_stored_status(self):
-        self.paseo_agent(S_NEW, status="running")  # lastStatus running in Paseo's store
+    def test_inspect_that_hangs_leaves_the_send_to_confirm(self):
+        self.paseo_agent(S_NEW, status="idle")  # lastStatus idle in Paseo's store: not read, it may be stale
         (self.state / "slow-inspect").write_text("")
         t0 = time.time()
         body = self.send()[1]
         self.assertLess(time.time() - t0, 8)  # inspect gets 5 s, not the 120 s of a Paseo command
-        self.assertEqual((body["route"], body["harness"]), ("pending", "paseo"))
+        self.assertEqual((body["route"], body["state"]), ("confirm", None))
+        self.assertNotIn("send", [c[0] for c in self.paseo_calls()])
+
+    def test_a_closed_paseo_agent_is_never_sent_to(self):
+        """`paseo send` loads a closed agent again: that is a resume, which a send never does on its own."""
+        self.paseo_agent(S_NEW, status="closed")  # persisted, lastStatus closed
+        body = self.send()[1]
+        self.assertEqual((body["route"], body["state"]), ("confirm", None))
+        time.sleep(0.2)
+        self.assertNotIn("send", [c[0] for c in self.paseo_calls()])
+        self.assertFalse((library.DATA / "sends" / "send-0001.json").exists())
+
+    def test_a_stored_snapshot_that_reads_idle_is_not_live(self):
+        """Paseo 0.18.1 answers inspect of an agent it has not loaded with its stored record, lastStatus idle
+        included; only a loaded agent (one that streams) counts."""
+        self.paseo_agent(S_NEW, status="idle")
+        (self.state / f"stored-{AGENT}").write_text("")
+        self.assertEqual(self.send()[1]["route"], "confirm")
+        (self.state / f"status-{AGENT}").write_text("running")  # nor a stored running: nothing to wait for
+        self.assertEqual(self.send("send-0002")[1]["route"], "confirm")
+        time.sleep(0.2)
+        self.assertNotIn("send", [c[0] for c in self.paseo_calls()])
+
+    def test_a_paseo_agent_that_closes_while_a_send_waits_leaves_it_to_confirm(self):
+        with mock.patch.multiple(agents, PASEO_RECHECK_S=0.05, create=True):
+            self.paseo_agent(S_NEW, status="running")
+            self.assertEqual(self.send()[1]["route"], "pending")
+            (self.state / f"status-{AGENT}").write_text("closed")
+            rec = until(lambda: (r := self.record())["state"] == "confirm" and r, what="the confirm")
+        self.assertEqual((rec["route"], rec["error"]), ("confirm", "no live session holds this page"))
+        time.sleep(0.2)
+        self.assertNotIn("send", [c[0] for c in self.paseo_calls()])
+
+    def test_a_waiting_send_whose_agent_turns_into_a_stored_snapshot_leaves_it_to_confirm(self):
+        with mock.patch.multiple(agents, PASEO_RECHECK_S=0.05, create=True):
+            self.paseo_agent(S_NEW, status="running")
+            self.send()
+            (self.state / f"stored-{AGENT}").write_text("")
+            (self.state / f"status-{AGENT}").write_text("idle")
+            until(lambda: self.record()["state"] == "confirm", what="the confirm")
+        self.assertNotIn("send", [c[0] for c in self.paseo_calls()])
 
     def test_a_send_waiting_on_a_running_paseo_agent_is_delivered_once_it_is_idle(self):
         with mock.patch.multiple(agents, PASEO_RECHECK_S=0.05, create=True):
@@ -752,6 +796,15 @@ class SendToAgent(unittest.TestCase):
         self.assertEqual(self.paseo_calls(), [])
         stored = json.loads((library.DATA / "sends" / "send-0001.json").read_text())
         self.assertNotIn("grace", stored)
+
+    def test_after_the_grace_a_closed_paseo_agent_is_not_a_route(self):
+        self.paseo_agent(S_NEW, status="closed")
+        with mock.patch.multiple(agents, GRACE_S=60):
+            self.assertEqual(self.send()[1]["route"], "pending")
+        agents.after_grace()
+        self.assertEqual((self.record()["state"], self.record()["route"]), ("confirm", "confirm"))
+        time.sleep(0.2)
+        self.assertNotIn("send", [c[0] for c in self.paseo_calls()])
 
     def test_after_grace_routes_the_current_record_not_its_listing(self):
         with mock.patch.multiple(agents, GRACE_S=60):

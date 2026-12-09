@@ -17,8 +17,11 @@ repeat is the same send) and the export beside it as <id>.md, then picks a route
             closed and seen in the last REMOTE_TTL_S), a Paseo agent holding the session is running, or the server
             started less than GRACE_S ago; the send waits for that session's stream and is pushed when it connects.
             One waiting on a running Paseo agent is also checked every PASEO_RECHECK_S: once the agent is idle the
-            server sends it itself (route paseo); after PASEO_WAIT_S of a busy agent it is stored as confirm
-  paseo     an idle Paseo agent holds the session: the server claims the send and runs `send` ([harness.paseo])
+            server sends it itself (route paseo); after PASEO_WAIT_S of a busy agent, or once the agent is neither
+            running nor idle, it is stored as confirm
+  paseo     an idle Paseo agent holds the session: the server claims the send and runs `send` ([harness.paseo]).
+            Only a loaded agent counts, running or idle as `inspect` says within INSPECT_S: a closed agent, a stored
+            snapshot or an inspect that fails is not live, since `paseo send` would load it again
   confirm   none of these: nothing live holds any of the page's sessions (or the page names none). The server
             starts nothing and never resumes or imports a session on its own (a send kept pending and then left
             without a route is stored as confirm, others are not stored); the page asks the
@@ -73,7 +76,7 @@ PASEO_RECHECK_S = 30.0  # how often a send waiting on a running Paseo agent chec
 PASEO_WAIT_S = 30 * 60.0  # how long it waits for that agent before it is stored as confirm
 MD_LIMIT = 600_000
 COMMAND_S = 120  # one Paseo command
-INSPECT_S = 5  # `paseo inspect`, run inside POST /api/send: past this, Paseo's stored status answers
+INSPECT_S = 5  # `paseo inspect`, run inside POST /api/send: past this, the agent counts as not live
 SESSION_WAIT_S = 30  # how long a new agent gets to name its session
 SERVER_ROUTES = ("paseo", "resuming", "new")  # sends the server claims itself; resuming: records from before 2026-12-09
 # set in an agent's shell, they would pull new agents into it
@@ -634,10 +637,11 @@ def _route(rec: dict, md: str | None = None) -> dict:
             return _keep(rec, md)
     for s in sessions:
         agent = _paseo_agent(s)
-        if agent is None:
-            continue
+        status = _paseo_status(agent) if agent is not None else ""
+        if not status:
+            continue  # no agent, or a closed or stored one: `paseo send` would resume it
         rec.update(session=s, harness="paseo", where=agent["id"], host=HOST, agent=agent["id"])
-        if _paseo_status(agent) == "running":
+        if status == "running":
             rec.update(route="pending")
             out = _keep(rec, md)
             _watch_paseo(rec["id"])  # its pi may never connect (no extension yet): deliver once the agent is idle
@@ -765,12 +769,12 @@ def _paseo_watch(send_id: str, gen: int) -> None:
             rec = _load(send_id)
             if not _waits_on_paseo(rec) or rec["session"] in _live:
                 return
-            if agent is not None and status != "running":
+            if status == "idle":
                 rec.update(route="paseo", agent=agent["id"], where=agent["id"], state="claimed",
                            claimed_at=time.time(), claimer=_server_claimer())
                 _save(rec)
-            elif agent is None or time.time() - float(rec.get("created") or 0) >= PASEO_WAIT_S:
-                error = NO_AGENT if agent is None else PASEO_BUSY.format(max(1, round(PASEO_WAIT_S / 60)))
+            elif status != "running" or time.time() - float(rec.get("created") or 0) >= PASEO_WAIT_S:
+                error = NO_AGENT if status != "running" else PASEO_BUSY.format(max(1, round(PASEO_WAIT_S / 60)))
                 rec.update(state="confirm", route="confirm", error=error)
                 _save(rec)
                 return
@@ -800,20 +804,19 @@ def _paseo_agent(session: str) -> dict | None:
 
 
 def _paseo_status(agent: dict) -> str:
-    """running, idle, ...: what `inspect` says within INSPECT_S, else the status Paseo last stored (lastStatus in
-    ~/.paseo/agents/*/<id>.json, read again here since it may have changed since the agent was looked up)."""
+    """The agent's live status, running or idle, as `inspect` says within INSPECT_S; anything else counts as not
+    live: closed, an inspect that fails or times out, and a stored snapshot. Paseo (0.18) answers `inspect` of an
+    agent it has not loaded with the projection of its stored record, lastStatus and all, whose capabilities say no
+    streaming, while a loaded pi agent streams; and `paseo send` would load such an agent again, which is the
+    resume a send must never do on its own. The lastStatus Paseo stored is never read here, for the same reason."""
     try:
-        out = _run("inspect", timeout=INSPECT_S, agent=agent["id"])
-        status = json.loads(out).get("Status")
-        if isinstance(status, str) and status:
-            return status.lower()
-    except (SendError, OSError, ValueError, AttributeError, subprocess.SubprocessError):
-        pass
-    for f in (_paseo_home() / "agents").glob(f"*/{agent['id']}.json"):
-        stored = _read(f)
-        if stored and stored.get("lastStatus"):
-            return str(stored["lastStatus"]).lower()
-    return str(agent.get("lastStatus") or "").lower()
+        out = json.loads(_run("inspect", timeout=INSPECT_S, agent=agent["id"]))
+    except (SendError, OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    if not isinstance(out, dict) or (out.get("Capabilities") or {}).get("Streaming") is not True:
+        return ""
+    status = out.get("Status")
+    return status.lower() if isinstance(status, str) and status.lower() in ("running", "idle") else ""
 
 
 def _route_new(rec: dict, item: dict, md: str) -> dict:
