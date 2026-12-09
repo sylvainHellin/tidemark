@@ -91,8 +91,8 @@ def between(data: bytes, start: bytes, end: bytes | None) -> bytes:
 
 
 def short_hash(source: bytes) -> str:
-    text = re.sub(r"\s+", " ", source.decode("utf-8")).strip()
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+    """The first 8 hex digits of the SHA-256 of the exact source bytes: `set --if-hash` guards those bytes."""
+    return hashlib.sha256(source).hexdigest()[:8]
 
 
 class PageFiles(unittest.TestCase):
@@ -181,10 +181,15 @@ class Get(PageFiles):
         part = self.page.resolve("item:exp-ocr")
         self.assertEqual(self.page.source(part), between(GOOD_B, b'<section class="entry"', b'\n<h2 id="kept-id"'))
 
-    def test_hash_is_sha256_of_the_whitespace_collapsed_source(self):
+    def test_hash_is_sha256_of_the_exact_source(self):
         for addr in ("sec:results", "q:venue", "item:exp-ocr"):
             part = self.page.resolve(addr)
             self.assertEqual(part.hash, short_hash(self.page.source(part)), addr)
+
+    def test_a_whitespace_change_changes_the_hash(self):
+        before = self.page.resolve("item:exp-ocr").hash
+        self.good.write_bytes(GOOD_B.replace(b"<p>Character error", b"<p>Character  error"))
+        self.assertNotEqual(pagecli.read_page(self.good).resolve("item:exp-ocr").hash, before)
 
     def test_path_form_narrows_to_a_part_inside_a_section(self):
         self.assertEqual(self.page.resolve("sec:results/q:venue").address, "q:venue")

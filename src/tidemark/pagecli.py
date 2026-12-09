@@ -1,12 +1,22 @@
-"""Read a page by parts: sections, question cards and items, each addressed by a stable id.
+"""Read and write a page by parts: sections, question cards and items, each addressed by a stable id.
 
   tidemark page outline <path> [--depth N] [--find TEXT|/RE/] [--json]   list the parts with hash and size
   tidemark page get <path> <address> [--json]                            print a part's hash, then its exact bytes
   tidemark page check <path>                                             ids, data-doc-id, tags and cards
+  tidemark page set <path> <address> --if-hash H [--file F]              replace a part (content on stdin or F)
+  tidemark page insert <path> --before|--after ADDR [--file F]           insert content next to a part
+  tidemark page insert <path> --into ADDR --first|--last [--file F]      insert content inside a part
+  tidemark page delete <path> <address> --if-hash H                      remove a part
+  tidemark page move <path> <address> --before|--after ADDR --if-hash H  move a part (or --into ADDR --first|--last)
+  tidemark page patch <path> <address> --if-hash H --old S --new S       replace the one S found in the part
 
 Addresses: sec:<heading id> (an h2 section or h3 subsection), q:<data-id> (a question card),
 item:<data-item-id>; sec:a/q:b narrows to a part inside another. A heading without an id gets the id report.js
-gives it (outline marks it with *); reading never writes the page.
+gives it (outline marks it with *); reading never writes the page, and a write writes that id into every section
+it touches. The hash is the first 8 hex digits of the SHA-256 of the part's exact bytes.
+
+Writes: content must be whole elements; the result must add no fault to `check`; the page is replaced by one
+rename. Exit 1: new faults (listed), 2: bad address, argument or content, 3: stale hash (current hash printed).
 """
 
 from __future__ import annotations
@@ -222,8 +232,9 @@ def clip(s: str, n: int = TITLE_LEN) -> str:
     return s if len(s) <= n else s[: n - 1] + "\u2026"
 
 
-def short_hash(source: str) -> str:
-    return hashlib.sha256(norm(source).encode("utf-8")).hexdigest()[:8]
+def short_hash(source: bytes) -> str:
+    """The first 8 hex digits of the SHA-256 of a part's exact bytes, the hash `--if-hash` checks."""
+    return hashlib.sha256(source).hexdigest()[:8]
 
 
 class Page:
@@ -384,9 +395,14 @@ class Page:
             todo.extend(reversed(d.children))
 
     def _part(self, kind, key, tag, cstart, cend, title, derived=False) -> Part:
-        text = self.src[cstart:cend]
-        return Part(kind, key, tag, self.byte(cstart), self.byte(cend), self.line_of(cstart), clip(title),
-                    derived, short_hash(text), text=self.text_in(cstart, cend), cstart=cstart, cend=cend)
+        start, end = self.byte(cstart), self.byte(cend)
+        return Part(kind, key, tag, start, end, self.line_of(cstart), clip(title),
+                    derived, short_hash(self.data[start:end]), text=self.text_in(cstart, cend), cstart=cstart,
+                    cend=cend)
+
+    def node_of(self, part: Part) -> Node:
+        """The element a part starts with: a section's heading, a card's or an item's own element."""
+        return next(n for n in self.nodes if n.start == part.cstart)
 
     # addresses
     def resolve(self, address: str) -> Part:
@@ -460,7 +476,10 @@ class Page:
 
 def read_page(path) -> Page:
     path = Path(path)
-    data = path.read_bytes()
+    return page_from(path, path.read_bytes())
+
+
+def page_from(path: Path, data: bytes) -> Page:
     try:
         data.decode("utf-8")
     except UnicodeDecodeError as e:
@@ -582,7 +601,8 @@ def cmd_check(_cfg, args) -> None:
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("page", help="read a page by parts: outline, get, check",
+    p = sub.add_parser("page", help="read and write a page by parts: outline, get, check, set, insert, "
+                       "delete, move, patch",
                        description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n", 1)[1],
                        formatter_class=__import__("argparse").RawDescriptionHelpFormatter)
     psub = p.add_subparsers(dest="page_cmd", required=True)
@@ -601,3 +621,5 @@ def add_parser(sub) -> None:
     c = psub.add_parser("check", help="check ids, data-doc-id, tags in <main> and question cards; exit 1 on a fault")
     c.add_argument("path")
     c.set_defaults(fn=cmd_check)
+    from . import pagewrite
+    pagewrite.add_parsers(psub)
