@@ -257,7 +257,7 @@ test('live: HTML of another revision (an offline copy, a later write) is not han
   assert.equal(b.updates.length, 1)
 })
 
-test('live: a stream the browser gives up on (404, refused) is reopened with a bounded backoff', async () => {
+test('live: a stream the browser gives up on (a 404, or a 502 from a proxy) is reopened with a bounded backoff', async () => {
   const b = browser()
   b.win.TutorSync.page(boot())
   for (let i = 0; i < 8; i++) {
