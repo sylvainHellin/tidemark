@@ -130,6 +130,9 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8320
 Then set `base_url = "https://<machine>.<tailnet>.ts.net:8443"` in the config; HTTPS also lets the pages' Export button write to the clipboard.
 On an iPhone, open that URL in Safari and use Share, Add to Home Screen.
 
+An open page follows its file: `GET /api/pages/events?url=<page url>` is a Server-Sent Events stream that sends `change` with the file's new revision (the `X-Tidemark-Revision` header the page answers with) within about a second of a write, and `gone` when the file is deleted or moved.
+The server polls the file every half second, one poller per file for all its readers, with a heartbeat every 20 seconds; `review-sync.js` then fetches the page's new HTML and hands it to `bn.liveUpdate`, never reloading, so a comment being typed survives.
+
 The app keeps itself and every page opened in it readable with no connection: a service worker (`apps/ui/public/sw.js`, served at `/sw.js`) shows the saved copy first and asks the server for a newer one in the background, and Download for offline in a page's More menu also saves the images it references.
 It also downloads every Open page with what it references, the pages changed last first and up to 150 MB, when the list loads and again on reconnecting or returning to the app, at most every 30 minutes; the Save Open pages offline switch (sidebar, or the phone's header menu) turns that off, for instance on a cellular-heavy day.
 A page that leaves the Open list or no longer fits the 150 MB is removed again, unless it was opened or saved with Download for offline.

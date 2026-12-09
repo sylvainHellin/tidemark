@@ -24,6 +24,9 @@
   GET  /index.json               the indexed pages without the lesson marker, newest first, for scripts
   GET  /api/pages/status?url=u   {"sha256" of the page file, "shared": other pages with its data-doc-id}: what
                                  `tidemark open` waits for before it opens the server's copy
+  GET  /api/pages/events?url=u   SSE stream of the page file's revision (live.py): "hello" then "change" with
+                                 {"rev": "<size>-<mtime_ns>-<ino>" hex}, "gone" {"rev": null} when the file goes;
+                                 404 for a page the server does not serve. Served pages carry X-Tidemark-Revision
   GET/POST /api/reviews/<id>     answers, comments, notes of a report page (409 when its data-doc-id is shared);
                                  POST {"data", "at"}: 409 {"stale": true} when another device saved since "at"
   POST /api/assets?page=<url>    raw image body pasted into a comment or the notes of a page the server serves
