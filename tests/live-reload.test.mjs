@@ -43,7 +43,7 @@ function lockManager() {
   }
 }
 
-function browser({ protocol = 'https:', hook = true, status = 200, eventSource = true, hidden = false, locks = null } = {}) {
+function browser({ protocol = 'https:', hook = true, status = 200, eventSource = true, hidden = false, locks = null, random } = {}) {
   const sources = []
   const fetches = []
   const logged = []
@@ -93,7 +93,14 @@ function browser({ protocol = 'https:', hook = true, status = 200, eventSource =
     }
   }
   if (locks) { // served over HTTP/1.1: the pages of the origin share the stream slots
-    win.navigator.locks = locks
+    // b.pauseLocks() holds this page's next lock callbacks (a slow tab) until b.resumeLocks()
+    const gate = { paused: false, held: [] }
+    win.navigator.locks = {
+      request: (name, opts, cb) => locks.request(name, opts, (lock) =>
+        gate.paused ? new Promise((r) => gate.held.push(() => r(cb(lock)))) : cb(lock)),
+    }
+    b.pauseLocks = () => { gate.paused = true }
+    b.resumeLocks = () => { gate.paused = false; for (const f of gate.held.splice(0)) f() }
     win.AbortController = AbortController
     win.performance = { getEntriesByType: (t) => (t === 'navigation' ? [{ nextHopProtocol: 'http/1.1' }] : []) }
   }
@@ -102,6 +109,7 @@ function browser({ protocol = 'https:', hook = true, status = 200, eventSource =
   win.parent = win
   win.frames = []
   vm.createContext(win)
+  if (random !== undefined) vm.runInContext('Math.random = function () { return ' + random + ' }', win)
   vm.runInContext(SRC, win)
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)) }
   const show = (state) => { win.document.visibilityState = state; for (const f of docOn.visibilitychange || []) f({}) }
@@ -278,38 +286,71 @@ test('live: a stream the browser gives up on (a 404, or a 502 from a proxy) is r
   assert.equal(b.sources.length, 9)
 })
 
-test('live: over HTTP/1.1 four streams at most; waiting pages get freed slots in the order they asked', async () => {
+// Pages of one origin over HTTP/1.1, A to D streaming (slots 0 to 3 in that order), then those of `waiting` shown
+// in that order past the cap. Math.random is pinned, so a slot chosen at random is the same fixed slot every run.
+async function origin(waiting, random) {
   const locks = lockManager()
   const pages = {}
   const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0)) }
-  const streaming = () => Object.keys(pages).filter((n) => pages[n].open().length).join('')
-  for (const n of 'ABCD') { pages[n] = browser({ locks }); pages[n].win.TutorSync.page(boot()); await settle() }
+  const streaming = () => Object.keys(pages).filter((n) => pages[n].open().length).sort().join('')
+  const slots = () => [...locks.held].filter((n) => /^tidemark-live-\d$/.test(n)).length
+  const add = async (n) => { pages[n] = browser({ locks, random, hidden: true }); pages[n].win.TutorSync.page(boot()); pages[n].show('visible'); await settle() }
+  for (const n of 'ABCD') await add(n)
   assert.equal(streaming(), 'ABCD')
-  for (const n of 'EFGH') { pages[n] = browser({ locks, hidden: true }); pages[n].win.TutorSync.page(boot()) }
-  for (const n of 'EFGH') { pages[n].show('visible'); await settle() } // shown in this order, all past the cap
+  for (const n of waiting) await add(n)
   assert.equal(streaming(), 'ABCD')
+  return { pages, settle, streaming, slots, add }
+}
+
+test('live: over HTTP/1.1 four streams at most; waiting pages get freed slots in the order they asked', async () => {
+  for (const first of [0, 1, 2, 3]) { // whichever slot comes free first
+    const { pages, settle, streaming, slots } = await origin('EFGH', 0.6)
+    const holders = [0, 1, 2, 3].map((i) => 'ABCD'[(first + i) % 4]) // in the order they hide
+    const without = (s, ...out) => [...s].filter((n) => !out.includes(n)).join('')
+    pages[holders[0]].show('hidden')
+    await settle()
+    assert.equal(streaming(), without('ABCDE', holders[0]), 'slot ' + first + ' freed: the page waiting longest gets it')
+    pages.F.show('hidden') // a page that stops waiting leaves the line
+    await settle()
+    pages[holders[1]].show('hidden')
+    await settle()
+    assert.equal(streaming(), without('ABCDEG', holders[0], holders[1]), 'slot ' + first + ' first')
+    pages.E.show('hidden')
+    pages[holders[2]].show('hidden')
+    await settle()
+    // two slots free, one page waiting: it takes one, the other stays free
+    assert.equal(streaming(), [holders[3], 'G', 'H'].sort().join(''), 'slot ' + first + ' first')
+    assert.equal(slots(), 3)
+    pages[holders[0]].show('visible') // nobody waiting: a free slot is taken at once
+    await settle()
+    assert.equal(streaming(), [holders[0], holders[3], 'G', 'H'].sort().join(''))
+    pages[holders[1]].show('visible') // past the cap again: waits
+    await settle()
+    assert.equal(streaming(), [holders[0], holders[3], 'G', 'H'].sort().join(''))
+    pages.G.show('hidden')
+    await settle()
+    assert.equal(streaming(), [holders[0], holders[1], holders[3], 'H'].sort().join(''))
+    assert.equal(slots(), 4)
+  }
+})
+
+test('live: a page shown while the line hands a slot over waits behind the page already next', async () => {
+  const { pages, settle, streaming, add } = await origin('EF', 0) // random 0: a page given a random slot takes slot 0
+  pages.F.pauseLocks() // F is slow to act on what it is granted
+  pages.A.show('hidden') // slot 0 to E; the line passes to F, which has not acted on it yet
+  await settle()
+  assert.equal(streaming(), 'BCDE')
+  pages.B.show('hidden') // slot 1 comes free during the handoff
+  await settle()
+  assert.equal(streaming(), 'CDE')
+  await add('G') // and a newcomer turns up
+  assert.equal(streaming(), 'CDE', 'the newcomer passed F')
+  pages.F.resumeLocks()
+  await settle()
+  assert.equal(streaming(), 'CDEF')
   pages.C.show('hidden')
   await settle()
-  assert.equal(streaming(), 'ABDE') // the page waiting longest, whichever slot came free
-  pages.F.show('hidden') // a page that stops waiting leaves the line
-  await settle()
-  pages.A.show('hidden')
-  await settle()
-  assert.equal(streaming(), 'BDEG')
-  pages.E.show('hidden')
-  pages.B.show('hidden')
-  await settle()
-  assert.equal(streaming(), 'DGH') // two slots free, one page waiting: it takes one, the other stays free
-  pages.A.show('visible') // no line now: a free slot is taken at once
-  await settle()
-  assert.equal(streaming(), 'ADGH')
-  pages.C.show('visible')
-  await settle()
-  assert.equal(streaming(), 'ADGH')
-  pages.D.show('hidden')
-  await settle()
-  assert.equal(streaming(), 'ACGH')
-  assert.equal([...locks.held].filter((n) => /^tidemark-live-\d$/.test(n)).length, 4)
+  assert.equal(streaming(), 'DEFG')
 })
 
 test('live: a hidden page cancels a pending reconnect', async () => {

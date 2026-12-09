@@ -222,10 +222,11 @@
      Without the hook it logs once and leaves the page alone; it never reloads, since the reader may be typing.
      Connections: the stream is held only while the page is visible (a hidden tab closes it; showing it again
      reconnects, and that hello catches up a change missed). Over HTTP/1.x the browser has six connections per host,
-     so the pages of one origin share LIVE_SLOTS stream slots (navigator.locks, released when a tab hides or closes);
-     a visible page past them waits in line (the lock tidemark-live-line, granted first come, first served) and the
-     page at its head takes the first slot freed, so waiting pages get slots in the order they asked; a page hidden
-     while waiting leaves the line. A stream the browser fails for good (readyState CLOSED: an HTTP error such as
+     so the pages of one origin share LIVE_SLOTS stream slots (navigator.locks, released when a tab hides or closes):
+     a page takes the line (the lock tidemark-live-line, granted first come, first served), then a free slot or,
+     all held, the first one freed, and only then lets the line go, so pages get slots in the order they asked; a
+     page hidden while waiting leaves the line. Without navigator.locks (or AbortController) every visible page
+     streams, with no cap. A stream the browser fails for good (readyState CLOSED: an HTTP error such as
      the 404 while the page is gone, or a proxy's 502 while the server is down) is reopened after a backoff of 2 s
      doubling up to 60 s, each wait cut at random to 75-100 %, and reset by the next hello; a connection dropped or
      refused at the network level stays CONNECTING and the browser retries it by itself, without that backoff. */
@@ -242,13 +243,15 @@
       granted(function () {});
       return function () {};
     }
-    var done = false, i = 0, inLine = new Abort(), race = null, leave = null;
+    var done = false, inLine = new Abort(), race = null, leave = null;
     function hold() { return new Promise(function (release) { granted(release); }); }
-    function line() {
-      locks.request('tidemark-live-line', { signal: inLine.signal }, function () {
-        if (done) return;
-        return new Promise(function (out) {
-          leave = out;
+    // Only the page holding the line asks for a slot, so no page gets one before a page that asked earlier.
+    locks.request('tidemark-live-line', { signal: inLine.signal }, function () {
+      if (done) return;
+      return new Promise(function (out) {
+        leave = out;
+        var i = 0;
+        function waitForOne() { // all slots held: take the first one freed
           race = new Abort();
           var won = false;
           for (var j = 0; j < LIVE_SLOTS; j++) {
@@ -260,18 +263,19 @@
               return hold();
             }).catch(function () {});
           }
-        });
-      }).catch(function () {});
-    }
-    (function next() {
-      if (done) return;
-      if (i >= LIVE_SLOTS) { line(); return; }
-      locks.request('tidemark-live-' + i++, { ifAvailable: true }, function (lock) {
-        if (!lock) { next(); return; }
-        if (done) return;
-        return hold();
-      }).catch(function () {});
-    })();
+        }
+        (function next() { // a slot free now
+          if (done) return;
+          if (i >= LIVE_SLOTS) { waitForOne(); return; }
+          locks.request('tidemark-live-' + i++, { ifAvailable: true }, function (lock) {
+            if (!lock) { next(); return; }
+            if (done) return;
+            out();
+            return hold();
+          }).catch(function () {});
+        })();
+      });
+    }).catch(function () {});
     return function cancel() {
       done = true;
       inLine.abort();
