@@ -8,6 +8,8 @@ export interface Cmd {
   name: string
   /** the key that does the same outside the palette, shown at the right */
   keys?: string
+  /** other words the palette finds it by ("home" for All pages) */
+  keywords?: string[]
   run: () => void
 }
 

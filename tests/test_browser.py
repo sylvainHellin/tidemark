@@ -3475,6 +3475,82 @@ class AppLeader(InApp):
         self.assertEqual(self.page.evaluate("document.activeElement.tagName"), "BODY", "the page does not take the focus")
 
 
+class GoHome(InApp):
+    """All pages (id home, Space h with Vim keys) goes to the library's home: in the app it moves the app to #/, on a
+    page opened alone from the server it opens the server's root, and the palette finds it by "home"."""
+
+    DOC_ID = "go-home"
+    NAMES = "[...document.querySelectorAll('.bn-pal-opt .bn-pal-name')].map(n => n.textContent)"
+
+    def test_space_h_in_the_app_moves_the_app_home_not_the_frame(self):
+        self.open_app()
+        inner = self.page.frames[1]
+        inner.evaluate("bn.review.vim(true)")
+        self.frame.locator("main p").click()
+        self.page.wait_for_timeout(400)  # past the click's tap timer
+        kb = self.page.keyboard
+        kb.press(" ")
+        inner.wait_for_selector(".bn-lead-item")
+        items = dict(inner.evaluate("""() => [...document.querySelectorAll('.bn-lead-item')].map(i =>
+          [i.querySelector('kbd').textContent, i.querySelector('.bn-lead-name').textContent.trim()])"""))
+        self.assertEqual(items["h"], "All pages")
+        kb.press("h")
+        self.page.wait_for_url(self.base + "/#/")
+        expect(self.page.locator("iframe")).to_have_count(0)
+        self.page.get_by_role("link", name="Page").first.wait_for()
+
+    def test_the_page_palette_in_the_app_finds_it_by_home(self):
+        self.open_app()
+        inner = self.page.frames[1]
+        self.page.evaluate("document.activeElement && document.activeElement.blur()")
+        self.page.keyboard.press("Control+K")
+        self.assertTrue(inner.evaluate("bn.palette.isOpen()"))
+        self.page.keyboard.type("home")
+        self.assertEqual(inner.evaluate(self.NAMES)[0], "All pages")
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_url(self.base + "/#/")
+        expect(self.page.locator("iframe")).to_have_count(0)
+
+    def test_a_page_opened_alone_goes_to_the_server_root(self):
+        self.page.goto(self.base + "/documents/page.html")
+        self.page.wait_for_selector(".bn-bar")
+        self.page.evaluate("bn.review.vim(true)")
+        self.page.locator("main p").click()
+        self.page.wait_for_timeout(400)
+        self.page.keyboard.press(" ")
+        self.page.keyboard.press("?")
+        rows = dict(self.page.evaluate("""() => [...document.querySelectorAll('.bn-keys-lead dt')].map(dt =>
+          [dt.textContent.replace(/\\s+/g, ' ').trim(), dt.nextElementSibling.textContent.trim()])"""))
+        self.assertIn("Space h", rows, "the ? dialog lists the key")
+        self.assertIn("home", rows["Space h"].lower())
+        self.page.keyboard.press("Escape")
+        self.page.keyboard.press(" ")
+        self.page.keyboard.press("h")
+        self.page.wait_for_url(self.base + "/")
+        self.page.get_by_role("link", name="Page").first.wait_for()
+
+    def test_the_app_palette_finds_all_pages_by_home(self):
+        self.page.goto(self.base + "/#/jobs")
+        self.page.wait_for_load_state()
+        self.page.keyboard.press("Control+K")
+        palette = self.page.get_by_role("dialog", name="Commands")
+        expect(palette).to_be_visible()
+        self.page.keyboard.type("home")
+        expect(palette.get_by_role("option", name="All pages", exact=True)).to_have_count(1)
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_url(self.base + "/#/")
+
+
+class HomeFromDisk(Browser):
+    """A page opened from disk has no server, so no home to go to."""
+
+    def test_a_page_from_disk_offers_no_home(self):
+        self.open(self.write("<p>Alpha.</p>", "home-disk"))
+        self.assertFalse(self.page.evaluate("(c => !!c && c.when())(bn.commands.find(c => c.id === 'home'))"))
+        self.page.keyboard.press("Control+K")
+        self.assertNotIn("All pages", self.page.evaluate(GoHome.NAMES))
+
+
 class AppCursor(InApp):
     """In the app, the page's cursor motions work inside the iframe once the page has the focus."""
 

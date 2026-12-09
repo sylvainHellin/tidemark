@@ -1731,6 +1731,17 @@
     command({ id: 'search.filter', leader: 'f', name: 'Filter to matches', help: 'Show only the rows and entries that match the search',
               when: function () { return shown(filterBtn); }, run: toggleFilter });
     command({ id: 'theme', leader: 't', name: 'Light or dark mode', run: toggleTheme });
+    /* All pages: the library's home, the app's name for its list of every page. A page the server serves (it put
+       review-sync.js in) goes there; shown in the app's reader (a frame of the same origin) it moves the app to its
+       list (#/), opened alone it opens the server's root. A page from disk has no server and does not offer it. */
+    command({ id: 'home', leader: 'h', name: 'All pages', help: 'Go home to the library: the list of all pages',
+              when: function () { return /^https?:$/.test(location.protocol) && !!window.TutorSync; },
+              run: function () {
+                var app = null;
+                try { if (window.parent !== window && window.parent.location.href) app = window.parent; } catch (err) { app = null; }
+                if (app) app.location.hash = '#/';
+                else location.href = new URL('/', location.href).href;
+              } });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
         tocOpen(false);

@@ -275,7 +275,8 @@ Every page command sits in one command list in `report.js`, with an id, a name, 
 The keys above run through that list and the `?` dialog is built from it in the list's order (a command's `order`; `]` and `[` share one row, Ctrl+S has its own through `keyHelp`, and the Alt+click row for the section chevrons sits before `] [`), so a new key shows up there without a second edit.
 `window.bn.commands` exposes the list read-only: `bn.commands.find(c => c.id === 'changes.read').run()` marks the page read.
 `when()` is true exactly when the page offers the action, its button shown, enabled and not behind a dialog or the figure viewer, and `run()` does what that button or key does, nothing while `when()` is false; Close and Save send Esc and Cmd+Enter to the focused element, so they take the same path as the keys.
-Commands without a key: `toc` (contents), `top`, `search.next`, `search.prev`, `search.filter`, `theme`, `changes.read`, `send`, `send.again` (start a new agent), `download`, `clear`, `restore` (the cleared round) and `vim`.
+Commands without a key: `toc` (contents), `top`, `search.next`, `search.prev`, `search.filter`, `theme`, `home`, `changes.read`, `send`, `send.again` (start a new agent), `download`, `clear`, `restore` (the cleared round) and `vim`.
+`home`, named All pages as the app's list of every page is, goes to the library's home on a page the server serves: in the app it moves the app to its list (`#/`), on a page opened alone it opens the server's root; a page opened from disk does not offer it.
 
 Cmd+K (Ctrl+K outside macOS) opens the command palette on every page, also from a text box; with Vim keys on, `:` opens it too while no text box has focus.
 It does not open over a dialog or the figure viewer, and keys an input method is composing with stay with the input method.
@@ -319,6 +320,7 @@ On a commented passage Enter opens its comment and `dd` deletes it as the commen
 On a focused option `j k` move between the options, Space chooses one (a radio selects, a checkbox toggles), `i` edits its text (Other's box on Other), `gc` opens its comment, and Esc gives the keys back to the page cursor, on the card.
 A text box in a card keeps its own keys, Cmd+Enter and Esc among them; with Vim keys off a card has only its usual keys.
 Because `d`, `n` and `?` are Vim keys there, Space followed by `c`, `d`, `n` or `?` opens the panel, the change marks, the general notes or the shortcuts, and the bare keys do nothing; with Vim keys off the bare keys work as listed under Shortcuts.
+Space `h` goes home to All pages, as Space `b` goes back to the list a page was opened from in the app; the `?` dialog lists every Space sequence.
 
 ## Reading it
 

@@ -131,10 +131,11 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
   const dark = useTheme((s) => s.mode) === 'dark'
   // the sidebar's links and buttons (mounted on a phone too, where the header and tab bar offer the same)
   useCommands(() => {
-    const go = (id: string, name: string, hash: string, here: boolean): Cmd[] => (here ? [] : [{ id, name, run: () => navigate(hash) }])
+    const go = (id: string, name: string, hash: string, here: boolean, keywords?: string[]): Cmd[] =>
+      here ? [] : [{ id, name, keywords, run: () => navigate(hash) }]
     const open = groupOf(areas.area)
     return [
-      ...go('app.all', 'All pages', '#/', route.name === 'home'),
+      ...go('app.all', 'All pages', '#/', route.name === 'home', ['home', 'library']),
       ...go('app.new', 'New lesson', '#/new', sec === 'new'),
       ...go('app.jobs', 'Jobs', '#/jobs', sec === 'jobs'),
       ...ids.flatMap((id) => go(`app.project.${id}`, `Project: ${id}`, projectHash(id), route.name === 'project' && route.id === id)),

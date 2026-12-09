@@ -109,7 +109,7 @@ export function AppPalette({ off }: { off: boolean }) {
           <Command.List aria-label="Commands" className="min-h-0 flex-1 overflow-y-auto p-[0.35rem]">
             <Command.Empty className="px-[0.75rem] py-[0.55rem] text-[0.9rem] text-muted-foreground">No command matches</Command.Empty>
             {cmds.map((c) => (
-              <Command.Item key={c.id} value={c.id} keywords={[c.name]} onSelect={() => run(viewCommands().find((x) => x.id === c.id)?.run, c.id)} className={row}>
+              <Command.Item key={c.id} value={c.id} keywords={[c.name, ...(c.keywords || [])]} onSelect={() => run(viewCommands().find((x) => x.id === c.id)?.run, c.id)} className={row}>
                 <span className="min-w-0 flex-1 truncate">{c.name}</span>
                 {c.keys ? (
                   <span aria-hidden className="flex-none">

@@ -1,5 +1,13 @@
 # Decision log
 
+## 2026-12-09 - All pages is a command on every served page, Space h with Vim keys, and the app's palette finds it by "home"
+Why: Sylvain could reach the library's home only by clicking.
+Rule: the page command `home` keeps the app's name, All pages; in the app it moves the app to `#/`, on a page opened alone from the server it opens the server's root, and a page from disk does not offer it.
+Rule: its leader key is Space h, beside Space b (Back to the list); the app's palette lists All pages from every view but the home list, also when "home" or "library" is typed.
+Rejected: a `g h` sequence (g starts gg and gc on the page cursor); a bare key (the bare keys are Vim motions with Vim keys on).
+Source: Sylvain, "could we add a command to go to the home page?", 2026-12-09.
+Status: accepted
+
 ## 2026-12-07 - Tidemark moves to tidemark.hellin.me on the tailnet only, and gets an agent page CLI, live reload, round history and permanent links
 Why: two tailnet ports for one server are history of the 2026-11-11 merge; agents and subagents need to edit big canvas pages section by section without reading the whole HTML.
 Rule: the address is tidemark.hellin.me, an OVH A record to the home server's tailnet IP, with a Let's Encrypt certificate by DNS-01 through an OVH API key; no public port and no Funnel.
