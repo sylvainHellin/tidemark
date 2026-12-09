@@ -95,6 +95,7 @@ Read `figures.md` next to this file before adding one: existing visuals first, t
 3. Revise the same file in place: rewrite what the comments point at, remove the answered cards, add cards for what is still open, run `tidemark session <path> --add` so the page lists this session too, and hand the path back.
 4. Leave the stored comments alone: on its next load the revised page clears what the export carried and marks the blocks that changed.
    The server keeps a round of the page at each Send: `tidemark rounds <path>` lists them, and `<page url>?round=N` shows the page as round N saw it, read-only, when a comment refers to an earlier version.
+   `tidemark rounds <path> --diff N..` prints what changed in the text since round N, and `--grep WORDS` finds the rounds where a phrase from a comment appeared; `<page url>?compare=N` shows those changes marked on the page.
 5. A decision settled in the export also goes wherever the project records its decisions.
 
 ## Before the hand-over
