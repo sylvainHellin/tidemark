@@ -585,7 +585,7 @@ def _send(rid: str, send_id: str, md: str, new: bool, force: bool = False) -> di
            "session": None, "state": "pending", "route": "", "where": "", "harness": "", "host": "", "agent": None,
            "error": None, "created": time.time(), "claimed_at": None, "started_at": None, "claimer": None,
            "markdown": str(SENDS / f"{send_id}.md")}
-    if (file := _page_path(item)) is not None:
+    if (file := _round_path(item)) is not None:  # the file its round copies (rounds.record), the only use of "file"
         rec["file"] = str(file)
         try:  # its round keeps the page as it is now, before the route lookup, which can take a while
             _snapshots[send_id] = (file.read_bytes(), time.time())
@@ -1015,10 +1015,17 @@ def _amp_thread(line: str) -> str | None:
     return thread if isinstance(thread, str) and AMP_RE.match(thread) else None
 
 
-def _page_path(item: dict) -> Path | None:
-    """The file the page's own route serves now (a lesson's through the lesson route's checks), else None."""
+def _round_path(item: dict) -> Path | None:
+    """The file a round copies: what the page's own route serves now, a lesson's through the lesson route's checks;
+    None for a lesson it refuses, which still sends but keeps no round."""
     if item["origin"] == "tutor":
         return library.served_lesson_file(item["slug"])
+    return _page_path(item)
+
+
+def _page_path(item: dict) -> Path | None:
+    if item["origin"] == "tutor":
+        return library.page_file(item["slug"])
     pages = library._pages
     found = pages.page_file(item["url"]) if pages is not None else None
     return found[0] if found else None

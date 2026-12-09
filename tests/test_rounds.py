@@ -219,10 +219,27 @@ class RoundHistory(unittest.TestCase):
                 (d / "lesson.json").write_text(json.dumps({"title": slug}))
                 self.assertEqual(self.req("GET", f"/lessons/{slug}/")[0], 404, "the lesson route refuses it")
                 rid = reports.review_id(library.tutor_key(slug))
-                self.send(f"send-000{i}", rid=rid)
+                status, body = self.send(f"send-000{i}", rid=rid)
+                self.assertEqual((status, body["route"]), (200, "live"), "the send itself goes through")
                 self.assertEqual(self.rounds(rid)["count"], 0)
                 self.assertEqual(self.raw(f"/api/rounds/{rid}/1")[0], 404)
                 self.assertFalse(self.store(rid).exists())
+
+    def test_a_lesson_the_lesson_route_refuses_still_starts_a_new_agent_without_a_round(self):
+        outside = self.home / "private.html"
+        outside.write_text(ts.page("private", ts.S_LESSON, "Private"))
+        slug = "2026-01-02_outside"
+        d = self.cfg.lessons_dir / slug
+        d.mkdir()
+        (d / "index.html").symlink_to(outside)
+        (d / "lesson.json").write_text(json.dumps({"title": slug}))
+        rid = reports.review_id(library.tutor_key(slug))
+        status, body = self.send("send-0001", rid=rid, new=True)
+        self.assertEqual((status, body.get("route"), body.get("harness")), (200, "new", "amp"), body)
+        ts.until(lambda: self.req("GET", f"/api/sends?page={rid}")[1]["sends"][0]["state"] == "started",
+                 what="the new thread")
+        self.assertEqual(self.rounds(rid)["count"], 0)
+        self.assertFalse(self.store(rid).exists())
 
     def test_bad_requests(self):
         self.two_rounds()
