@@ -49,6 +49,7 @@ SERVED_DOT_DIRS = {".sync"}
 REPO_MIRRORS = {"sync", "agents", ".sync"}
 REFRESH_S = 300  # background rescan interval
 MISS_RESCAN_S = 10  # a 404 under a root triggers a rescan at most this often
+RACY_NS = 50_000_000  # file times tick coarser than the clock: an mtime this close to a scan's start is unsettled
 
 REF_RE = re.compile(r"""(?:src|href|poster|data)\s*=\s*["']([^"'#?]+)""", re.I)
 CSS_URL_RE = re.compile(r"""url\(\s*["']?([^"')#?]+)""", re.I)
@@ -143,6 +144,18 @@ def review_key(doc_id: str | None, url: str) -> str:
 def page_id_ok(doc_id: str | None) -> bool:
     """Whether a data-doc-id can stand in a permanent link /p/<id>."""
     return bool(doc_id) and doc_id != PLACEHOLDER_ID and PAGE_ID_RE.fullmatch(doc_id) is not None
+
+
+def file_doc_id(path: Path) -> str | None:
+    """The data-doc-id a page file carries now (entities decoded), as the index reads it; None when it has none or
+    is gone."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            head = f.read(KIND_HEAD)
+    except OSError:
+        return None
+    m = DOC_ID_RE.search(head)
+    return html.unescape(m.group(1)) if m else None
 
 
 def review_id(key: str) -> str:
@@ -292,9 +305,18 @@ class Index:
         self.warned: set[str] = set()  # keys already reported as shared
         self.built = 0.0
         self.last_miss_scan = 0.0
+        self.scan_lock = threading.RLock()  # one scan at a time, so an older scan never overwrites a newer one
+        self.scan_started = 0  # time.time_ns() at the start of the last scan
+        self.stamps: dict[str, int] | None = None  # mtime_ns of every folder walked and page file read, at that scan
 
     def scan(self) -> None:
+        with self.scan_lock:
+            self._scan()
+
+    def _scan(self) -> None:
         site = self.site
+        started = time.time_ns()
+        stamps: dict[str, int] = {}
         pages, lessons, allowed, entries = [], {}, set(), []
         keys: dict[str, list[str]] = {}
         reviews: dict[str, str] = {}
@@ -306,6 +328,10 @@ class Index:
             rroot = root.resolve()
             for dirpath, dirnames, filenames in os.walk(rroot):
                 dirnames[:] = [d for d in dirnames if not skipped_dir(d)]
+                try:
+                    stamps[dirpath] = os.stat(dirpath).st_mtime_ns  # a file added, removed or renamed here changes it
+                except OSError:
+                    continue
                 for fn in filenames:
                     if Path(fn).suffix.lower() not in PAGE_EXT or fn.startswith((".", "~")) or ".sync-conflict-" in fn:
                         continue
@@ -315,6 +341,7 @@ class Index:
                         text = p.read_text(encoding="utf-8", errors="replace")
                     except OSError:
                         continue
+                    stamps[str(p)] = st.st_mtime_ns  # a page rewritten in place (another data-doc-id) changes it
                     real = p.resolve()
                     found = servable(real, site.roots)
                     if found is None:
@@ -358,8 +385,32 @@ class Index:
                   f"synced: {', '.join(shared[k])}", file=sys.stderr, flush=True)
         with self.lock:
             self.pages, self.lessons, self.allowed, self.built = pages, lessons, allowed, time.time()
-            self.entries = entries
+            self.entries, self.stamps, self.scan_started = entries, stamps, started
             self.keys, self.reviews, self.page_keys, self.warned = keys, reviews, page_keys, set(shared)
+
+    def changed(self) -> bool:
+        """Whether a folder or page under the roots changed since the last scan, judged by their mtimes. A stamp
+        taken within RACY_NS of that scan's start counts as changed, since a write in the same clock tick as the
+        scan's stat keeps the same mtime (the next scan then settles it)."""
+        with self.lock:
+            stamps, started = self.stamps, self.scan_started
+        if stamps is None:
+            return True
+        for path, ns in stamps.items():
+            if ns >= started - RACY_NS:
+                return True
+            try:
+                if os.stat(path).st_mtime_ns != ns:
+                    return True
+            except OSError:
+                return True
+        return False
+
+    def refresh(self, since: int) -> None:
+        """Scan unless a scan started after since (time.time_ns()); concurrent callers share one scan."""
+        with self.scan_lock:
+            if self.scan_started <= since:
+                self.scan()
 
     def _allow_asset(self, target: Path | None, allowed: set, depth: int = 0) -> None:
         if target is None or target.suffix.lower() not in ASSET_EXT:
@@ -432,8 +483,9 @@ class Index:
 
     def permalink(self, doc_id: str) -> list[str]:
         """The URLs of the listed pages whose data-doc-id is doc_id (a marked page included), for /p/<id>.
-        A page the index holds but whose file is gone (moved or renamed) forces a rescan at once, since a stale
-        answer would send the reader to a 404; an id the index does not know rescans as any miss does."""
+        Any change under the roots since the last scan (a page written, moved, renamed or edited) rescans first,
+        with no rate limit, since a stale answer would send the reader to the wrong page or hide a duplicate; and
+        each page found must still carry the id when read now, else the index rescans again."""
         if not page_id_ok(doc_id):
             return []
 
@@ -441,12 +493,13 @@ class Index:
             with self.lock:
                 return [(e["url"], e["file"]) for e in self.entries if e["key"] == doc_id]
 
+        asked = time.time_ns()
+        if self.changed():
+            self.refresh(asked)
         found = look()
-        if any(not Path(f).is_file() for _, f in found):
-            self.scan()
-            found = look()
-        elif not found and self._rescan_on_miss():
-            found = look()
+        if not all(file_doc_id(f) == doc_id for _, f in found):  # changed after that check
+            self.refresh(time.time_ns())
+            found = [(u, f) for u, f in look() if file_doc_id(f) == doc_id]
         return sorted(u for u, _ in found)
 
     def snapshot(self) -> dict:

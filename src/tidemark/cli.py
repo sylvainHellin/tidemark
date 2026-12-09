@@ -3,7 +3,7 @@
   tidemark new <path> [--title T] [--id slug] [--theme T]   create a report page from the template
   tidemark session <path> [--add [ID]]                      print (or add) the agent sessions that wrote a page
   tidemark open <path>                                      open a page in the Mac browser, from either machine
-  tidemark url <path>                                       print the server link of a page
+  tidemark url <path> [--direct]                            print the permanent link of a page, else its path link
   tidemark items <path> [--state S] [--json]                print the ids of a page's archived (or read) items
   tidemark page outline <path> [--depth N] [--find TEXT]    list a page's sections, question cards and items
   tidemark page get <path> <address>                        print one part's hash and exact source

@@ -829,6 +829,48 @@ class ServerRoutes(unittest.TestCase):
         (self.home / "docs" / "area" / "fresh.html").write_text(REVIEW_PAGE.format(id="perm-new"))  # no scan
         self.assertEqual(self.landing("/p/perm-new"), "/documents/area/fresh.html")
 
+    def test_permalink_sees_a_page_written_just_after_another_miss(self):
+        self.assertEqual(self.raw("/p/nobody-here")[0], 404)
+        self.index.last_miss_scan = time.time()  # that miss spent the rescan budget
+        (self.home / "docs" / "area" / "fresh2.html").write_text(REVIEW_PAGE.format(id="perm-new2"))
+        self.assertEqual(self.landing("/p/perm-new2"), "/documents/area/fresh2.html")
+
+    def test_permalink_never_sends_to_the_page_now_at_the_old_path(self):
+        self.write_page("area/alpha.html", REVIEW_PAGE.format(id="perm-alpha"))
+        self.assertEqual(self.landing("/p/perm-alpha"), "/documents/area/alpha.html")
+        area = self.home / "docs" / "area"
+        (area / "alpha.html").rename(area / "beta.html")
+        (area / "alpha.html").write_text(REVIEW_PAGE.format(id="perm-other"))  # another page takes the old path
+        self.index.last_miss_scan = time.time()
+        self.assertEqual(self.landing("/p/perm-alpha"), "/documents/area/beta.html")
+        self.assertEqual(self.landing("/p/perm-other"), "/documents/area/alpha.html")
+
+    def test_permalink_sees_a_duplicate_written_after_the_scan(self):
+        self.write_page("area/first.html", REVIEW_PAGE.format(id="perm-dup"))
+        self.assertEqual(self.landing("/p/perm-dup"), "/documents/area/first.html")
+        (self.home / "docs" / "area" / "reports" / "second.html").write_text(REVIEW_PAGE.format(id="perm-dup"))
+        self.index.last_miss_scan = time.time()
+        status, headers, body = self.raw("/p/perm-dup")
+        self.assertEqual(status, 409)
+        self.assertIn("/documents/area/reports/second.html", body.decode())
+
+    def test_permalink_sees_an_id_changed_in_place(self):
+        self.write_page("area/edit.html", REVIEW_PAGE.format(id="perm-before"))
+        self.assertEqual(self.landing("/p/perm-before"), "/documents/area/edit.html")
+        (self.home / "docs" / "area" / "edit.html").write_text(REVIEW_PAGE.format(id="perm-after"))
+        self.index.last_miss_scan = time.time()
+        self.assertEqual(self.raw("/p/perm-before")[0], 404)
+        self.assertEqual(self.landing("/p/perm-after"), "/documents/area/edit.html")
+
+    def test_permalink_scans_only_when_something_changed(self):
+        self.write_page("area/still.html", REVIEW_PAGE.format(id="perm-still"))
+        time.sleep(0.1)  # past the window in which a write during the scan could keep the scan's timestamps
+        self.index.scan()
+        with mock.patch.object(self.index, "scan", wraps=self.index.scan) as scan:
+            self.assertEqual(self.landing("/p/perm-still"), "/documents/area/still.html")
+            self.assertEqual(self.raw("/p/nobody-at-all")[0], 404)
+            self.assertEqual(scan.call_count, 0)
+
     def test_permalink_of_a_shared_id_names_both_pages(self):
         self.write_page("area/twin-a.html", REVIEW_PAGE.format(id="twin"))
         self.write_page("area/reports/twin-b.html", REVIEW_PAGE.format(id="twin"))
