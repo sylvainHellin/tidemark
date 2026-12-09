@@ -209,6 +209,7 @@ The page id is the one Send to agent uses: a `data-doc-id` fit for a permanent l
 `GET /api/rounds?page=<page id>` lists the rounds, newest first; `GET /api/rounds/<page id>/<n>` answers round n's page file as plain text and `GET /api/rounds/<page id>/<n>/export` its export.
 `<page url>?round=N` shows round N read-only: a banner from the server reads "Round N of M" with its date and links to the live page, the rounds before and after it and the export.
 The view is inert: it comes with a Content-Security-Policy sandbox that runs no script, so the archived page keeps no answers, sends nothing and writes nothing, and the service worker never caches it.
+The sandbox gives the view an opaque origin, for which a font is a cross-origin load, so the server sends every font file (`.woff`, `.woff2`, `.ttf`, `.otf`) under `/_template/` or a page's root with `Access-Control-Allow-Origin: *`, and no other file.
 Earlier rounds in the More menu (`template/rounds.js`) lists them once the page has one, and `tidemark rounds <path>` prints them, from the server's `_data` when the server is down.
 
 ## Agent skills

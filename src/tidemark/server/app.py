@@ -5,7 +5,8 @@
                                  pages and the files they reference are served (reports.py). A page with the
                                  review layer (report.js) gets review-sync.js and its stored review state in
                                  its head, so comments follow the reader between devices (review_boot), and
-                                 agent-send.js with its page id for the Send to agent button
+                                 agent-send.js with its page id for the Send to agent button. A font file there or
+                                 under /_template/ gets Access-Control-Allow-Origin: * for the sandboxed ?round=N view
   GET  /p/<id>                   permanent link: a 302 (no-store) to the app's reader (/#/r/<url>) on the page whose
                                  data-doc-id is <id>, or the tutor lesson whose slug it is, and with a query string to
                                  the page itself, the query kept; 404 page for an unknown
@@ -345,7 +346,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(HTTPStatus.NOT_FOUND)
         if ext in PAGE_EXT:
             return self._page(real, rewrite=True)
-        return self._file(real, real.parent)
+        # a font of the page's own, like the template's, is a cross-origin load for the sandboxed round view
+        return self._file(real, real.parent, headers={"Access-Control-Allow-Origin": "*"} if ext in FONT_EXT else None)
 
     def _page(self, real: Path, rewrite: bool):
         """An HTML page with its review boot (and, under a root, its file:// links rewritten). Its file's revision

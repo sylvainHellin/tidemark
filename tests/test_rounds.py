@@ -358,6 +358,51 @@ class RoundHistory(unittest.TestCase):
             finally:
                 browser.close()
 
+    def own_font_round(self) -> None:
+        """One round of a page whose stylesheet, beside it, loads a font from the page's own folder."""
+        fonts = self.page_file.parent / "fonts"
+        fonts.mkdir()
+        (fonts / "own.woff2").write_bytes((Path(__file__).resolve().parents[1] / "template/fonts/serif-kr.woff2")
+                                          .read_bytes())
+        (self.page_file.parent / "own.css").write_text(
+            '@font-face{font-family:"Own Serif";src:url("fonts/own.woff2") format("woff2")}\n')
+        self.revise("<title>", '<link rel="stylesheet" href="own.css"><title>')
+        self.inert_round()
+
+    def test_a_font_in_the_page_folder_is_sent_for_the_round_view_and_nothing_else(self):
+        self.own_font_round()
+        status, _, headers = self.raw("/documents/area/fonts/own.woff2")
+        self.assertEqual(status, 200)
+        # the round view's sandbox gives it an opaque origin, for which a font is a cross-origin (CORS) load
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), "*")
+        status, _, headers = self.raw("/documents/area/own.css")
+        self.assertEqual(status, 200)
+        self.assertNotIn("Access-Control-Allow-Origin", headers, "only a font is opened to other origins")
+        self.assertNotIn("Access-Control-Allow-Origin", self.raw(URL)[2], "never the page itself")
+
+    def test_an_earlier_round_loads_the_page_own_fonts_in_a_browser(self):
+        try:
+            from playwright.sync_api import Error as PlaywrightError, sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed (uv sync installs the dev dependencies)")
+        self.own_font_round()
+        load = ("() => document.fonts.load('16px \"Own Serif\"', '\\uD55C')"
+                ".then(fs => fs.map(f => f.family + ': ' + f.status).join(), e => 'failed: ' + e.name)")
+        with mock.patch.dict("os.environ", PLAYWRIGHT_BROWSERS_PATH=BROWSERS), sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except PlaywrightError as e:
+                self.skipTest(f"no Playwright Chromium ({e})")
+            try:
+                page = browser.new_context(service_workers="block").new_page()
+                page.goto(self.base + URL)
+                self.assertEqual(page.evaluate(load), "Own Serif: loaded", "the live page loads it")
+                page.goto(f"{self.base}{URL}?round=1")
+                page.get_by_text("Round 1 of 1").wait_for()
+                self.assertEqual(page.evaluate(load), "Own Serif: loaded", "so does the round view")
+            finally:
+                browser.close()
+
     def test_the_live_page_offers_its_rounds(self):
         text = self.req("GET", URL)[1]
         m = re.search(r'<script src="/_template/rounds\.js"></script>\s*<script>Rounds\.page\((.*?)\);</script>', text)
