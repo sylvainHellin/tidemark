@@ -105,8 +105,18 @@ ROUND_CSP = ("sandbox allow-popups allow-popups-to-escape-sandbox; script-src 'n
              "form-action 'none'")
 FONT_EXT = {".woff", ".woff2", ".ttf", ".otf"}
 # an earlier round is read-only: no comment, send, export or clear control of report.js, should a browser run it
-ROUND_STYLE = ("#bn-send,#bn-pick,#bn-hl,#bn-comments,#bn-chg,#bn-export,#bn-clear,#bn-open-notes,#bn-download,"
-               "#bn-restore,.anno-add,.anno-drawer,.anno-pop,.bn-notes-modal{display:none!important}"
+# (the bar and menu forms of these actions included: report.js shows each in one of the two)
+ROUND_STYLE = ("#bn-send,#bn-pick,#bn-hl,#bn-comments,#bn-chg,#bn-chg-prev,#bn-chg-next,#bn-chg-read,#bn-export,"
+               "#bn-clear,#bn-open-notes,#bn-download,#bn-restore,"
+               "[data-bar-item='send'],[data-menu-item='send'],[data-bar-item='pick'],[data-menu-item='pick'],"
+               "[data-bar-item='highlight'],[data-menu-item='highlight'],[data-bar-item='panel'],"
+               "[data-menu-item='panel'],[data-bar-item='changes'],[data-menu-item='changes'],"
+               "[data-bar-item='changes.prev'],[data-menu-item='changes.prev'],[data-bar-item='changes.next'],"
+               "[data-menu-item='changes.next'],[data-bar-item='changes.read'],[data-menu-item='changes.read'],"
+               "[data-bar-item='export'],[data-menu-item='export'],[data-bar-item='clear'],[data-menu-item='clear'],"
+               "[data-bar-item='notes'],[data-menu-item='notes'],[data-bar-item='download'],"
+               "[data-menu-item='download'],"
+               ".anno-add,.anno-drawer,.anno-pop,.bn-notes-modal{display:none!important}"
                ".tm-round-bar{position:sticky;top:0;z-index:2147483000;display:flex;flex-wrap:wrap;gap:.4rem 1rem;"
                "align-items:baseline;padding:.45rem 1rem;font:14px/1.4 system-ui,sans-serif;background:#fff4c2;"
                "color:#3b3000;border-bottom:1px solid #d9c46a}.tm-round-bar a{color:inherit}")

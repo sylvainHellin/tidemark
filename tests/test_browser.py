@@ -149,10 +149,10 @@ class StickyTableHeader(Browser):
                 for shown in (True, False):
                     with self.subTest(wide=wide, theme=theme, changes_shown=shown):
                         self.open(p, f"?theme={theme}")
-                        if not shown:
+                        if self.page.evaluate("bnChanges.state().on") != shown:  # the marks start off, then remembered
                             self.page.keyboard.press(" ")  # Space d: d alone is a Vim key (Vim keys are on here)
                             self.page.keyboard.press("d")
-                            self.assertTrue(self.page.evaluate("document.body.classList.contains('bn-diff-off')"))
+                        self.assertEqual(self.page.evaluate("document.body.classList.contains('bn-diff-off')"), not shown)
                         self.check(self.header_state(), wide=wide, new=True)
 
     def test_unchanged_page_header_is_opaque(self):
@@ -625,7 +625,8 @@ class QuestionCards(Browser):
         row.locator("input").check()
         row.locator(".q-opt-btn").click()
         row.locator("textarea.q-opt-note").fill("Cheaper to run")
-        self.page.click("#bn-chg-read")  # Mark read: the next load shows no change view
+        self.page.click("#bn-more")  # Mark read, in the More menu by default: the next load shows no change view
+        self.page.click('#bn-menu [data-menu-item="changes.read"]')
         self.open(p)
         row = self.card("queue").locator("li.q-opt").nth(1)
         self.assertEqual(row.locator(".bn-del").count(), 0)
@@ -1300,7 +1301,7 @@ class Commands(Browser):
         self.page.keyboard.press("Escape")
         self.page.set_viewport_size({"width": 500, "height": 800})
         self.assertTrue(self.cmd("toc", "when"))
-        self.assertFalse(self.cmd("changes.read", "when"), "a phone screen has no Mark as read button")
+        self.assertTrue(self.cmd("changes.read", "when"), "a phone screen keeps Mark as read, in the More menu")
 
     def test_close_and_save_take_the_path_of_esc_and_cmd_enter(self):
         self.open(self.write(sections("<p>Alpha one.</p>"), "commands-close"))
@@ -1443,6 +1444,194 @@ class Commands(Browser):
         self.assertTrue(self.cmd("close", "when"), "the open More menu")
         self.cmd("close")
         self.assertTrue(self.page.evaluate("document.getElementById('bn-menu').hidden"), "close closes the More menu")
+
+
+class BarConfig(Browser):
+    """The top bar's actions are chosen per browser (localStorage bn-bar) in the Customize bar dialog, with defaults
+    that follow the screen; what does not fit moves into the More menu, which stays on screen at every width. The
+    change marks start off and the toggle is remembered for every page."""
+
+    ALL = ["search", "changes", "changes.prev", "changes.next", "changes.read", "pick", "highlight", "panel", "notes",
+           "send", "export", "download", "clear", "theme", "vim"]
+
+    def use(self, width: int, height: int, bar: dict | None = None) -> None:
+        """A fresh browser context (empty storage, window.screen as big as the viewport), bn-bar set before each load."""
+        self.ctx.close()
+        self.ctx = self.browser.new_context(viewport={"width": width, "height": height})
+        if bar is not None:
+            self.ctx.add_init_script(f"localStorage.setItem('bn-bar', {json.dumps(json.dumps(bar))})")
+        self.page = self.ctx.new_page()
+
+    def full_page(self, doc_id: str, name: str = "") -> Path:
+        """A page with every bar item available: a send route (Send to agent) and two changes since the last read."""
+        send = (TEMPLATE_DIR / "agent-send.js").as_uri()
+        p = self.dir / f"{name or doc_id}.html"
+
+        def html(body: str) -> str:
+            return (f'<!DOCTYPE html><html lang="en" data-doc-id="{doc_id}"><head><meta charset="utf-8">'
+                    f'<title>A page title long enough to need truncating in the bar</title><script src="{send}"></script>'
+                    "<script>AgentSend.page({api: 'http://tidemark.test/api/', page: 'p1', new: true})</script>"
+                    f'{HEAD}</head><body><main><h1>T</h1>{sections(body)}</main></body></html>')
+        self.page.route("http://tidemark.test/api/**", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='{"route": "none", "state": "none"}'))
+        p.write_text(html("<p>Alpha one.</p><p>Beta two.</p>"))
+        self.open(p)
+        # The baseline to compare to, put back before each load when missing: under load the next load can start
+        # before the first page's localStorage write reaches the browser, and would store the revision as a first read.
+        key = f"bn-read:{doc_id}"
+        self.page.wait_for_function(f"localStorage.getItem('{key}') !== null")
+        base = self.page.evaluate(f"localStorage.getItem('{key}')")
+        self.page.add_init_script(f"if (location.href === {json.dumps(p.as_uri())} && "
+                                  f"localStorage.getItem({json.dumps(key)}) === null) "
+                                  f"localStorage.setItem({json.dumps(key)}, {json.dumps(base)})")
+        p.write_text(html("<p>Alpha one changed.</p><p>Beta two changed.</p>"))
+        self.open(p)
+        self.page.wait_for_selector("#bn-chg:not([hidden])", state="attached")
+        return p
+
+    def app_items(self) -> None:
+        """What the library app puts in the bar: Back first, a separator and its status button before More."""
+        self.page.evaluate("""() => {
+          const bar = document.querySelector('.bn-bar-in'), more = document.getElementById('bn-more-wrap');
+          const mk = (cls, w) => { const b = document.createElement('a'); b.className = 'bn-btn ' + cls;
+            b.setAttribute('data-app-ui', ''); b.style.width = w + 'px'; return b; };
+          bar.insertBefore(mk('bn-app-back', 34), bar.firstChild);
+          bar.insertBefore(mk('bn-app-status', 104), more);
+        }""")
+
+    def state(self) -> dict:
+        return self.page.evaluate("bn.bar.state()")
+
+    def fits(self) -> dict:
+        return self.page.evaluate("""() => {
+          const inner = document.querySelector('.bn-bar-in'), b = inner.getBoundingClientRect();
+          const more = document.getElementById('bn-more').getBoundingClientRect();
+          const out = [...inner.children].filter(c => c.getClientRects().length)
+            .filter(c => { const r = c.getBoundingClientRect(); return r.right > b.right + .5 || r.left < b.left - .5; })
+            .map(c => c.id || c.className);
+          return { more: more.width > 0 && more.left >= 0 && more.right <= innerWidth, out,
+                   title: document.querySelector('.bn-doc').getBoundingClientRect().width };
+        }""")
+
+    def test_more_stays_on_screen_and_nothing_overflows_at_every_width(self):
+        for w, h in ((1180, 820), (820, 1180), (390, 844)):
+            with self.subTest(width=w):
+                self.use(w, h, {"order": self.ALL, "bar": self.ALL})
+                self.full_page(f"bar-fit-{w}")
+                self.app_items()
+                self.page.wait_for_timeout(100)
+                f = self.fits()
+                self.assertTrue(f["more"], "the More button is inside the viewport")
+                self.assertEqual(f["out"], [], "no bar child sticks out of the bar")
+                self.assertGreaterEqual(f["title"], 40, "the title truncates only down to its minimum")
+                s = self.state()
+                self.assertIn("vim", s["menu"], "the last items in the order move into the More menu")
+                self.assertEqual(sorted(s["bar"] + s["menu"]), sorted(self.ALL), "each item sits in one place")
+                self.page.click("#bn-more")
+                self.assertTrue(self.page.locator('#bn-menu [data-menu-item="vim"]').is_visible())
+        self.page.set_viewport_size({"width": 1180, "height": 820})
+        self.page.wait_for_timeout(100)
+        self.assertNotIn("search", self.state()["menu"], "a wider window takes items back into the bar")
+
+    def test_customize_dialog_moves_and_orders_items_and_remembers_them(self):
+        self.full_page("bar-dialog")
+        self.assertIn("vim", self.state()["menu"])
+        self.page.click("#bn-more")
+        self.page.click("#bn-customize")
+        dlg = self.page.get_by_role("dialog", name="Customize bar")
+        self.assertTrue(dlg.is_visible())
+        dlg.get_by_role("checkbox", name="Vim keys on the bar").check()
+        self.assertIn("vim", self.state()["bar"], "a ticked item moves to the bar at once")
+        self.assertTrue(self.page.locator('.bn-bar-in [data-bar-item="vim"]').is_visible())
+        before = self.state()["order"].index("vim")
+        dlg.get_by_role("button", name="Move Vim keys up").click()
+        dlg.get_by_role("button", name="Move Vim keys up").click()
+        self.assertEqual(self.state()["order"].index("vim"), before - 2)
+        dlg.get_by_role("button", name="Move Highlight down").click()
+        order = self.state()["order"]
+        self.assertGreater(order.index("highlight"), order.index("panel"), "Down moves Highlight after the panel")
+        self.page.keyboard.press("Escape")
+        self.assertEqual(self.page.get_by_role("dialog").count(), 0, "Esc closes the dialog")
+        self.assertEqual(self.page.evaluate("document.activeElement.id"), "bn-more", "focus goes back to More")
+        self.page.reload()
+        self.page.wait_for_selector(".bn-bar")
+        s = self.state()
+        self.assertIn("vim", s["bar"], "the choice survives a reload")
+        self.assertEqual(s["order"], order)
+        bar = s["bar"]
+        self.assertGreater(bar.index("highlight"), bar.index("panel"), "the bar follows the chosen order")
+        self.page.evaluate("bn.commands.find(c => c.id === 'bar.customize').run()")
+        dlg = self.page.get_by_role("dialog", name="Customize bar")
+        box = dlg.get_by_role("checkbox", name="Vim keys on the bar")
+        box.focus()
+        self.page.keyboard.press("Space")
+        self.assertIn("vim", self.state()["menu"], "Space unticks it: back into the menu")
+        self.page.keyboard.press("Tab")
+        self.assertTrue(self.page.evaluate("document.querySelector('.bn-modal').contains(document.activeElement)"),
+                        "Tab stays in the dialog")
+        dlg.get_by_role("button", name="Reset to default").click()
+        self.assertEqual(self.state()["bar"], ["search", "changes", "pick", "highlight", "panel"])
+        dlg.get_by_role("button", name="Done").click()
+        self.assertEqual(self.page.get_by_role("dialog").count(), 0)
+
+    def test_defaults_follow_the_screen(self):
+        expect_bar = {390: ["highlight", "panel"], 820: ["search", "changes", "highlight", "panel"],
+                      1180: ["search", "changes", "pick", "highlight", "panel"]}
+        for w, h in ((390, 844), (820, 1180), (1180, 820)):
+            with self.subTest(width=w):
+                self.use(w, h)
+                self.full_page(f"bar-default-{w}")
+                self.page.wait_for_timeout(100)
+                s = self.state()
+                self.assertEqual(s["bar"], expect_bar[w])
+                rest = [i for i in ["search", "changes", "pick", "highlight", "panel", "notes", "send", "export",
+                                    "download", "clear", "changes.prev", "changes.next", "changes.read", "theme", "vim"]
+                        if i not in expect_bar[w]]
+                self.assertEqual(s["menu"], rest)
+                self.assertIsNone(self.page.evaluate("localStorage.getItem('bn-bar')"), "a default is not stored")
+
+    def test_change_steps_and_mark_read_sit_in_the_more_menu(self):
+        self.full_page("bar-steps")
+        for i in ("bn-chg-prev", "bn-chg-next", "bn-chg-read"):
+            self.assertFalse(self.page.locator(f"#{i}").is_visible(), f"{i} is not on the bar by default")
+        self.page.click("#bn-more")
+        names = self.page.evaluate("""() => [...document.querySelectorAll('#bn-menu .bn-mi')]
+          .filter(b => b.getClientRects().length).map(b => b.querySelector('.t').textContent)""")
+        self.assertEqual(names[names.index("Clear all\u2026") + 1:names.index("Clear all\u2026") + 4],
+                         ["Previous change", "Next change", "Mark as read"])
+        self.assertEqual(names[-1], "Customize bar\u2026")
+        self.page.click('#bn-menu [data-menu-item="changes.next"]')
+        self.assertEqual(self.page.evaluate("bnChanges.state().cur"), 0, "Next change from the menu")
+        self.assertTrue(self.page.evaluate("bnChanges.state().on"), "stepping turns the marks on")
+        self.assertTrue(self.page.evaluate("bn.commands.find(c => c.id === 'changes.read').when()"),
+                        "Mark as read runs from the palette although it sits in the menu")
+        self.page.click("#bn-more")
+        self.page.click('#bn-menu [data-menu-item="changes.read"]')
+        self.assertEqual(self.page.locator("main .bn-chg-mod").count(), 0, "Mark as read from the menu")
+
+    def test_change_marks_start_off_and_the_toggle_carries_to_other_pages(self):
+        self.full_page("bar-marks-a", "a")
+        self.assertFalse(self.page.evaluate("bnChanges.state().on"), "marks are off on a first load")
+        self.assertTrue(self.page.evaluate("document.body.classList.contains('bn-diff-off')"))
+        self.assertEqual(self.page.get_attribute("#bn-chg-tog", "aria-pressed"), "false")
+        self.assertEqual(self.page.text_content("#bn-chg-n"), "2", "the toggle still counts the changes")
+        self.page.click("#bn-chg-tog")
+        self.assertTrue(self.page.evaluate("bnChanges.state().on"))
+        self.full_page("bar-marks-b", "b")
+        self.assertTrue(self.page.evaluate("bnChanges.state().on"), "turned on once, pages open with marks on")
+        self.page.keyboard.press(" ")
+        self.page.keyboard.press("d")
+        self.assertFalse(self.page.evaluate("bnChanges.state().on"))
+        self.full_page("bar-marks-c", "c")
+        self.assertFalse(self.page.evaluate("bnChanges.state().on"), "turned off again, the next page opens without")
+
+    def test_every_command_is_listed_wherever_its_button_sits(self):
+        self.full_page("bar-commands")
+        ids = self.page.evaluate("bn.commands.map(c => c.id)")
+        for i in ("bar.customize", "changes.next", "changes.prev", "changes.toggle", "changes.read", "pick",
+                  "highlight", "panel", "notes", "send", "export", "download", "clear", "theme", "vim", "search"):
+            self.assertIn(i, ids)
+
 
 class Panel(Browser):
     """The panel holds the questions and the comments, as two collapsible sections; it scrolls as one piece and never
@@ -1752,7 +1941,7 @@ class Leader(Browser):
         self.assertFalse(self.page.evaluate("bn.review.isOpen()"))
         kb.press(" ")
         kb.press("d")
-        self.assertFalse(self.page.evaluate("bnChanges.state().on"), "Space d hides the changes")
+        self.assertTrue(self.page.evaluate("bnChanges.state().on"), "Space d shows the changes, which start off")
         theme = self.page.evaluate("document.documentElement.getAttribute('data-theme')")
         kb.press(" ")
         kb.press("t")
@@ -2162,7 +2351,7 @@ class PageCursor(Browser):
         self.assertEqual(self.page.evaluate("window.scrollY"), 0, "j and k do nothing")
         self.assertEqual(self.page.locator(".bn-cursor:visible").count(), 0)
         kb.press("d")
-        self.assertFalse(self.page.evaluate("bnChanges.state().on"), "d hides the changes")
+        self.assertTrue(self.page.evaluate("bnChanges.state().on"), "d shows the changes, which start off")
         kb.press("c")
         self.assertTrue(self.page.evaluate("bn.review.isOpen()"), "c opens the panel")
         kb.press("n")

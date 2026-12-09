@@ -117,9 +117,14 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .bn-bar { position: sticky; top: 0; z-index: 40; height: var(--bar-h); background: var(--bar-bg);
           -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px);
           border-bottom: 1px solid var(--line); }
-.bn-bar-in { max-width: 84rem; height: 100%; margin: 0 auto; padding: 0 1.5rem;
+.bn-bar-in { position: relative; max-width: 84rem; height: 100%; margin: 0 auto; padding: 0 1.5rem;
              display: flex; align-items: center; gap: .75rem; }
-.bn-doc { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: .45rem;
+/* The actions on the bar, in the order the Customize bar dialog sets; report.js moves what does not fit into the
+   More menu, so the group never shrinks below its content (min-width auto) and More stays on screen. */
+.bn-acts { display: flex; align-items: center; gap: inherit; flex: 0 1 auto; }
+/* An action's other form: the bar button while it sits in the menu, the menu item while it sits on the bar */
+.bn-off { display: none !important; }
+.bn-doc { flex: 1 1 auto; min-width: 3rem; display: flex; align-items: baseline; gap: .45rem;
           font-size: .86rem; color: var(--muted); white-space: nowrap; overflow: hidden; line-height: 1.6; }
 .bn-doc-title { font: 600 .98rem/1.6 var(--font-display); letter-spacing: -.01em; color: var(--ink); text-decoration: none;
                 overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 2rem; }
@@ -243,8 +248,12 @@ h2:hover > .bn-fold, h3:hover > .bn-fold, .bn-fold:focus-visible, .bn-folded > .
 /* ============ Changes since the last read: word marks, gutter bars, removed chips (report.js) ============ */
 .bn-chg { display: inline-flex; align-items: center; gap: .1rem; flex: none; }
 .bn-chg[hidden] { display: none; }
-.bn-chg .bn-chg-step, .bn-chg .bn-chg-read { min-width: 1.9rem; padding: 0 .3rem; color: var(--muted); }
-.bn-chg .bn-chg-step svg.i { width: 16px; height: 16px; }
+.bn-chg-step, .bn-chg-read { min-width: 1.9rem; padding: 0 .3rem; color: var(--muted); }
+.bn-chg-step svg.i { width: 16px; height: 16px; }
+.bn-mi .n { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
+/* Search from the menu or with / while the field is off the bar: the field opens over the bar until it loses focus */
+.bn-search.bn-off.bn-pop { display: flex !important; position: absolute; z-index: 3; left: 1.5rem; right: 1.5rem; top: 50%;
+                           transform: translateY(-50%); max-width: 32rem; margin: 0 auto; background: var(--surface); }
 .bn-chg-tog .n { color: var(--accent); }
 .bn-chg-tog[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
 mark.bn-ins { background: var(--ok-bg); color: inherit; box-shadow: inset 0 -2px 0 var(--ok); border-radius: 2px; }
@@ -792,6 +801,27 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
    of the screen (above an on-screen keyboard). */
 .bn-dialog-notes { width: min(34rem, 100%); max-height: 100%; }
 .bn-dialog-notes .bn-dialog-row { margin-top: .75rem; }
+/* Customize bar: a row per action with its icon, the On the bar box and Up and Down; the list scrolls inside the
+   dialog, so Reset and Done stay on screen */
+.bn-bar-dlg { width: min(28rem, 100%); max-height: calc(100dvh - 3rem); display: flex; flex-direction: column; overflow: hidden; }
+.bn-bar-dlg .bn-dialog-b { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.bn-bar-dlg .bn-dialog-t, .bn-bar-dlg .bn-dialog-row, .bn-bar-dlg .bn-dialog-b > p { flex: none; }
+.bn-bar-list { list-style: none; margin: .6rem 0 .2rem; padding: 0; border: 1px solid var(--line); border-radius: var(--r-m);
+               min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.bn-bar-row { display: flex; align-items: center; gap: .5rem; margin: 0; padding: .2rem .35rem .2rem .6rem; }
+.bn-bar-row + .bn-bar-row { border-top: 1px solid var(--line); }
+.bn-bar-row .ic { display: inline-flex; flex: none; color: var(--muted); }
+.bn-bar-row .nm { flex: 1; display: flex; align-items: center; gap: .55rem; min-height: 2.15rem; cursor: pointer; }
+.bn-bar-row .nm input { flex: none; width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--primary); }
+.bn-bar-row .na { color: var(--faint); font-size: .78rem; }
+.bn-bar-row.off .t { color: var(--muted); }
+.bn-bar-row .mv { flex: none; color: var(--muted); }
+.bn-bar-row .mv:disabled { opacity: .3; cursor: default; background: none; border-color: transparent; }
+@media (pointer: coarse) {
+  .bn-bar-row .nm { min-height: 2.75rem; }
+  .bn-bar-row .nm input { width: 1.35rem; height: 1.35rem; }
+  .bn-bar-row .mv { width: 2.75rem; height: 2.75rem; }
+}
 @media (max-width: 720px) {
   .bn-notes-modal { padding: .75rem; }
   .bn-dialog-notes { padding: 1rem 1rem .9rem; }
@@ -878,7 +908,7 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
   .callout:not(:has(> .callout-title:first-child, > h3:first-child, > h4:first-child)) { padding-left: 2.6rem; }
   .callout::before { left: .9rem; }
   .callout:has(> .callout-title:first-child, > h3:first-child, > h4:first-child)::before { left: 1rem; }
-  .bn-chg .bn-chg-step { display: none; }
+  .bn-search.bn-off.bn-pop { left: .75rem; right: .75rem; }
   /* No gutter left at this width: the chevron sits inline before the heading text. */
   .bn-fold { position: static; display: inline-flex; vertical-align: -.1em; width: 1.3rem; height: 1.3rem;
              margin: 0 .25rem 0 -.2rem; padding: 0; opacity: .7; }
@@ -897,8 +927,6 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
   .bn-search:focus-within { position: absolute; z-index: 3; left: .75rem; right: .75rem; top: 50%; transform: translateY(-50%);
                             background: var(--surface); }
   .bn-notices { right: .75rem; }
-  /* An export from the panel still marks the page as read. */
-  .bn-chg .bn-chg-read { display: none; }
   .bn-search { min-width: 5rem; }
 }
 @media (max-width: 420px) {

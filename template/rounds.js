@@ -89,7 +89,9 @@
     item.innerHTML = ICON + '<span class="t">Earlier rounds\u2026</span>';
     item.hidden = true;
     item.addEventListener('click', open);
-    menu.insertBefore(item, menu.querySelector('.bn-menu-sep'));
+    /* right after Restore cleared round, which follows Clear all wherever the bar settings put it */
+    var restore = document.getElementById('bn-restore');
+    menu.insertBefore(item, restore ? restore.nextSibling : menu.querySelector('.bn-menu-sep'));
     document.addEventListener('click', function (e) {
       if (e.target && e.target.closest && e.target.closest('#bn-more')) refresh();
     }, true);

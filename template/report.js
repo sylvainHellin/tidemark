@@ -67,6 +67,8 @@
 
   /* ---------- In-page dialog in place of window.confirm: palette styles, focus kept inside, Esc and a backdrop click cancel ---------- */
   var modal = null, dlgSeq = 0;
+  /* true while a bar button clicks its twin in the More menu, which then leaves the menu and the focus alone */
+  var barProxy = false;
   function dialog(o) {
     if (modal) modal.close(o.cancel);
     var prev = document.activeElement, done = false;
@@ -86,7 +88,8 @@
     (o.buttons || [{ label: 'Close', value: o.cancel }]).forEach(function (b) {
       var x = el('button', 'anno-btn' + (b.cls ? ' ' + b.cls : ''), b.label);
       x.type = 'button';
-      x.addEventListener('click', function () { close(b.value); });
+      /* keep: the button runs b.run and leaves the dialog open (Reset to default) */
+      x.addEventListener('click', function () { if (b.keep) b.run(); else close(b.value); });
       row.appendChild(x); btns.push(x);
       if (b.focus) first = x;
     });
@@ -98,10 +101,13 @@
       e.stopPropagation();
       if (e.key === 'Escape' || (o.toggleKey && e.key === o.toggleKey)) { e.preventDefault(); close(o.cancel); }
       else if (e.key === 'Tab') {
+        /* Tab cycles the buttons, or with tabAll every control in the dialog */
         e.preventDefault();
-        var i = btns.indexOf(document.activeElement);
-        var j = i === -1 ? (e.shiftKey ? btns.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + btns.length) % btns.length;
-        btns[j].focus();
+        var its = o.tabAll ? [].slice.call(box.querySelectorAll('button, input, select, textarea, a[href], [tabindex]'))
+          .filter(function (n) { return !n.disabled && n.tabIndex >= 0 && n.getClientRects().length; }) : btns;
+        var i = its.indexOf(document.activeElement);
+        var j = i === -1 ? (e.shiftKey ? its.length - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + its.length) % its.length;
+        its[j].focus();
       }
     }
     function onFocus(e) { if (!box.contains(e.target)) first.focus({ preventScroll: true }); }
@@ -549,7 +555,8 @@
     notes: '<svg class="i" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>',
     download: '<svg class="i" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>',
     undo: '<svg class="i" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>',
-    read: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>'
+    read: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>',
+    sliders: '<svg class="i" viewBox="0 0 24 24"><path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/></svg>'
   };
 
   function ready(fn) {
@@ -585,6 +592,8 @@
       '<div class="bn-bar-in">' +
       '<button class="bn-btn bn-toc-btn" id="bn-toc-btn" type="button" aria-label="Contents" aria-expanded="false" title="Contents">' + ICON.toc + '</button>' +
       '<div class="bn-doc"><a class="bn-doc-title" id="bn-doc-title" href="#top" title="Back to top"></a></div>' +
+      /* The actions: setupBar shows each one here or in the More menu, as the Customize bar dialog sets it. */
+      '<span class="bn-acts" id="bn-acts">' +
       '<div class="bn-search" id="bn-search" role="search">' + ICON.search +
       '<input id="bn-q" type="search" placeholder="Search this page" autocomplete="off" spellcheck="false" aria-label="Search this page">' +
       '<kbd>/</kbd><span class="bn-q-ctl"><span class="bn-count" id="bn-count" aria-live="polite"></span>' +
@@ -593,18 +602,20 @@
       '<button class="bn-btn" id="bn-filter" type="button" aria-pressed="false" title="Show only matching rows and entries" aria-label="Filter to matches">' + ICON.filter + '</button>' +
       '</span></div>' +
       '<span class="bn-chg" id="bn-chg" hidden>' +
-      '<button class="bn-btn bn-chg-tog" id="bn-chg-tog" type="button" aria-pressed="true" title="Show or hide the changes since you last read this page (d)">' + ICON.diff + '<span class="n" id="bn-chg-n"></span></button>' +
+      '<button class="bn-btn bn-chg-tog" id="bn-chg-tog" type="button" aria-pressed="false" title="Show or hide the changes since you last read this page (d)">' + ICON.diff + '<span class="n" id="bn-chg-n"></span></button>' +
+      '</span>' +
       '<button class="bn-btn bn-chg-step" id="bn-chg-prev" type="button" title="Previous change ([)" aria-label="Previous change">' + ICON.up + '</button>' +
       '<button class="bn-btn bn-chg-step" id="bn-chg-next" type="button" title="Next change (])" aria-label="Next change">' + ICON.down + '</button>' +
       '<button class="bn-btn bn-chg-read" id="bn-chg-read" type="button" title="Mark this version as read: the marks go away and the next revision is compared against this one" aria-label="Mark as read">' + ICON.read + '</button>' +
-      '</span>' +
       '<button class="bn-btn bn-pick" id="bn-pick" type="button" aria-pressed="false" title="Comment on an element (Cmd+Shift+E)">' + ICON.pick + '<span class="lbl">Pick</span></button>' +
       '<button class="bn-btn bn-hl" id="bn-hl" type="button" aria-pressed="false" title="Highlight: drag over text with the pen or the mouse to comment on it; a finger still scrolls">' + ICON.highlight + '<span class="lbl">Highlight</span></button>' +
       /* The panel button: the comment symbol, or on a page with question cards the answered count in its place. */
       '<button class="bn-btn bn-comments" id="bn-comments" type="button" aria-pressed="false" title="Questions and comments (c)"><span class="bn-cicon">' + ICON.comment + '</span><span class="bn-qcount" id="bn-q-wrap" hidden>' + ICON.question + '<span class="n" id="bn-q-n">0/0</span></span></button>' +
-      /* Every command and setting sits in the More menu; the app adds its own items to #bn-menu-app. */
+      '</span>' +
+      /* The actions not on the bar sit in the More menu, which stays at the right end; the app adds its own items
+         to #bn-menu-app. */
       '<span class="bn-more-wrap" id="bn-more-wrap">' +
-      '<button class="bn-btn bn-more" id="bn-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="bn-menu" aria-label="More" title="More: general notes, send, export, download, clear, light or dark, Vim keys">' + ICON.more + '</button>' +
+      '<button class="bn-btn bn-more" id="bn-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="bn-menu" aria-label="More" title="More actions and settings">' + ICON.more + '</button>' +
       '<div class="bn-menu" id="bn-menu" role="menu" aria-label="More" hidden>' +
       '<button class="bn-mi" id="bn-open-notes" type="button" role="menuitem" title="Notes on the whole page, not tied to one place">' + ICON.notes + '<span class="t">General notes</span><kbd>n</kbd></button>' +
       '<button class="bn-mi bn-send" id="bn-send" type="button" role="menuitem" hidden title="Send comments, answers and notes to the agent session that wrote this page">' + ICON.send + '<span class="t">Send to agent</span></button>' +
@@ -612,10 +623,11 @@
       '<button class="bn-mi" id="bn-download" type="button" role="menuitem" title="Save comments, answers and notes as a Markdown file">' + ICON.download + '<span class="t">Download Markdown</span></button>' +
       '<button class="bn-mi" id="bn-restore" type="button" role="menuitem" hidden title="Bring back the comments, answers and notes that the last revision cleared after your export">' + ICON.undo + '<span class="t">Restore cleared round</span></button>' +
       '<button class="bn-mi danger" id="bn-clear" type="button" role="menuitem" title="Clear all comments, answers and notes on this page">' + ICON.trash + '<span class="t">Clear all\u2026</span></button>' +
-      '<div class="bn-menu-sep" role="separator"></div>' +
       '<button class="bn-mi bn-theme" id="bn-theme" type="button" role="menuitem">' + ICON.sun + ICON.moon + '<span class="t">Dark mode</span></button>' +
       '<button class="bn-mi" id="bn-vim" type="button" role="menuitemcheckbox" aria-checked="false" title="Vim keys in comment boxes, answers and general notes">' + ICON.keys + '<span class="t">Vim keys</span>' + ICON.check + '</button>' +
       '<div class="bn-menu-app" id="bn-menu-app" role="group"></div>' +
+      '<div class="bn-menu-sep" role="separator"></div>' +
+      '<button class="bn-mi" id="bn-customize" type="button" role="menuitem" title="Choose which actions sit on the bar and in which order">' + ICON.sliders + '<span class="t">Customize bar\u2026</span></button>' +
       '</div></span>' +
       '</div>';
     var layout = ui(el('div', 'bn-layout'));
@@ -634,6 +646,268 @@
     body.appendChild(lb);
   }
 
+  /* ================= The bar's actions: on the bar or in the More menu, chosen per browser ================= */
+  /* Each action has a bar form (a .bn-btn in #bn-acts, data-bar-item) and a menu form (a .bn-mi in the More menu,
+     data-menu-item): one is the control the page wires up, the other a twin that clicks it and mirrors its state.
+     localStorage bn-bar holds {order, bar} for this browser; without it the defaults follow the screen. The bar shows
+     the ticked actions in order; while they do not fit, the last ones move into the menu, so More stays on screen.
+     An action whose control is hidden (Send without a server, Changes without a baseline) is in neither place. */
+  var BAR_ITEMS = [
+    { id: 'search', name: 'Search', bar: 'bn-search', icon: 'search' },
+    { id: 'changes', name: 'Changes', bar: 'bn-chg', act: 'bn-chg-tog', icon: 'diff' },
+    { id: 'pick', name: 'Pick', bar: 'bn-pick', icon: 'pick' },
+    { id: 'highlight', name: 'Highlight', bar: 'bn-hl', icon: 'highlight' },
+    { id: 'panel', name: 'Comments panel', bar: 'bn-comments', icon: 'comment' },
+    { id: 'notes', name: 'General notes', menu: 'bn-open-notes', icon: 'notes' },
+    { id: 'send', name: 'Send to agent', menu: 'bn-send', icon: 'send' },
+    { id: 'export', name: 'Export Markdown', menu: 'bn-export', icon: 'copy' },
+    { id: 'download', name: 'Download Markdown', menu: 'bn-download', icon: 'download' },
+    { id: 'clear', name: 'Clear all', menu: 'bn-clear', icon: 'trash' },
+    { id: 'changes.prev', name: 'Previous change', bar: 'bn-chg-prev', icon: 'up' },
+    { id: 'changes.next', name: 'Next change', bar: 'bn-chg-next', icon: 'down' },
+    { id: 'changes.read', name: 'Mark as read', bar: 'bn-chg-read', icon: 'read' },
+    { id: 'theme', name: 'Dark mode', menu: 'bn-theme', icon: 'moon' },
+    { id: 'vim', name: 'Vim keys', menu: 'bn-vim', icon: 'keys' }
+  ];
+  function barDefault() {
+    var sw = (window.screen && screen.width) || innerWidth, sh = (window.screen && screen.height) || innerHeight;
+    var coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+    if (Math.min(sw, sh) < 600) return ['highlight', 'panel'];
+    if (sw < 1100 || coarse) return ['search', 'changes', 'highlight', 'panel'];
+    return ['search', 'changes', 'pick', 'highlight', 'panel'];
+  }
+  function setupBar() {
+    var KEY = 'bn-bar', inner = document.querySelector('.bn-bar-in'), acts = $('bn-acts'), menu = $('bn-menu');
+    var app = $('bn-menu-app'), moreWrap = $('bn-more-wrap'), byId = {};
+    BAR_ITEMS.forEach(function (it) {
+      byId[it.id] = it;
+      var own = $(it.bar || it.menu), act = $(it.act || it.bar || it.menu), twin;
+      it.own = own; it.act = act;
+      if (it.bar) {
+        /* a menu item for a bar control: a check mark when the control is a toggle */
+        var toggle = act.hasAttribute('aria-pressed');
+        twin = el('button', 'bn-mi');
+        twin.type = 'button';
+        twin.setAttribute('role', toggle ? 'menuitemcheckbox' : 'menuitem');
+        twin.innerHTML = ICON[it.icon] + '<span class="t"></span>' + (it.id === 'changes' ? '<span class="n"></span>' : '') +
+          (toggle ? ICON.check : '');
+        twin.querySelector('.t').textContent = it.name;
+        twin.title = act.title || it.name;
+        twin.addEventListener('click', function () {
+          if (it.id !== 'search') { act.click(); return; }
+          var c = commands.filter(function (x) { return x.id === 'search'; })[0];
+          if (c) c.run();
+        });
+        it.barForm = own; it.menuForm = twin;
+      } else {
+        /* a bar button for a menu item: clicking it leaves the menu closed (barProxy) */
+        twin = el('button', 'bn-btn' + (it.id === 'theme' ? ' bn-theme' : ''));
+        twin.type = 'button';
+        twin.innerHTML = it.id === 'theme' ? ICON.sun + ICON.moon : ICON[it.icon];
+        twin.setAttribute('aria-label', it.id === 'theme' ? 'Dark or light mode' : it.name);
+        if (own.getAttribute('role') === 'menuitemcheckbox') twin.setAttribute('aria-pressed', 'false');
+        twin.addEventListener('click', function () {
+          barProxy = true;
+          try { own.click(); } finally { barProxy = false; }
+        });
+        it.barForm = twin; it.menuForm = own;
+      }
+      it.barForm.setAttribute('data-bar-item', it.id);
+      it.menuForm.setAttribute('data-menu-item', it.id);
+      mirror(it);
+    });
+    /* The twin follows its control: hidden, disabled, pressed or checked, the title and the count of changes. */
+    function mirror(it) {
+      var own = it.own, act = it.act;
+      if (it.bar) {
+        var m = it.menuForm;
+        if (m.hidden !== own.hidden) m.hidden = own.hidden;
+        if (m.disabled !== !!act.disabled) m.disabled = !!act.disabled;
+        if (act.hasAttribute('aria-pressed')) m.setAttribute('aria-checked', act.getAttribute('aria-pressed'));
+        var n = m.querySelector('.n'), src = act.querySelector('.n');
+        if (n && src && n.textContent !== src.textContent) n.textContent = src.textContent;
+      } else {
+        var b = it.barForm;
+        if (b.hidden !== own.hidden) b.hidden = own.hidden;
+        if (b.disabled !== !!own.disabled) b.disabled = !!own.disabled;
+        if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed', own.getAttribute('aria-checked') || 'false');
+        var t = own.title || it.name;
+        if (b.title !== t) b.title = t;
+      }
+    }
+    var mo = new MutationObserver(function () { BAR_ITEMS.forEach(mirror); schedule(); });
+    BAR_ITEMS.forEach(function (it) {
+      mo.observe(it.own, { attributes: true, attributeFilter: ['hidden', 'disabled', 'aria-pressed', 'aria-checked', 'title'] });
+      if (it.act !== it.own) mo.observe(it.act, { attributes: true, attributeFilter: ['disabled', 'aria-pressed'] });
+    });
+    mo.observe($('bn-chg-n'), { childList: true, characterData: true, subtree: true });
+
+    /* Settings: the stored order with unknown ids dropped and new ones appended (to the menu), else the defaults */
+    var order, onBar;
+    function load() {
+      var s = null;
+      try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { s = null; }
+      var ids = BAR_ITEMS.map(function (it) { return it.id; });
+      if (s && Array.isArray(s.order) && Array.isArray(s.bar)) {
+        order = s.order.filter(function (id, i) { return byId[id] && s.order.indexOf(id) === i; });
+        ids.forEach(function (id) { if (order.indexOf(id) === -1) order.push(id); });
+        onBar = {};
+        s.bar.forEach(function (id) { if (byId[id]) onBar[id] = true; });
+      } else {
+        order = ids;
+        onBar = {};
+        barDefault().forEach(function (id) { onBar[id] = true; });
+      }
+    }
+    function save() {
+      var s = { order: order.slice(), bar: order.filter(function (id) { return onBar[id]; }) };
+      try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {}
+    }
+    load();
+
+    function avail(id) { return !byId[id].own.hidden; }
+    /* Puts nodes in this order before ref, moving nothing when they already are (a moved node loses the focus). */
+    function arrange(parent, nodes, ref) {
+      var now = [].slice.call(parent.children).filter(function (n) { return nodes.indexOf(n) !== -1; });
+      var same = now.length === nodes.length && nodes.every(function (n, i) { return now[i] === n; }) &&
+        (!ref || !nodes.length || nodes[nodes.length - 1].nextElementSibling === ref);
+      if (!same) nodes.forEach(function (n) { parent.insertBefore(n, ref || null); });
+    }
+    function overflows() {
+      var r = inner.getBoundingClientRect(), pad = parseFloat(getComputedStyle(inner).paddingRight) || 0;
+      return moreWrap.getBoundingClientRect().right > r.right - pad + 0.5;
+    }
+    var placed = [];
+    function place(ids) {
+      BAR_ITEMS.forEach(function (it) {
+        var b = ids.indexOf(it.id) !== -1;
+        it.barForm.classList.toggle('bn-off', !b);
+        it.menuForm.classList.toggle('bn-off', b);
+      });
+      placed = ids;
+    }
+    function layout() {
+      BAR_ITEMS.forEach(mirror);
+      arrange(acts, order.map(function (id) { return byId[id].barForm; }), null);
+      /* the menu: the forms in order, Restore cleared round and other unmanaged items right after Clear all */
+      var forms = order.map(function (id) { return byId[id].menuForm; });
+      var extras = [], k = menu.firstElementChild;
+      for (; k && k !== app; k = k.nextElementSibling) if (forms.indexOf(k) === -1) extras.push(k);
+      var at = forms.indexOf(byId.clear.menuForm) + 1;
+      arrange(menu, forms.slice(0, at).concat(extras, forms.slice(at)), app);
+      var want = order.filter(function (id) { return onBar[id] && avail(id); });
+      place(want);
+      while (want.length && overflows()) { want = want.slice(0, -1); place(want); }
+    }
+    var queued = false;
+    function schedule() {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(function () { queued = false; layout(); });
+    }
+    /* Measured again when the bar changes size (window, orientation) or the app adds to it */
+    if (window.ResizeObserver) {
+      var ro = new ResizeObserver(schedule), watch = function () {
+        [].forEach.call(inner.children, function (c) { if (c !== acts && !c.classList.contains('bn-doc')) ro.observe(c); });
+      };
+      ro.observe(inner);
+      watch();
+      new MutationObserver(function () { watch(); schedule(); }).observe(inner, { childList: true });
+    }
+    window.addEventListener('resize', schedule);
+    window.addEventListener('orientationchange', schedule);
+    layout();
+
+    /* ---------- Customize bar dialog: one row per action, ticked ones sit on the bar; Up and Down order them ---------- */
+    function openCustomize() {
+      var list = el('ul', 'bn-bar-list');
+      list.setAttribute('aria-label', 'Actions');
+      function row(id, i) {
+        var it = byId[id], li = el('li', 'bn-bar-row' + (avail(id) ? '' : ' off'));
+        li.setAttribute('data-id', id);
+        var ic = el('span', 'ic');
+        ic.innerHTML = ICON[it.icon];
+        var lab = el('label', 'nm');
+        var box = el('input');
+        box.type = 'checkbox';
+        box.checked = !!onBar[id];
+        box.setAttribute('aria-label', it.name + ' on the bar');
+        box.addEventListener('change', function () {
+          if (box.checked) onBar[id] = true; else delete onBar[id];
+          save(); layout();
+        });
+        lab.appendChild(box);
+        lab.appendChild(el('span', 't', it.name));
+        if (!avail(id)) {
+          lab.title = 'Not offered on this page';
+          lab.appendChild(el('span', 'na', 'not on this page'));
+        }
+        li.appendChild(ic); li.appendChild(lab);
+        [['up', -1, ICON.up], ['down', 1, ICON.down]].forEach(function (d) {
+          var b = el('button', 'bn-btn mv ' + d[0]);
+          b.type = 'button';
+          b.innerHTML = d[2];
+          b.setAttribute('aria-label', 'Move ' + it.name + ' ' + d[0]);
+          b.title = d[0] === 'up' ? 'Move up' : 'Move down';
+          b.disabled = d[1] < 0 ? i === 0 : i === order.length - 1;
+          b.addEventListener('click', function () { move(id, d[1], d[0]); });
+          li.appendChild(b);
+        });
+        return li;
+      }
+      function render(focusSel) {
+        list.textContent = '';
+        order.forEach(function (id, i) { list.appendChild(row(id, i)); });
+        if (focusSel) {
+          var li = list.querySelector('[data-id="' + focusSel[0] + '"]');
+          var b = li && li.querySelector('.mv.' + focusSel[1]);
+          if (b && b.disabled) b = li.querySelector('.mv:not(:disabled)');
+          if (b) b.focus({ preventScroll: true });
+          if (li && li.scrollIntoView) li.scrollIntoView({ block: 'nearest' });
+        }
+      }
+      function move(id, d, dir) {
+        var i = order.indexOf(id), j = i + d;
+        if (j < 0 || j >= order.length) return;
+        order = order.slice();
+        order.splice(i, 1);
+        order.splice(j, 0, id);
+        save(); layout(); render([id, dir]);
+      }
+      function reset() {
+        try { localStorage.removeItem(KEY); } catch (e) {}
+        load(); layout(); render();
+        var f = list.querySelector('input');
+        if (f) f.focus({ preventScroll: true });
+      }
+      render();
+      var d = dialog({
+        title: 'Customize bar', cls: 'bn-bar-dlg', tabAll: true, cancel: false,
+        body: ['Ticked actions sit on the bar in this order, the others in the More menu. When the bar is too narrow, the last ones move into the menu.', list],
+        buttons: [{ label: 'Reset to default', keep: true, run: reset }, { label: 'Done', value: true, cls: 'primary', focus: true }]
+      });
+      var first = list.querySelector('input');
+      if (first) first.focus({ preventScroll: true });
+      return d;
+    }
+    $('bn-customize').addEventListener('click', function () { openCustomize(); });
+    command({ id: 'bar.customize', name: 'Customize bar', help: 'Choose which actions sit on the bar and in which order',
+              run: function () { openCustomize(); } });
+
+    return {
+      state: function () {
+        var ids = order.filter(avail);
+        return {
+          order: ids,
+          bar: ids.filter(function (id) { return placed.indexOf(id) !== -1; }),
+          menu: ids.filter(function (id) { return placed.indexOf(id) === -1; })
+        };
+      },
+      open: function () { return !!openCustomize(); },
+      layout: layout
+    };
+  }
+
   /* ================= Changes since the last read: block and word diff against a stored baseline ================= */
   /* The baseline is the page text as last read in this browser (an export or Mark read); a first visit stores one
      silently. Every paragraph, list item, row and similar block is compared with it: a changed block marks inserted
@@ -647,7 +921,10 @@
     var BKEY = 'bn-read:' + docIdOf(), LKEY = 'bn-read-lru', KEEP = 40;
     var WORD = /[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu, WORDONLY = /[\p{L}\p{N}_]+/gu;
     var body = document.body, group = $('bn-chg'), tog = $('bn-chg-tog'), cnt = $('bn-chg-n');
-    var stops = [], cur = -1, on = true, items = [], marked = [], pop = null, collapse = false;
+    /* The marks start off; the toggle (button, d, the menu) is remembered for every page in localStorage bn-chg-on. */
+    var OKEY = 'bn-chg-on';
+    function pref() { try { return localStorage.getItem(OKEY) === '1'; } catch (e) { return false; } }
+    var stops = [], cur = -1, on = pref(), items = [], marked = [], pop = null, collapse = false;
 
     /* ---------- Storage: one baseline per page, the 40 most recently opened kept ---------- */
     function readJson(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
@@ -982,6 +1259,7 @@
       });
     }
     function render() {
+      body.classList.toggle('bn-diff-off', !on && stops.length > 0);
       group.hidden = !stops.length;
       tog.setAttribute('aria-pressed', on ? 'true' : 'false');
       cnt.textContent = (on && cur >= 0 ? (cur + 1) + '/' : '') + stops.length;
@@ -989,7 +1267,6 @@
     }
     function setOn(v) {
       on = !!v;
-      body.classList.toggle('bn-diff-off', !on);
       if (!on) closePop();
       render(); place();
     }
@@ -1018,11 +1295,15 @@
       [].slice.call(main.querySelectorAll('.bn-chg-mod, .bn-chg-new')).forEach(function (e) { e.classList.remove('bn-chg-mod', 'bn-chg-new'); });
       gutter.textContent = '';
       items = []; marked = []; stops = []; cur = -1; collapse = false;
-      body.classList.remove('bn-diff-off'); on = true;
+      on = pref();
       counts(); render();
     }
 
-    tog.addEventListener('click', function () { setOn(!on); });
+    function toggle() {
+      setOn(!on);
+      try { localStorage.setItem(OKEY, on ? '1' : '0'); } catch (e) {}
+    }
+    tog.addEventListener('click', toggle);
     $('bn-chg-next').addEventListener('click', function () { go(cur + 1); });
     $('bn-chg-prev').addEventListener('click', function () { go(cur < 0 ? -1 : cur - 1); });
     $('bn-chg-read').addEventListener('click', function () { api.markRead(); });
@@ -1033,8 +1314,10 @@
     command({ id: 'changes.prev', name: 'Previous change', keys: ['['], vim: ['[d'], repeat: true, when: changed, order: 91,
               row: stepRow, help: 'Previous change since your last read', run: function () { go(cur < 0 ? -1 : cur - 1); } });
     command({ id: 'changes.toggle', leader: 'd', name: 'Show or hide changes', keys: ['d'], when: changed, order: 100,
-              help: 'Show or hide the changes since your last read', run: function () { setOn(!on); } });
-    command({ id: 'changes.read', leader: 'r', name: 'Mark as read', when: function () { return shown($('bn-chg-read')); },
+              help: 'Show or hide the changes since your last read', run: toggle });
+    /* Mark as read runs wherever its button sits (the bar or the More menu), unless a dialog or a figure covers the page */
+    function uncovered() { var lb = $('bn-lightbox'); return !modal && !(lb && !lb.hidden); }
+    command({ id: 'changes.read', leader: 'r', name: 'Mark as read', when: function () { return changed() && uncovered(); },
               help: 'Mark this version as read: the change marks go away', run: function () { api.markRead(); } });
     document.addEventListener('keydown', function (e) {
       if (!stops.length || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || editable(e.target)) return;
@@ -1052,8 +1335,8 @@
     var nowBlocks = now.map(function (m) { return [m.tag, m.str]; });
     var api = {
       place: place,
-      /* true when the baseline was a real read and a section without changes should open collapsed */
-      collapseUnchanged: function () { return collapse; },
+      /* true when the baseline was a real read, the marks are on and a section without changes should open collapsed */
+      collapseUnchanged: function () { return collapse && on; },
       touches: function (nodes) {
         return marked.some(function (e) { return nodes.some(function (n) { return n === e || n.contains(e); }); });
       },
@@ -1139,7 +1422,7 @@
       else if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); e.stopPropagation(); menuOpen(false); }
     });
     menu.addEventListener('click', function (e) {
-      if (!e.target.closest('.bn-mi')) return;
+      if (barProxy || !e.target.closest('.bn-mi')) return;
       menuOpen(false);
       more.focus({ preventScroll: true });
     }, true);
@@ -1744,7 +2027,14 @@
     command({ id: 'top', name: 'Back to top', run: function () { $('bn-doc-title').click(); } });
     command({ id: 'search', name: 'Search the page', keys: ['/'], repeat: true, ime: true, order: 30,
               help: 'Search the page; <kbd>Enter</kbd> and <kbd>Shift</kbd> <kbd>Enter</kbd> step through the matches',
-              run: function () { input.focus(); input.select(); } });
+              run: function () {
+                /* off the bar (bn-off), the field pops up over the bar until it loses the focus */
+                if (box.classList.contains('bn-off')) box.classList.add('bn-pop');
+                input.focus(); input.select();
+              } });
+    box.addEventListener('focusout', function (e) {
+      if (!box.contains(e.relatedTarget)) box.classList.remove('bn-pop');
+    });
     command({ id: 'search.next', name: 'Next match', when: function () { return shown($('bn-next')); },
               run: function () { flush(); go(cur + 1); } });
     command({ id: 'search.prev', name: 'Previous match', when: function () { return shown($('bn-prev')); },
@@ -4859,8 +5149,11 @@
       else location.href = new URL('../' + encodeURIComponent(slug) + '/', location.href).href;
     }, true);
 
+    var barApi = setupBar();
+
     /* Hooks for tests and for agents driving the page headlessly */
     window.bn = window.bn || {};
+    window.bn.bar = barApi;
     window.bn.search = page.search;
     window.bn.outline = page.outline;
     /* Every page command, read-only: run() and when() work; bn.addCommand adds one and makes the list again. */
