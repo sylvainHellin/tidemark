@@ -63,6 +63,14 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
 - A page an agent rewrites every run (a radar, an inbox of findings) gives each entry a `data-item-id` that stays the same across runs; the reader marks it read or archives it, and that state survives the rewrite (template README, Items with a read and archived state).
 - Each run first reads `tidemark items <path>` and moves the archived items off the page before adding new ones.
 
+## Big pages
+
+- A page over about 20 kB, or one several agents work on, is read by parts: `tidemark page outline <path>` lists each section (`sec:<heading id>`), question card (`q:<data-id>`) and item (`item:<data-item-id>`) with a short hash and its size, and `tidemark page get <path> <address>` prints one part's hash and its exact HTML.
+- `--depth 1` keeps the outline to the h2 sections, `--find TEXT` (or `/RE/`) keeps the parts whose text matches, and `sec:a/q:b` names a part inside a section when an id alone is ambiguous.
+- An id marked `*` in the outline is derived from the heading text and not yet written into the page; reading never changes the file.
+- `tidemark page check <path>` after an edit lists duplicate ids, unclosed tags in `<main>` and incomplete question cards, one per line, and exits 1 when it finds any.
+- A short page is still read whole.
+
 ## Figures
 
 Read `figures.md` next to this file before adding one: existing visuals first, then `tidemark fig build` with the configured backend.

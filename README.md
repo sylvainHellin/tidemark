@@ -60,6 +60,9 @@ tidemark new <path.html> [--title T] [--id slug] [--theme T]   # report page fro
 tidemark session <path> [--add [ID]]                           # agent sessions that wrote a page (add the current one)
 tidemark open <path>                                           # open the server's copy (Mac), or queue it for the Mac
 tidemark url <path>                                            # server link of a page under a configured root
+tidemark page outline <path> [--depth N] [--find TEXT|/RE/]    # sections, question cards and items with address, hash, size
+tidemark page get <path> <address>                             # a part's hash, then its exact source (sec:id, q:id, item:id)
+tidemark page check <path>                                     # data-doc-id, unique ids, tags in <main>, complete cards
 tidemark drain                                                 # Mac LaunchAgent: open the queued pages
 tidemark lesson new <slug> --title T [--project ID] [...]      # lesson folder in lessons_dir
 tidemark fig build <file.tex|file.py>                          # figure via tex-fig or matplotlib
