@@ -25,7 +25,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_send as ts  # noqa: E402
 from tidemark import cli, config
-from tidemark.server import library, reports
+from tidemark.server import agents, library, reports
 
 MD2 = "# Comments on Send test\n\n- the table is fixed, now the chart\n"
 URL = "/documents/area/page.html"
@@ -35,6 +35,7 @@ class RoundHistory(unittest.TestCase):
     # the temporary home, server and helpers of the Send to agent tests, without their test methods
     setUp, start, tearDown = ts.SendToAgent.setUp, ts.SendToAgent.start, ts.SendToAgent.tearDown
     req, send, listen, item = ts.SendToAgent.req, ts.SendToAgent.send, ts.SendToAgent.listen, ts.SendToAgent.item
+    paseo_agent = ts.SendToAgent.paseo_agent
 
     def rounds(self, rid: str = ts.RID) -> dict:
         status, body = self.req("GET", f"/api/rounds?page={rid}")
@@ -101,6 +102,29 @@ class RoundHistory(unittest.TestCase):
         self.assertEqual(len({r["sha256"] for r in rounds}), 1)
         self.assertEqual(len(list((self.store() / "pages").iterdir())), 1)
         self.assertEqual(self.req("GET", f"/api/rounds/{ts.RID}/3/export")[1], MD2)
+
+    def test_a_round_keeps_the_page_as_it_was_when_sent(self):
+        # an edit while the route is looked up (here a slow Paseo status) is not what the reader sent
+        self.paseo_agent(ts.S_NEW)
+        sent = self.page_file.read_bytes()
+        edits = []
+
+        def slow_status(agent):
+            edits.append(time.time())
+            self.page_file.write_text(self.page_file.read_text().replace("<p>Text.</p>", "<p>Edited meanwhile.</p>"))
+            return "running"
+
+        before = time.time()
+        with mock.patch.object(agents, "_paseo_status", side_effect=slow_status), \
+                mock.patch.object(agents, "_watch_paseo"):
+            status, body = self.send("send-0001")
+        self.assertEqual((status, body["route"]), (200, "pending"))
+        self.assertEqual(len(edits), 1)
+        self.assertNotEqual(self.page_file.read_bytes(), sent)
+        (r1,) = self.rounds()["rounds"]
+        self.assertEqual(self.raw(f"/api/rounds/{ts.RID}/1")[:2], (200, sent))
+        self.assertEqual(r1["size"], len(sent))
+        self.assertTrue(before <= r1["at"] <= edits[0], "timed when sent, not when stored")
 
     def test_a_send_nobody_takes_keeps_no_round(self):
         status, body = self.send("send-0001")  # no listener, registration, Paseo agent or session file

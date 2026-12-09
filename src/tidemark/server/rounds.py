@@ -56,17 +56,22 @@ def _index(d: Path) -> dict | None:
     return data if isinstance(data, dict) and isinstance(data.get("rounds"), list) else None
 
 
-def record(rec: dict, md: str, data_dir: Path | None = None) -> dict | None:
-    """Keep the round of a send (rec: its record, with the page file under "file"; md: its export). Returns the
-    round, or None when the page keeps none or its file is gone."""
+def record(rec: dict, md: str, snapshot: tuple[bytes, float] | None = None,
+           data_dir: Path | None = None) -> dict | None:
+    """Keep the round of a send (rec: its record, with the page file under "file"; md: its export; snapshot: the
+    page's bytes and the time when the send came in, else the file as it is now). Returns the round, or None when
+    the page keeps none or its file is gone."""
     d = _dir(rec.get("page"), data_dir)
     file = rec.get("file")
     if d is None or not rec.get("key") or not file:
         return None
-    try:
-        data = Path(file).read_bytes()
-    except OSError:
-        return None
+    if snapshot is not None:
+        data, at = snapshot
+    else:
+        try:
+            data, at = Path(file).read_bytes(), time.time()
+        except OSError:
+            return None
     sha = hashlib.sha256(data).hexdigest()
     with _lock:
         index = _index(d) or {"page": rec["page"], "rounds": []}
@@ -81,7 +86,7 @@ def record(rec: dict, md: str, data_dir: Path | None = None) -> dict | None:
             _write(blob, data)
         n = (rounds[-1]["n"] if rounds else 0) + 1
         _write(d / "exports" / f"{n}.md", md.encode("utf-8"))
-        rnd = {"n": n, "at": time.time(), "sends": [rec["id"]], "sha256": sha, "size": len(data),
+        rnd = {"n": n, "at": at, "sends": [rec["id"]], "sha256": sha, "size": len(data),
                "url": rec.get("url"), "path": str(file)}
         rounds.append(rnd)
         _write(d / "rounds.json", json.dumps(index, indent=1).encode("utf-8"))

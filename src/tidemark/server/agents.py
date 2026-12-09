@@ -97,6 +97,7 @@ _lock = threading.RLock()
 _generation = 0  # bumped by configure(): a background watcher of an older configuration stops
 _live: dict[str, "Listener"] = {}
 _inflight: set[str] = set()  # send ids being routed: a repeat meanwhile is refused, never routed twice
+_snapshots: dict[str, tuple[bytes, float]] = {}  # send id being routed: its page's bytes and time when it came in
 
 
 class SendError(ValueError):
@@ -567,6 +568,7 @@ def send(body) -> dict:
     finally:
         with _lock:
             _inflight.discard(send_id)
+            _snapshots.pop(send_id, None)
 
 
 def _send(rid: str, send_id: str, md: str, new: bool, force: bool = False) -> dict:
@@ -584,7 +586,11 @@ def _send(rid: str, send_id: str, md: str, new: bool, force: bool = False) -> di
            "error": None, "created": time.time(), "claimed_at": None, "started_at": None, "claimer": None,
            "markdown": str(SENDS / f"{send_id}.md")}
     if (file := _page_path(item)) is not None:
-        rec["file"] = str(file)  # its round copies the page file as it is when the send is stored
+        rec["file"] = str(file)
+        try:  # its round keeps the page as it is now, before the route lookup, which can take a while
+            _snapshots[send_id] = (file.read_bytes(), time.time())
+        except OSError:
+            pass
     if force:
         rec["force"] = True  # Resume anyway: a pi without the extension in the session's folder does not hold it back
     if new:
@@ -603,7 +609,7 @@ def _store_new(rec: dict, md: str) -> None:
             _save(other)
     _save(rec)
     try:
-        rounds.record(rec, md)
+        rounds.record(rec, md, _snapshots.get(rec["id"]))
     except Exception as e:  # the round history never fails a send
         print(f"tidemark: round of send {rec['id']} not kept: {e}", file=sys.stderr)
 
