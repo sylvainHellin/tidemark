@@ -701,6 +701,12 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
                 bindPageTheme(d)
                 borrowPageTokens(d)
                 if (d.title) setTitle(d.title)
+                /* bn.liveUpdate rebuilt the page in place after an edit: the app's buttons go into the new bar,
+                   and the title may have changed */
+                d.defaultView?.addEventListener('tidemark:live-update', () => {
+                  setMerged(mountBar(d, actionsRef.current))
+                  if (d.title) setTitle(d.title)
+                })
               } else setMerged(false)
             } catch {
               setMerged(false) /* another origin */

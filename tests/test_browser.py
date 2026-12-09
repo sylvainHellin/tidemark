@@ -4608,6 +4608,24 @@ class LiveMorph(Browser):
         self.shows("Waited edit.")
 
 
+class AppLiveUpdate(InApp):
+    """In the app, a live update of the page puts the app's buttons into the page's new bar."""
+
+    DOC_ID = "app-live"
+
+    def test_the_status_button_comes_back_once_after_an_edit(self):
+        self.open_app()
+        f = self.dir / "docs" / "page.html"
+        st = f.stat()
+        f.write_text(f.read_text().replace("<p>Text.</p>", "<p>Edited text.</p>"))
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+        self.frame.locator("main p", has_text="Edited text.").wait_for(timeout=8000)
+        self.status.wait_for()
+        self.assertEqual(self.frame.locator(".bn-app-status").count(), 1)
+        self.assertEqual(self.frame.locator(".bn-app-back").count(), 1)
+        self.assertEqual(self.frame.locator(".bn-bar").count(), 1)
+
+
 class AppLeader(InApp):
     """In the app, the page's leader keys also reach the app's page-bar commands: Space m sets the status."""
 
