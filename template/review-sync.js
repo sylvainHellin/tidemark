@@ -215,37 +215,102 @@
 
   /* Live reload: the server streams the revision of the page's file (GET <api>pages/events?url=, events hello,
      change and gone with data {rev}); a revision other than the one this copy shows fetches the page again
-     (no-store) and hands its HTML to window.bn.liveUpdate, which report.js defines to update the page in place.
-     Without that hook it logs once and leaves the page alone; it never reloads, since the reader may be typing.
-     EventSource reconnects by itself after a server restart, and the reconnect's hello catches up a change missed. */
+     (no-store, X-Tidemark-Live so the service worker never answers from its cache) and, when the answer's
+     X-Tidemark-Revision is that revision, hands its HTML to window.bn.liveUpdate, which report.js defines to update
+     the page in place. The hook may return a promise: the revision counts as shown once it resolves; a throw or a
+     rejection logs and leaves it unshown (the next hello tries again), and no update starts while one runs.
+     Without the hook it logs once and leaves the page alone; it never reloads, since the reader may be typing.
+     Connections: the stream is held only while the page is visible (a hidden tab closes it; showing it again
+     reconnects, and that hello catches up a change missed). Over HTTP/1.x the browser has six connections per host,
+     so the pages of one origin share LIVE_SLOTS stream slots (navigator.locks, released when a tab hides or closes);
+     a visible page past them waits for a slot. A stream the browser gives up on (a 404 while the page is gone, a
+     refused connection) is reopened after a jittered backoff from 2 s doubling up to 60 s. */
+  var LIVE_SLOTS = 4;
+  function liveSlot(gen, cur, granted) {
+    var locks = window.navigator && window.navigator.locks, proto = '';
+    try {
+      var nav = window.performance && window.performance.getEntriesByType && window.performance.getEntriesByType('navigation')[0];
+      proto = (nav && nav.nextHopProtocol) || '';
+    } catch (x) { proto = ''; }
+    if (/^h[23]/.test(proto) || !locks || typeof locks.request !== 'function') { granted(function () {}); return; }
+    var i = 0;
+    (function next() {
+      if (gen !== cur()) return;
+      var wait = i >= LIVE_SLOTS, name = 'tidemark-live-' + (wait ? Math.floor(Math.random() * LIVE_SLOTS) : i);
+      i++;
+      locks.request(name, wait ? {} : { ifAvailable: true }, function (lock) {
+        if (!lock) { next(); return; }
+        if (gen !== cur()) return; // stopped while waiting: let the slot go at once
+        return new Promise(function (release) { granted(release); });
+      }).catch(function () {});
+    })();
+  }
   function live(api, o) {
+    var doc = window.document;
     if (!o || !o.url || typeof window.EventSource !== 'function' || location.protocol === 'file:') return;
-    var rev = o.rev, want = null, busy = false, told = false;
+    var rev = o.rev, want = null, busy = false, told = false, failed = null;
+    var es = null, release = null, timer = null, gen = 0, tries = 0, wanted = false;
+    function visible() { return !doc || doc.visibilityState !== 'hidden'; }
     function update() {
       var hook = window.bn && window.bn.liveUpdate;
       if (typeof hook !== 'function') {
         if (!told) { told = true; console.info('tidemark: live reload: the page changed on disk; reload to see it (no bn.liveUpdate here)'); }
         return;
       }
-      if (busy || !want || want === rev) return;
+      if (busy || !want || want === rev || want === failed) return;
       busy = true;
       var target = want;
-      fetch(String(location.href).split('#')[0], { cache: 'no-store', credentials: 'same-origin' })
-        .then(function (r) { if (!r.ok) throw new Error('live reload ' + r.status); return r.text(); })
-        .then(function (html) { rev = target; hook.call(window.bn, html); })
-        .catch(function () {})
+      fetch(String(location.href).split('#')[0], { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Tidemark-Live': '1' } })
+        .then(function (r) {
+          if (!r.ok) throw new Error('live reload: HTTP ' + r.status);
+          var got = r.headers && r.headers.get('X-Tidemark-Revision');
+          if (got !== target) throw new Error('live reload: got revision ' + got + ', not ' + target);
+          return r.text();
+        })
+        .then(function (html) { return hook.call(window.bn, html); })
+        .then(function () { rev = target; }, function (e) {
+          failed = target;
+          console.warn('tidemark: live reload: the new version was not shown:', e && e.message ? e.message : e);
+        })
         .then(function () { busy = false; if (want !== target) update(); });
     }
     function on(e) {
       var d;
       try { d = JSON.parse(e.data); } catch (x) { return; }
+      if (e.type === 'hello') { tries = 0; failed = null; }
       if (!d || !d.rev || d.rev === rev) return; // gone: nothing to show until the file comes back
       want = d.rev;
       update();
     }
-    var es = new window.EventSource(api + 'pages/events?url=' + encodeURIComponent(o.url));
-    es.addEventListener('hello', on);
-    es.addEventListener('change', on);
+    function stop() {
+      gen++;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (es) { es.close(); es = null; }
+      if (release) { release(); release = null; }
+      wanted = false;
+    }
+    function start() {
+      if (wanted || !visible()) return;
+      wanted = true;
+      var g = ++gen;
+      liveSlot(g, function () { return gen; }, function (rel) {
+        if (g !== gen) { rel(); return; }
+        release = rel;
+        es = new window.EventSource(api + 'pages/events?url=' + encodeURIComponent(o.url));
+        es.addEventListener('hello', on);
+        es.addEventListener('change', on);
+        es.addEventListener('error', function () {
+          if (g !== gen || !es || es.readyState !== 2) return; // CONNECTING: the browser retries by itself
+          var wait = Math.min(60000, 2000 * Math.pow(2, tries++)) * (0.75 + Math.random() / 4);
+          stop();
+          timer = setTimeout(function () { timer = null; start(); }, Math.round(wait));
+        });
+      });
+    }
+    if (doc && doc.addEventListener) {
+      doc.addEventListener('visibilitychange', function () { if (visible()) { if (!timer) start(); } else stop(); });
+    }
+    start();
   }
 
   function page(o) {

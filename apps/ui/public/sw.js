@@ -12,7 +12,8 @@
      a reload of any of these       network first, the cached copy when offline
      api/items, api/projects, api/theme.css
                                     network first, the cached copy when offline, so the list shows on a train
-     the rest of api/*, other methods, Range requests, media, other origins
+     the rest of api/*, other methods, Range requests, media, other origins, a page's live reload fetch
+     (X-Tidemark-Live header, review-sync.js)
                                     never cached
    Messages from the app (an answer on the message port):
      {type: 'tidemark:prefetch', urls, budget}   Download for offline: pages with the template files and images they
@@ -48,9 +49,10 @@ var TidemarkSW = (function () {
   var MEDIA = /\.(mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|flac)$/i
   var NETWORK = { kind: 'network' }
 
-  /* r: {url, method, range (a Range header), mode, cache (the request's cache mode)}; scope: the registration's scope. */
+  /* r: {url, method, range (a Range header), mode, cache (the request's cache mode), live (an X-Tidemark-Live
+     header)}; scope: the registration's scope. */
   function strategy(r, scope) {
-    if (r.method !== 'GET' || r.range) return NETWORK
+    if (r.method !== 'GET' || r.range || r.live) return NETWORK
     var u, s
     try {
       u = new URL(r.url)
@@ -160,7 +162,8 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       return !!res && res.status === 200 && res.type === 'basic' && !res.redirected
     }
     function strategyOf(req) {
-      return SW.strategy({ url: req.url, method: req.method, range: req.headers.has('range'), mode: req.mode, cache: req.cache }, scope)
+      return SW.strategy({ url: req.url, method: req.method, range: req.headers.has('range'), mode: req.mode, cache: req.cache,
+        live: req.headers.has('x-tidemark-live') }, scope)
     }
     function post(msg) {
       return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (cs) {

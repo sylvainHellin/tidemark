@@ -244,8 +244,9 @@ The selector is written against the page source as the browser parses it (so a t
 Comments, answers and notes persist in the browser's localStorage under the page's `data-doc-id` (the file path when it is missing), until a revised page sweeps the exported ones or Clear all deletes them.
 When `tidemark serve` serves the page, it adds `review-sync.js`, which mirrors that state to the server under the same key, so it follows the reader to other devices; a deletion stays deleted when two devices merge.
 A `data-doc-id` used by two pages is not synced (the server logs both paths): give each page its own id.
-`review-sync.js` also listens to `/api/pages/events?url=<page url>`: when the page's file changes on disk, it fetches the new HTML (no cache) and passes it to `window.bn.liveUpdate(html)`, which updates the open page in place; it never reloads, and without that hook it only logs once to the console.
-A page opened from `file://` does not listen.
+`review-sync.js` also listens to `/api/pages/events?url=<page url>` while the page is visible: when the page's file changes on disk, it fetches the new HTML past every cache and, if the answer's `X-Tidemark-Revision` is the announced one, passes it to `window.bn.liveUpdate(html)`; it never reloads, and without that hook it only logs once to the console.
+The hook contract: `liveUpdate` updates the open page in place and may return a promise; the version counts as shown once that promise resolves (or the call returns), a throw or a rejection means "not applied" and is retried at the next reconnect, and a second call never starts before the first has settled.
+Over plain HTTP/1.1, the pages of one origin share four streams (the browser keeps six connections per host); a visible page past them waits for a free slot, and a page opened from `file://` does not listen.
 Clear all opens an in-page dialog, "Clear all comments?", that lists what it deletes: the number of comments, the number of saved answers (every question with a choice, a text or a comment, including questions no longer on the page) and the general notes, each only when present.
 Cancel has the focus, and Esc or a click on the backdrop also cancels; the red Clear all button deletes.
 Tab stays inside the dialog, page shortcuts are off while it is open, and it never prints.

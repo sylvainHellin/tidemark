@@ -9,16 +9,21 @@ import vm from 'node:vm'
 const SRC = readFileSync(new URL('../template/review-sync.js', import.meta.url), 'utf8')
 const URL_ = '/documents/a/page.html'
 
-function browser({ protocol = 'https:', hook = true, status = 200, eventSource = true } = {}) {
+function browser({ protocol = 'https:', hook = true, status = 200, eventSource = true, hidden = false } = {}) {
   const sources = []
   const fetches = []
   const logged = []
   const updates = []
+  const delays = [] // every setTimeout delay asked for
+  const docOn = {}
+  // served: the X-Tidemark-Revision the page fetch answers with; by default the last revision an event announced
+  const b = { served: undefined, last: undefined }
   const win = {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     document: {
       documentElement: { getAttribute: (n) => (n === 'data-doc-id' ? 'doc-1' : null) },
-      visibilityState: 'visible', activeElement: null, querySelector: () => null, addEventListener() {},
+      visibilityState: hidden ? 'hidden' : 'visible', activeElement: null, querySelector: () => null,
+      addEventListener(t, f) { (docOn[t] = docOn[t] || []).push(f) },
     },
     location: {
       protocol, pathname: URL_, href: 'https://tidemark.example' + URL_ + '#sec-2', reloaded: 0,
@@ -26,20 +31,31 @@ function browser({ protocol = 'https:', hook = true, status = 200, eventSource =
     },
     console: { info: (...a) => logged.push(a.join(' ')), log: (...a) => logged.push(a.join(' ')), warn: (...a) => logged.push(a.join(' ')) },
     setInterval: () => 0,
-    setTimeout: (f) => setTimeout(f, 0),
+    setTimeout: (f, ms) => { delays.push(ms || 0); return setTimeout(f, 0) },
+    clearTimeout: (t) => clearTimeout(t),
     addEventListener() {},
     navigator: { serviceWorker: { controller: null } },
     fetch: async (url, opts = {}) => {
-      fetches.push({ url, cache: opts.cache })
-      return { ok: status === 200, status, text: async () => '<html>new ' + fetches.length + '</html>', json: async () => ({ updated: 0, data: {} }) }
+      const rev = b.served === undefined ? b.last : b.served
+      fetches.push({ url, cache: opts.cache, live: (opts.headers || {})['X-Tidemark-Live'] })
+      return {
+        ok: status === 200, status,
+        headers: { get: (n) => (n.toLowerCase() === 'x-tidemark-revision' ? rev : null) },
+        text: async () => '<html>new ' + fetches.length + '</html>', json: async () => ({ updated: 0, data: {} }),
+      }
     },
   }
   if (eventSource) {
     win.EventSource = class {
-      constructor(url) { this.url = url; this.on = {}; sources.push(this) }
+      constructor(url) { this.url = url; this.on = {}; this.readyState = 0; sources.push(this) }
       addEventListener(t, f) { (this.on[t] = this.on[t] || []).push(f) }
-      emit(t, data) { for (const f of this.on[t] || []) f({ type: t, data: JSON.stringify(data) }) }
-      close() { this.closed = true }
+      emit(t, data) {
+        if (data && data.rev) b.last = data.rev
+        this.readyState = 1
+        for (const f of this.on[t] || []) f({ type: t, data: JSON.stringify(data) })
+      }
+      fail() { this.readyState = 2; for (const f of this.on.error || []) f({ type: 'error' }); if (this.onerror) this.onerror({ type: 'error' }) }
+      close() { this.closed = true; this.readyState = 2 }
     }
   }
   if (hook) win.bn = { liveUpdate: (html) => updates.push(html) }
@@ -48,8 +64,10 @@ function browser({ protocol = 'https:', hook = true, status = 200, eventSource =
   win.frames = []
   vm.createContext(win)
   vm.runInContext(SRC, win)
-  const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)) }
-  return { win, sources, fetches, logged, updates, settle }
+  const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)) }
+  const show = (state) => { win.document.visibilityState = state; for (const f of docOn.visibilitychange || []) f({}) }
+  const open = () => sources.filter((s) => !s.closed)
+  return Object.assign(b, { win, sources, fetches, logged, updates, delays, settle, show, open })
 }
 
 const boot = (extra = {}) => ({ api: '/api/', path: 'reviews/r1', state: { updated: 0, data: {} }, shared: [],
@@ -65,7 +83,8 @@ test('live: a change fetches the page with no-store and hands its HTML to bn.liv
   assert.equal(b.fetches.length, 0)
   b.sources[0].emit('change', { rev: 'r2' })
   await b.settle()
-  assert.deepEqual(b.fetches, [{ url: 'https://tidemark.example' + URL_, cache: 'no-store' }])
+  // no-store and X-Tidemark-Live: the service worker passes it to the network, never its cached copy
+  assert.deepEqual(b.fetches, [{ url: 'https://tidemark.example' + URL_, cache: 'no-store', live: '1' }])
   assert.deepEqual(b.updates, ['<html>new 1</html>'])
   b.sources[0].emit('change', { rev: 'r2' }) // the same revision again (a reconnect's hello): no second fetch
   b.sources[0].emit('hello', { rev: 'r2' })
@@ -121,4 +140,111 @@ test('live: no stream from file://, without EventSource or without a live boot',
   const d = browser()
   d.win.TutorSync.page(boot({ live: undefined }))
   assert.equal(d.sources.length, 0)
+})
+
+test('live: the stream is held only while the page is visible; showing it again catches up', async () => {
+  const b = browser({ hidden: true })
+  b.win.TutorSync.page(boot())
+  await b.settle()
+  assert.equal(b.sources.length, 0) // a background tab holds no connection
+  b.show('visible')
+  await b.settle()
+  assert.equal(b.open().length, 1)
+  b.show('hidden')
+  await b.settle()
+  assert.equal(b.open().length, 0)
+  b.show('visible')
+  await b.settle()
+  assert.equal(b.open().length, 1)
+  assert.equal(b.sources.length, 2)
+  b.open()[0].emit('hello', { rev: 'r2' }) // changed while hidden
+  await b.settle()
+  assert.equal(b.updates.length, 1)
+})
+
+test('live: a revision counts as shown only once the hook has finished; updates never overlap', async () => {
+  const b = browser()
+  const calls = []
+  let finish
+  b.win.bn.liveUpdate = (html) => { calls.push(html); return new Promise((r) => { finish = r }) }
+  b.win.TutorSync.page(boot())
+  const es = b.sources[0]
+  es.emit('change', { rev: 'r2' })
+  await b.settle()
+  assert.equal(calls.length, 1)
+  es.emit('change', { rev: 'r3' }) // while the first update runs: waits for it
+  await b.settle()
+  assert.equal(b.fetches.length, 1)
+  assert.equal(calls.length, 1)
+  finish()
+  await b.settle()
+  assert.equal(b.fetches.length, 2)
+  assert.equal(calls.length, 2)
+  finish()
+  await b.settle()
+  es.emit('hello', { rev: 'r3' }) // shown: nothing to do
+  await b.settle()
+  assert.equal(b.fetches.length, 2)
+})
+
+test('live: a hook that throws or rejects logs and leaves the revision unshown', async () => {
+  for (const fail of [() => { throw new Error('morph broke') }, () => Promise.reject(new Error('morph broke'))]) {
+    const b = browser()
+    let n = 0
+    b.win.bn.liveUpdate = () => { n++; if (n === 1) return fail() }
+    b.win.TutorSync.page(boot())
+    b.sources[0].emit('change', { rev: 'r2' })
+    await b.settle()
+    assert.equal(n, 1)
+    assert.ok(b.logged.some((l) => /morph broke/.test(l)), b.logged.join('\n'))
+    b.sources[0].emit('hello', { rev: 'r2' }) // a reconnect: r2 was never shown, so it is tried again
+    await b.settle()
+    assert.equal(n, 2)
+    assert.equal(b.win.location.reloaded, 0)
+  }
+})
+
+test('live: HTML of another revision (an offline copy, a later write) is not handed to the hook', async () => {
+  const b = browser()
+  b.served = 'r1' // the service worker's cached copy of the old page
+  b.win.TutorSync.page(boot())
+  b.sources[0].emit('change', { rev: 'r2' })
+  await b.settle()
+  assert.equal(b.fetches.length, 1)
+  assert.deepEqual(b.updates, [])
+  b.served = undefined // back online: the server answers r2
+  b.sources[0].emit('hello', { rev: 'r2' })
+  await b.settle()
+  assert.equal(b.updates.length, 1)
+})
+
+test('live: a stream the browser gives up on (404, refused) is reopened with a bounded backoff', async () => {
+  const b = browser()
+  b.win.TutorSync.page(boot())
+  for (let i = 0; i < 8; i++) {
+    b.sources[b.sources.length - 1].fail()
+    await b.settle()
+  }
+  assert.equal(b.sources.length, 9)
+  const waits = b.delays.filter((d) => d >= 1000)
+  assert.equal(waits.length, 8)
+  for (let i = 1; i < waits.length; i++) assert.ok(waits[i] >= waits[i - 1] * 0.5, waits.join(','))
+  assert.ok(Math.max(...waits) <= 60000, waits.join(','))
+  assert.ok(waits[waits.length - 1] > waits[0], waits.join(','))
+  // a transient error the browser retries by itself (readyState CONNECTING) opens nothing more
+  const es = b.sources[b.sources.length - 1]
+  es.readyState = 0
+  for (const f of es.on.error || []) f({ type: 'error' })
+  await b.settle()
+  assert.equal(b.sources.length, 9)
+})
+
+test('live: a hidden page cancels a pending reconnect', async () => {
+  const b = browser()
+  b.win.TutorSync.page(boot())
+  b.show('hidden')
+  b.sources[0].fail()
+  await b.settle()
+  assert.equal(b.open().length, 0)
+  assert.equal(b.sources.length, 1)
 })

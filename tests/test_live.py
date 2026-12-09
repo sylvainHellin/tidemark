@@ -202,12 +202,12 @@ class LiveReload(unittest.TestCase):
     def test_two_clients_share_one_poller_and_a_closed_client_releases_it(self):
         a, b = self.stream(), self.stream()
         self.hello(a), self.hello(b)
-        self.assertEqual(live.watches(), {str(self.page): 2})
+        self.assertEqual(live.watches(), {URL: 2})
         self.assertEqual(len([t for t in threading.enumerate() if t.name.startswith("page-watch")]), 1)
         self.edit(self.page, PAGE.format(id="live-a", text="Both see it."))
         until(lambda: a.of("change") and b.of("change"), what="both change events")
         a.close()
-        until(lambda: live.watches() == {str(self.page): 1}, what="the closed stream to be released")
+        until(lambda: live.watches() == {URL: 1}, what="the closed stream to be released")
         b.close()
         until(lambda: live.watches() == {}, what="the last stream to be released")
         until(lambda: not [t for t in threading.enumerate() if t.name.startswith("page-watch")],
@@ -247,6 +247,43 @@ class LiveReload(unittest.TestCase):
         self.page.write_text(text + "\n")
         until(lambda: s.of("change"), what="the change once the page is back")
         self.assertEqual(s.of("change")[-1], {"rev": self.rev()})
+
+    def test_a_lesson_page_linked_outside_the_lessons_folder_is_not_watched(self):
+        outside = self.home / "outside"
+        outside.mkdir()
+        (outside / "secret.html").write_text("<html>secret</html>")
+        slug = "2026-01-03_leaky"
+        (self.lessons / slug).mkdir()
+        (self.lessons / slug / "index.html").symlink_to(outside / "secret.html")
+        (self.lessons / slug / "lesson.json").write_text(json.dumps({"title": "Leaky"}))
+        self.assertEqual(self.get(f"/lessons/{slug}/")[0], 404)  # the page route refuses it
+        for url in (f"/lessons/{slug}/", f"/lessons/{slug}/index.html"):
+            s = self.stream(url)
+            s.closed.wait(5)
+            self.assertEqual(s.status, 404, url)
+            self.assertEqual(s.events, [])
+        self.assertEqual(live.watches(), {})
+
+    def test_a_link_turned_outside_the_roots_says_gone_and_never_its_revision(self):
+        outside = self.home / "outside"
+        outside.mkdir()
+        secret = outside / "secret.html"
+        secret.write_text(PAGE.format(id="secret", text="Not served."))
+        link = self.docs / "area" / "link.html"
+        s = self.stream("/documents/area/link.html")
+        self.hello(s)
+        link.unlink()
+        link.symlink_to(secret)  # the link now leads out of every root
+        self.assertEqual(self.get("/documents/area/link.html")[0], 404)
+        until(lambda: s.of("gone"), what="the gone event")
+        self.edit(secret, PAGE.format(id="secret", text="Still not served."))
+        time.sleep(live.POLL_S * 3)
+        self.assertEqual(s.of("change"), [], "a file outside the roots leaked its revision")
+        self.assertEqual(s.of("gone"), [{"rev": None}])
+        link.unlink()
+        link.symlink_to(self.docs / "area" / "target.html")  # back inside: served again
+        until(lambda: s.of("change"), what="the change once the link leads back")
+        self.assertEqual(s.of("change")[-1], {"rev": self.rev("/documents/area/link.html")})
 
     def test_unknown_pages_are_refused(self):
         for url in ("/documents/area/nope.html", "/documents/../etc/passwd", "/elsewhere/x.html", "", "/lessons/x/"):

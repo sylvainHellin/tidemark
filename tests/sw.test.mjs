@@ -491,3 +491,8 @@ test('Download and auto save the template scripts a served page loads, agent-sen
     }
   }
 })
+
+test('a live reload fetch (X-Tidemark-Live) of a page always goes to the network', () => {
+  assert.equal(SW.strategy(req('documents/a/page.html', { cache: 'no-store', live: true }), SCOPE).kind, 'network')
+  assert.equal(SW.strategy(req('documents/a/page.html', { cache: 'no-store' }), SCOPE).kind, 'network-first')
+})

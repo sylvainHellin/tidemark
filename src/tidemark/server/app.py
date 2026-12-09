@@ -120,6 +120,25 @@ mimetypes.add_type("video/webm", ".webm")
 mimetypes.add_type("image/webp", ".webp")
 
 
+def _lesson_file(url: str) -> Path | None:
+    """The tutor lesson page a /lessons/<slug>/ (or .../index.html) URL serves, judged as the lesson route judges it:
+    no . or .. or hidden segment requested, the file it resolves to inside the lessons folder, outside _data, and a
+    lesson's index.html. None for anything else, an in-place lesson's redirecting /lessons/page-... URL included."""
+    segs = [s for s in unquote(url)[len("/lessons/"):].split("/") if s]
+    if not segs or segs[1:] not in ([], ["index.html"]) or "." in segs or ".." in segs or hidden(segs) \
+            or segs[0].startswith("page-"):
+        return None
+    try:
+        real = (library.LESSONS / segs[0] / "index.html").resolve()
+        rel = real.relative_to(library.LESSONS.resolve()).parts
+    except (OSError, ValueError):
+        return None
+    if hidden(rel) or "_data" in rel or len(rel) != 2 or rel[1] != "index.html" or not real.is_file() \
+            or library.page_file(rel[0]) is None:
+        return None
+    return real
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "tidemark/1"
     site: Site
@@ -271,16 +290,19 @@ class Handler(BaseHTTPRequestHandler):
             text = inject_boot(text, boot, boot.pop("send", None))
         return self._send(text.encode("utf-8"), "text/html; charset=utf-8", headers={"X-Tidemark-Revision": rev})
 
-    def _watch_path(self, url: str) -> Path | None:
-        """The file /api/pages/events watches for a page URL: a lesson's file, or the page's path under its root as
-        requested (not resolved, so a symlink retargeted counts as a change); None for anything the server would
-        not serve as a page."""
-        if url.startswith("/lessons/"):
-            return self._page_real(unquote(url))
-        if self.index.page_file(url) is None:
-            return None
-        name, _, rest = unquote(url).lstrip("/").partition("/")
-        return self.site.roots[name] / rest
+    def _live_locator(self, url: str):
+        """What /api/pages/events polls for a page URL: a function giving the file the URL serves now, through the
+        page route's own checks (index.page_file under a root; the lesson route's resolved-path checks), or None;
+        None instead of a function when the URL serves no page now. An in-place lesson's /lessons/page-... URL only
+        redirects to its page under a root, which is the URL to watch, so it is refused here."""
+        index = self.index
+
+        def locate():
+            if url.startswith("/lessons/"):
+                return _lesson_file(url)
+            return (index.page_file(url) or (None,))[0]
+
+        return locate if locate() is not None else None
 
     def _lesson_slug(self, real: Path) -> str | None:
         """The slug of a tutor lesson's page (<lessons>/<slug>/index.html), else None."""
@@ -507,10 +529,11 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/pages/status":
             return self._page_status(parse_qs(url.query).get("url", [""])[0])
         if p == "/api/pages/events":
-            path = self._watch_path(parse_qs(url.query).get("url", [""])[0])
-            if path is None:
+            page_url = parse_qs(url.query).get("url", [""])[0]
+            locate = self._live_locator(page_url)
+            if locate is None:
                 return self._json({"error": "no such page"}, HTTPStatus.NOT_FOUND)
-            return live.stream(self, path)
+            return live.stream(self, unquote(page_url), locate)
         if p.startswith("/api/reviews/"):
             return self._review(p[len("/api/reviews/"):].strip("/"))
         if p.startswith("/_template/"):

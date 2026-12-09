@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from tidemark import TEMPLATE_DIR, config
-from tidemark.server import app, library
+from tidemark.server import app, library, live
 
 try:
     from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
@@ -3345,6 +3345,48 @@ class PasteImage(Browser):
             self.assertTrue(self.page.is_visible(".bn-toast"), how)
             self.assertEqual(self.page.inner_text(".bn-toast"), "Images paste into the server copy of this page only.")
         self.assertEqual(box.input_value(), "Kept")
+
+
+class LiveTabs(Browser):
+    """Live reload over plain HTTP/1.1: the browser has six connections per host, so the open pages' event streams
+    must leave room for the pages themselves and their requests."""
+
+    def serve(self) -> str:
+        home = self.dir.resolve()
+        docs = self.docs = home / "docs"
+        docs.mkdir()
+        (docs / "page.html").write_text(
+            '<!DOCTYPE html><html lang="en" data-doc-id="live-tabs"><head><meta charset="utf-8"><title>T</title>'
+            f'{SERVED_HEAD}</head><body><main><h1>T</h1><p>First.</p></main></body></html>')
+        for p in (mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(app.Handler, "log_message", lambda *a: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        cfg = config.Config(path=home / "config.toml", exists=False, roots={"documents": docs}, lessons_dir=home / "lessons")
+        srv, _ = app.build(cfg, "127.0.0.1", 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(live.close_all)
+        return "http://127.0.0.1:%d/documents/page.html" % srv.server_address[1]
+
+    def test_eight_tabs_of_pages_all_load_and_still_reach_the_server(self):
+        url = self.serve()
+        tabs = [self.page] + [self.ctx.new_page() for _ in range(7)]
+        for i, tab in enumerate(tabs):
+            t0 = time.monotonic()
+            tab.goto(url, timeout=8000)
+            tab.wait_for_selector(".bn-bar", timeout=8000)
+            self.assertLess(time.monotonic() - t0, 4, f"tab {i} waited for a connection")
+        ok = tabs[0].evaluate("() => fetch('/healthz', {cache: 'no-store'}).then(r => r.ok)")
+        self.assertTrue(ok)
+        self.assertLessEqual(sum(live.watches().values()), 4, "more streams than the cap leave free connections")
+        # a tab holding a stream still updates: the edit reaches its bn.liveUpdate
+        tabs[0].evaluate("() => { window.__live = []; window.bn.liveUpdate = (h) => { window.__live.push(h) } }")
+        page = self.docs / "page.html"
+        st = page.stat()
+        page.write_text(page.read_text().replace("First.", "Second."))
+        os.utime(page, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+        tabs[0].wait_for_function("() => window.__live.length > 0 && window.__live[0].includes('Second.')", timeout=5000)
 
 
 class AppLeader(InApp):
