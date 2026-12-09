@@ -72,8 +72,24 @@ def fragment_problems(content: bytes) -> list[str]:
     return out
 
 
-def _require_whole(content: bytes, what: str) -> None:
+def _unlined(problem: str) -> str:
+    """A fragment problem without its line number, which a patch above it shifts."""
+    return re.sub(r"^line \d+: ", "", problem)
+
+
+def _require_whole(content: bytes, what: str, before: bytes | None = None) -> None:
+    """Refuse content that is not whole elements; with before (a patched part's bytes), only for problems the
+    part did not have already, such as a section ending in a paragraph the next heading closes."""
     problems = fragment_problems(content)
+    if before is not None:
+        had = Counter(_unlined(m) for m in fragment_problems(before))
+        new = []
+        for m in problems:
+            if had[_unlined(m)]:
+                had[_unlined(m)] -= 1
+            else:
+                new.append(m)
+        problems = new
     if problems:
         raise Refused(2, f"{what} is not whole elements", problems)
 
@@ -267,11 +283,11 @@ def write(path, op: str, target: str | None = None, if_hash: str | None = None, 
         raise Refused(2, "no content on stdin or in --file; use delete to remove a part")
     with _locked(real) as f:
         page0 = page_from(path, f.read())
-        tgt = page0.resolve(target) if target else None
-        anc = page0.resolve(anchor) if anchor else None
+        tgt = page0.resolve(target) if target is not None else None
         if tgt is not None and if_hash is not None and tgt.hash != if_hash.strip():
             raise Refused(3, f"{tgt.address} has changed: its hash is {tgt.hash}, not {if_hash}; "
                              f"get it again and redo the edit", [tgt.hash])
+        anc = page0.resolve(anchor) if anchor is not None else None  # after the hash: a stale write says so first
         if op == "patch":
             part = page0.source(tgt)
             o, n = old.encode("utf-8"), new.encode("utf-8")
@@ -279,7 +295,7 @@ def write(path, op: str, target: str | None = None, if_hash: str | None = None, 
             if count != 1:
                 raise Refused(2, f"--old is found {count} times in {tgt.address}; it must be found exactly once")
             content = part.replace(o, n)
-            _require_whole(content, f"{tgt.address} after the patch")
+            _require_whole(content, f"{tgt.address} after the patch", part)
             _require_safe(content, part, f"{tgt.address} after the patch")
         elif content is not None:
             _require_whole(content, "the content")
@@ -293,8 +309,8 @@ def write(path, op: str, target: str | None = None, if_hash: str | None = None, 
         if anc is not None:
             touched += _sections_around(page0, anc, itself=True)
         page1 = page_from(path, _stamp(page0, [(p, p.key) for p in touched if p.derived])[0])
-        tgt = page1.resolve(target) if target else None
-        anc = page1.resolve(anchor) if anchor else None
+        tgt = page1.resolve(target) if target is not None else None
+        anc = page1.resolve(anchor) if anchor is not None else None
         data, heads = page1.data, _derived_heads(page1)
         if op in ("set", "patch"):
             if tgt.kind == "sec":
@@ -390,8 +406,8 @@ def _run(args, **kw) -> None:
 
 def _place(args) -> tuple[str, str]:
     for where in ("before", "after", "into"):
-        if getattr(args, where):
-            anchor = getattr(args, where)
+        anchor = getattr(args, where)
+        if anchor is not None:
             if where == "into":
                 if not (args.first or args.last):
                     _fail(PageError("--into takes --first or --last"))

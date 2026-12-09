@@ -789,3 +789,49 @@ class OtherWriters(WriteCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EdgeAddresses(PageCase):
+    BODY = '<h2 id="a">A</h2>\n<p>a</p>\n<h2 id="b">B</h2>\n<p>b</p>\n'
+
+    def test_an_empty_address_is_refused_with_exit_2(self):
+        self.use_page(self.BODY)
+        before = self.snapshot()
+        for argv in (("delete", str(self.good), ""), ("set", str(self.good), "", "--file", self.content("<p>x</p>")),
+                     ("patch", str(self.good), "", "--old", "a", "--new", "c"),
+                     ("insert", "--before", "", str(self.good), "--file", self.content("<p>x</p>")),
+                     ("move", str(self.good), "sec:a", "--after", ""),
+                     ("move", str(self.good), "sec:a", "--into", "", "--last")):
+            code, out = self.run_cli("page", *argv)
+            self.assertEqual(code, 2, (argv, out))
+            self.assertNotIn("Traceback", out)
+            self.assertUnchanged(before)
+
+    def test_a_stale_move_reports_the_hash_before_a_missing_anchor(self):
+        self.use_page(self.BODY)
+        before = self.snapshot()
+        current = self.h("sec:a")
+        code, out = self.run_cli("page", "move", str(self.good), "sec:a", "--after", "sec:gone",
+                                 "--if-hash", "0badc0de")
+        self.assertEqual(code, 3, out)
+        self.assertIn(current, out)
+        self.assertUnchanged(before)
+
+
+class ImplicitlyClosed(PageCase):
+    BODY = '<h2 id="a">A</h2>\n<p>A note\n<h2 id="b">B</h2>\n<p>b</p>\n'
+
+    def test_a_patch_of_a_section_ending_in_an_implicitly_closed_paragraph(self):
+        self.use_page(self.BODY)
+        code, out = self.run_cli("page", "patch", str(self.good), "sec:a", "--if-hash", self.h("sec:a"),
+                                 "--old", "A note", "--new", "B note")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.good.read_bytes(), base.wrap(self.BODY.replace("A note", "B note")))
+
+    def test_a_patch_that_adds_a_new_fragment_problem_is_still_refused(self):
+        self.use_page(self.BODY)
+        before = self.snapshot()
+        code, out = self.run_cli("page", "patch", str(self.good), "sec:a", "--if-hash", self.h("sec:a"),
+                                 "--old", "A note", "--new", "A <em>note")
+        self.assertEqual(code, 2, out)
+        self.assertUnchanged(before)
