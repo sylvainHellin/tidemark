@@ -167,6 +167,27 @@ class RoundHistory(unittest.TestCase):
         self.assertIn("Round 1 of 1", text)
         self.assertIn(f'data-doc-id="{rid}~round-1"', text, "a page without data-doc-id gets one of its own")
 
+    def test_a_lesson_the_lesson_route_refuses_keeps_no_round(self):
+        # its index.html leads out of the lessons folder, or into a hidden folder in it: never served, never copied
+        outside = self.home / "private.html"
+        outside.write_text(ts.page("private", ts.S_LESSON, "Private"))
+        hidden = self.cfg.lessons_dir / ".private" / "index.html"
+        hidden.parent.mkdir()
+        hidden.write_text(ts.page("hidden", ts.S_LESSON, "Hidden"))
+        self.listen(ts.S_LESSON)
+        for i, (slug, target) in enumerate((("2026-01-02_outside", outside), ("2026-01-03_hidden", hidden)), 1):
+            with self.subTest(slug):
+                d = self.cfg.lessons_dir / slug
+                d.mkdir()
+                (d / "index.html").symlink_to(target)
+                (d / "lesson.json").write_text(json.dumps({"title": slug}))
+                self.assertEqual(self.req("GET", f"/lessons/{slug}/")[0], 404, "the lesson route refuses it")
+                rid = reports.review_id(library.tutor_key(slug))
+                self.send(f"send-000{i}", rid=rid)
+                self.assertEqual(self.rounds(rid)["count"], 0)
+                self.assertEqual(self.raw(f"/api/rounds/{rid}/1")[0], 404)
+                self.assertFalse(self.store(rid).exists())
+
     def test_bad_requests(self):
         self.two_rounds()
         self.assertEqual(self.req("GET", "/api/rounds?page=nope")[0], 400)

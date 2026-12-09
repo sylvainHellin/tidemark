@@ -1016,8 +1016,9 @@ def _amp_thread(line: str) -> str | None:
 
 
 def _page_path(item: dict) -> Path | None:
+    """The file the page's own route serves now (a lesson's through the lesson route's checks), else None."""
     if item["origin"] == "tutor":
-        return library.page_file(item["slug"])
+        return library.served_lesson_file(item["slug"])
     pages = library._pages
     found = pages.page_file(item["url"]) if pages is not None else None
     return found[0] if found else None

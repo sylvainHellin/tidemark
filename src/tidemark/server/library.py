@@ -236,6 +236,20 @@ def page_file(slug: str) -> Path | None:
     return page if SLUG_RE.match(slug) and page.is_file() else None
 
 
+def served_lesson_file(slug: str) -> Path | None:
+    """The file the lesson route serves for a tutor lesson's page, judged as it judges it: the file its index.html
+    resolves to, inside the lessons folder, in no hidden folder or _data, and a lesson's index.html; else None."""
+    try:
+        real = (LESSONS / slug / "index.html").resolve()
+        rel = real.relative_to(LESSONS.resolve()).parts
+    except (OSError, ValueError):
+        return None
+    if reports.hidden(rel) or "_data" in rel or len(rel) != 2 or rel[1] != "index.html" or not real.is_file() \
+            or page_file(rel[0]) is None:
+        return None
+    return real
+
+
 def _lesson_json(slug: str) -> dict:
     try:
         meta = json.loads((LESSONS / slug / "lesson.json").read_text())

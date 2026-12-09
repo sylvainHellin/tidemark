@@ -187,15 +187,7 @@ def _lesson_file(url: str) -> Path | None:
     if not segs or segs[1:] not in ([], ["index.html"]) or "." in segs or ".." in segs or hidden(segs) \
             or segs[0].startswith("page-"):
         return None
-    try:
-        real = (library.LESSONS / segs[0] / "index.html").resolve()
-        rel = real.relative_to(library.LESSONS.resolve()).parts
-    except (OSError, ValueError):
-        return None
-    if hidden(rel) or "_data" in rel or len(rel) != 2 or rel[1] != "index.html" or not real.is_file() \
-            or library.page_file(rel[0]) is None:
-        return None
-    return real
+    return library.served_lesson_file(segs[0])
 
 
 class Handler(BaseHTTPRequestHandler):
