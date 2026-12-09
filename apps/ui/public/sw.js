@@ -10,6 +10,10 @@
                                     the cached ETag (If-None-Match); a changed page or shell is posted to the app
                                     ({type: 'tidemark:updated', url, shell}), which offers a reload
      a reload of any of these       network first, the cached copy when offline
+     p/<id> (a permanent link)      the server's redirect; offline, a redirect of the worker's own to the app's reader
+                                    (#/r/<url>) on the saved page whose data-doc-id is id, or the saved tutor lesson
+                                    lessons/<id>/ (permalinkTarget), and with a query string to the page itself, as
+                                    the server does (permalinkLanding)
      api/items, api/projects, api/theme.css
                                     network first, the cached copy when offline, so the list shows on a train
      the rest of api/*, other methods, Range requests, media, other origins, a page's live reload fetch
@@ -76,6 +80,10 @@ var TidemarkSW = (function () {
       for (k in extra || {}) o[k] = extra[k]
       return o
     }
+    if (rel.indexOf('p/') === 0) { // a permanent link, its id as the server accepts it (reports.py PAGE_ID_RE)
+      var id = /^p\/([A-Za-z0-9][A-Za-z0-9._~-]{0,199})$/.exec(rel)
+      return id ? { kind: 'permalink', cache: CACHES.pages, key: key, id: id[1], notify: false, shell: false } : NETWORK
+    }
     if (NEVER[rel]) return NETWORK
     if (rel.indexOf('api/') === 0) {
       return API_LISTS[rel] ? { kind: 'network-first', cache: CACHES.api, key: key, notify: false, shell: false } : NETWORK
@@ -134,6 +142,21 @@ var TidemarkSW = (function () {
     return out
   }
 
+  /* The data-doc-id of a page's html tag, read from its start as the server does (reports.py DOC_ID_RE); null for none. */
+  function docIdOf(html) {
+    var m = /<html\b[^>]*?\bdata-doc-id\s*=\s*["']([^"']*)["']/i.exec(String(html).slice(0, 20000))
+    return m ? m[1] : null
+  }
+
+  /* Where a permanent link lands on the saved page `page` (an absolute URL under scope), as the server's redirect
+     (app.py _permalink): the app's reader #/r/<the page's path below scope, encoded once more> (the app's pageHash),
+     and with a query string the page itself, which reads it. */
+  function permalinkLanding(page, scope) {
+    var u = new URL(page)
+    if (u.search) return u.href
+    return scope + '#/r/' + encodeURIComponent(u.href.slice(scope.length))
+  }
+
   /* A page without the review state the server puts in its head: comments synced elsewhere are not a new version. */
   function pageBody(html) {
     return String(html).replace(/<script>TutorSync\.page\([\s\S]*?\);<\/script>/g, '')
@@ -154,7 +177,7 @@ var TidemarkSW = (function () {
     return keep
   }
 
-  return { VERSION: VERSION, CACHES: CACHES, isRound: isRound, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, pageBody: pageBody, liveAssets: liveAssets }
+  return { VERSION: VERSION, CACHES: CACHES, isRound: isRound, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, docIdOf: docIdOf, permalinkLanding: permalinkLanding, pageBody: pageBody, liveAssets: liveAssets }
 })()
 
 if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' && self.registration) {
@@ -286,8 +309,33 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       })
     }
 
+    /* Offline, the page a permanent link (s.id) leads to among the saved pages: the one whose data-doc-id is the id,
+       or the tutor lesson whose slug it is, with the link's query; null when none or several are saved (the server
+       would answer 404 or 409). */
+    function permalinkTarget(s) {
+      var lesson = new URL('lessons/' + s.id + '/', scope).href
+      return Promise.all([caches.open(SW.CACHES.pages), cachedPages()]).then(function (got) {
+        return Promise.all(got[1].map(function (k) {
+          if (k === lesson) return k
+          return got[0].match(k).then(function (r) { return r ? r.text() : '' }).then(function (t) { return SW.docIdOf(t) === s.id ? k : null })
+        }))
+      }).then(function (found) {
+        var pages = new Set()
+        found.forEach(function (k) { if (k) pages.add(k.split('?')[0]) })
+        if (pages.size !== 1) return null
+        var to = new URL(pages.values().next().value)
+        to.search = new URL(s.key).search
+        return to.href
+      })
+    }
+
     function serve(e, s) {
       var req = e.request
+      if (s.kind === 'permalink') { // online the server's redirect, as before; offline the worker's own, to a saved page
+        return fetchNet(req).catch(function () {
+          return permalinkTarget(s).then(function (to) { return to ? Response.redirect(SW.permalinkLanding(to, scope), 302) : fail(req) }, function () { return fail(req) })
+        })
+      }
       if (s.kind === 'cache-first') {
         return lookup(s).then(function (hit) {
           return hit || fetchNet(req).then(function (res) { e.waitUntil(store(s, res)); return res })

@@ -170,6 +170,10 @@ function worker(files) {
       const h = init.headers || {}
       return res(String(body ?? ''), { status: init.status || 200, type: h['Content-Type'] || 'text/plain' })
     }
+    static redirect(url, status = 302) {
+      if (!/^https?:\/\//.test(url)) throw new TypeError('Response.redirect needs an absolute URL') // as browsers do
+      return { status, type: 'default', redirected: false, body: '', headers: { get: (h) => (h.toLowerCase() === 'location' ? url : null) } }
+    }
   }
   const urlOf = (k) => (typeof k === 'string' ? k : k.url)
   const bare = (u) => u.split('?')[0]
@@ -526,4 +530,79 @@ test('the live page never gets a cached earlier round', async () => {
   w.down = false
   const fresh = await w.request(SCOPE + 'documents/a/page.html', { mode: 'navigate', cache: 'default' })
   assert.equal(await fresh.text(), 'live')
+})
+
+// A permanent link (/p/<id>) is the server's 302 to the app's reader (#/r/<url>) on the page whose data-doc-id is id
+// (or the tutor lesson whose slug it is), and with a query string to the page itself. Online it goes to the server as
+// before; offline the worker answers that redirect itself from the pages it keeps, to the same landing.
+const docPage = (id, body = 'Text.') => `<!doctype html>\n<html lang="en" data-doc-id="${id}"><head><title>${id}</title></head><body>${body}</body></html>`
+const offlineAt = async (w, path) => w.request(SCOPE + path, { mode: 'navigate', cache: 'default' })
+
+test('a permanent link has a strategy of its own, keyed by its id; an earlier round or a malformed id stays network', () => {
+  const s = SW.strategy(req('p/doc-1', { mode: 'navigate' }), SCOPE)
+  assert.deepEqual([s.kind, s.id, s.notify], ['permalink', 'doc-1', false])
+  assert.equal(SW.strategy(req('p/doc-1'), SCOPE).kind, 'permalink', 'a link opened from the app without navigate too')
+  for (const p of ['p/', 'p/a/b', 'p/.hidden', 'p/a%20b', 'p/doc-1?round=2']) assert.equal(kind(p, { mode: 'navigate' }), 'network', p)
+  assert.equal(SW.strategy(req('lessons/p/doc-1', { mode: 'navigate' }), SCOPE).kind, 'swr', 'only p/ right under the scope')
+})
+
+test('docIdOf: the data-doc-id of the html tag only, read from the start of the page', () => {
+  assert.equal(SW.docIdOf(docPage('doc-1')), 'doc-1')
+  assert.equal(SW.docIdOf(`<!doctype html><HTML data-theme='dark' data-doc-id='Doc.2~x'>`), 'Doc.2~x')
+  assert.equal(SW.docIdOf('<html><body><div data-doc-id="inner"></div></body></html>'), null)
+  assert.equal(SW.docIdOf('<!doctype html><html><body>no id</body></html>'), null)
+})
+
+test('online, a permanent link goes to the server and nothing is cached under it', async () => {
+  const w = worker({ 'p/doc-1': 'the server answer', 'documents/a/page.html': docPage('doc-1') })
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/page.html', docPage('doc-1'), '"new"')
+  const r = await offlineAt(w, 'p/doc-1')
+  assert.equal(await r.text(), 'the server answer')
+  assert.deepEqual(w.fetched.map((f) => f[0]), ['p/doc-1'])
+  assert.deepEqual(await pagesCached(w), ['documents/a/page.html'])
+})
+
+test('permalinkLanding: the app reader hash as the server builds it, or with a query the page itself', () => {
+  // the server path without its slash, encoded once more (the app's pageHash, app.py _permalink)
+  assert.equal(SW.permalinkLanding(SCOPE + 'documents/a/my%20page.html', SCOPE), SCOPE + '#/r/documents%2Fa%2Fmy%2520page.html')
+  assert.equal(SW.permalinkLanding(SCOPE + 'lessons/2026-01-02_x/', SCOPE), SCOPE + '#/r/lessons%2F2026-01-02_x%2F')
+  assert.equal(SW.permalinkLanding(SCOPE + 'documents/a/page.html?theme=dark', SCOPE), SCOPE + 'documents/a/page.html?theme=dark')
+  // behind a path prefix, the hash holds the path below the app's scope
+  assert.equal(SW.permalinkLanding('https://h.example/tm/documents/x.html', 'https://h.example/tm/'), 'https://h.example/tm/#/r/documents%2Fx.html')
+})
+
+test('offline, a permanent link redirects to the app reader on the saved page with that data-doc-id, with a query to the page, and the page opens', async () => {
+  const w = worker({})
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/other.html', docPage('doc-2', 'Other.'), '"o"')
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/page.html', docPage('doc-1', 'Mine.'), '"p"')
+  await w.put(SW.CACHES.pages, SCOPE + '_template/report.css', 'body{}', '"c"')
+  w.down = true
+  const r = await offlineAt(w, 'p/doc-1')
+  assert.equal(r.status, 302)
+  assert.equal(r.headers.get('Location'), SCOPE + '#/r/documents%2Fa%2Fpage.html')
+  const page = await offlineAt(w, 'documents/a/page.html')
+  assert.equal(page.status, 200)
+  assert.match(await page.text(), /Mine\./)
+  assert.equal((await offlineAt(w, 'p/doc-1?x=1')).headers.get('Location'), SCOPE + 'documents/a/page.html?x=1')
+})
+
+test('offline, a permanent link to a saved tutor lesson redirects to it by its slug', async () => {
+  const w = worker({})
+  await w.put(SW.CACHES.pages, SCOPE + 'lessons/2026-01-02_x/', '<!doctype html><html><body>Lesson.</body></html>', '"l"')
+  w.down = true
+  const r = await offlineAt(w, 'p/2026-01-02_x')
+  assert.equal(r.status, 302)
+  assert.equal(r.headers.get('Location'), SCOPE + '#/r/lessons%2F2026-01-02_x%2F')
+})
+
+test('offline, a permanent link with no saved page, or with several sharing the id, shows the offline page', async () => {
+  const w = worker({})
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/one.html', docPage('shared'), '"1"')
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/b/two.html', docPage('shared'), '"2"')
+  w.down = true
+  for (const p of ['p/shared', 'p/unknown']) {
+    const r = await offlineAt(w, p)
+    assert.equal(r.status, 503, p)
+    assert.match(await r.text(), /Offline/, p)
+  }
 })

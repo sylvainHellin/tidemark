@@ -25,7 +25,7 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
    In a pi subagent it records the session that dispatched the subagent, never the subagent's own; a parent that writes pages through a subagent passes `TIDEMARK_SESSION=<its own $PI_SESSION_ID>` in the task to make that explicit.
 2. Replace everything inside `<main>`; leave `<head>` as it is, and add no `<style>`, `<script>`, wrapper divs or ids.
 3. `tidemark url <path>` prints the server link of a page under a configured root, starting with the config's `base_url`; the hand-over, notes, mails and other devices get that link, never a `file://` path or an address typed by hand.
-   It is the permanent link `/p/<data-doc-id>`, which survives a move or rename, when the page has its own `data-doc-id` and the server finds it.
+   It is the permanent link `/p/<data-doc-id>`, which survives a move or rename, when the page has its own `data-doc-id` and the server finds it; it also opens offline on a device whose app saved the page.
    A page with no `data-doc-id`, or with the template's `report-slug`, gets the path link with no note; a failed server lookup (server unreachable, page not found, id shared with another page) gives the path link with the reason on stderr.
    `--direct` prints the path link always.
 4. Leave opening the page to the reader: `tidemark open <path>` is for a person at the keyboard, since a tab that pops up unasked interrupts them.
