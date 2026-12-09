@@ -1,0 +1,557 @@
+"""Read a page by parts: sections, question cards and items, each addressed by a stable id.
+
+  tidemark page outline <path> [--depth N] [--find TEXT|/RE/] [--json]   list the parts with hash and size
+  tidemark page get <path> <address> [--json]                            print a part's hash, then its exact bytes
+  tidemark page check <path>                                             ids, data-doc-id, tags and cards
+
+Addresses: sec:<heading id> (an h2 section or h3 subsection), q:<data-id> (a question card),
+item:<data-item-id>; sec:a/q:b narrows to a part inside another. A heading without an id gets the id report.js
+gives it (outline marks it with *); reading never writes the page.
+"""
+
+from __future__ import annotations
+
+import bisect
+import difflib
+import hashlib
+import json
+import re
+import sys
+import unicodedata
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from pathlib import Path
+
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source",
+        "track", "wbr"}
+# Elements whose end tag HTML lets a page leave out.
+OPTIONAL_END = {"li", "p", "dt", "dd", "tr", "td", "th", "thead", "tbody", "tfoot", "option", "optgroup",
+                "colgroup", "caption", "rt", "rp", "html", "head", "body"}
+# A start tag that closes open elements of its own kind: (closed tags, tags the search stops at).
+IMPLIED_CLOSE = {
+    "li": ({"li"}, {"ul", "ol", "menu"}),
+    "dt": ({"dt", "dd"}, {"dl"}),
+    "dd": ({"dt", "dd"}, {"dl"}),
+    "tr": ({"tr", "td", "th"}, {"table", "thead", "tbody", "tfoot"}),
+    "td": ({"td", "th"}, {"tr", "table"}),
+    "th": ({"td", "th"}, {"tr", "table"}),
+    "thead": ({"thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup"}, {"table"}),
+    "tbody": ({"thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup"}, {"table"}),
+    "tfoot": ({"thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup"}, {"table"}),
+    "option": ({"option"}, {"select", "datalist", "optgroup"}),
+    "optgroup": ({"optgroup", "option"}, {"select"}),
+}
+# A start tag of these closes an open p (past any inline elements inside it).
+CLOSES_P = {"address", "article", "aside", "blockquote", "details", "dialog", "div", "dl", "fieldset", "figcaption",
+            "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "main", "menu",
+            "nav", "ol", "p", "pre", "section", "table", "ul"}
+PHRASING = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd",
+            "label", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var"}
+# report.js keeps a heading inside these out of the outline (and so out of the sections).
+NOTOC_CLASSES = {"callout", "kpi", "card", "question", "bn-notoc"}
+NOTOC_TAGS = {"figure", "details"}
+TITLE_LEN = 60
+
+
+class AddressError(Exception):
+    pass
+
+
+@dataclass(eq=False)
+class Node:
+    tag: str
+    attrs: dict
+    start: int            # character offset of "<"
+    line: int
+    parent: "Node | None"
+    open_end: int = 0     # just after the start tag's ">"
+    close_start: int = -1  # start of the end tag, or of what closed the element implicitly
+    end: int = -1         # just after the end tag
+    children: list = field(default_factory=list)
+
+    @property
+    def classes(self) -> set[str]:
+        return set((self.attrs.get("class") or "").split())
+
+    def ancestors_and_self(self):
+        n = self
+        while n is not None:
+            yield n
+            n = n.parent
+
+
+@dataclass(eq=False)
+class Part:
+    kind: str             # sec, q or item
+    key: str
+    tag: str
+    start: int            # byte offsets into the file
+    end: int
+    line: int
+    title: str
+    derived: bool = False
+    hash: str = ""
+    depth: int = 0
+    cards: int = 0
+    items: int = 0
+    parent: "Part | None" = None
+    text: str = ""
+    cstart: int = 0       # character offsets, for containment
+    cend: int = 0
+
+    @property
+    def address(self) -> str:
+        return f"{self.kind}:{self.key}"
+
+
+class _Tree(HTMLParser):
+    """A lenient tree of the page with source offsets; tag faults are noted as (offset, message)."""
+
+    def __init__(self, src: str, line_starts: list[int]):
+        super().__init__(convert_charrefs=True)
+        self.src = src
+        self.line_starts = line_starts
+        self.root = Node("#root", {}, 0, 1, None)
+        self.stack = [self.root]
+        self.nodes: list[Node] = []
+        self.faults: list[tuple[int, str]] = []
+        self.chunks: list[tuple[int, str, Node]] = []  # (offset, text, innermost open element)
+
+    def _pos(self) -> int:
+        line, col = self.getpos()
+        return self.line_starts[line - 1] + col
+
+    def _close(self, idx: int, at: int, end: int, explicit: Node | None = None) -> None:
+        """Close stack[idx:] at offset at; elements other than explicit that need an end tag are faults."""
+        for n in reversed(self.stack[idx:]):
+            n.close_start = at
+            n.end = end if n is explicit else at
+            if n is not explicit and n.tag not in OPTIONAL_END:
+                self.faults.append((n.start, f"unclosed <{n.tag}>"))
+        del self.stack[idx:]
+
+    def _implied(self, tag: str, at: int) -> None:
+        if tag in CLOSES_P:
+            for i in range(len(self.stack) - 1, 0, -1):
+                t = self.stack[i].tag
+                if t == "p":
+                    self._close(i, at, at)
+                    break
+                if t not in PHRASING:
+                    break
+        if tag in IMPLIED_CLOSE:
+            closed, stop = IMPLIED_CLOSE[tag]
+            found = None
+            for i in range(len(self.stack) - 1, 0, -1):
+                t = self.stack[i].tag
+                if t in stop:
+                    break
+                if t in closed:
+                    found = i
+            if found is not None:
+                self._close(found, at, at)
+
+    def _open(self, tag: str, attrs, self_closing: bool) -> None:
+        at = self._pos()
+        self._implied(tag, at)
+        parent = self.stack[-1]
+        n = Node(tag, {k: ("" if v is None else v) for k, v in attrs}, at, self.getpos()[0], parent)
+        n.open_end = at + len(self.get_starttag_text() or "")
+        parent.children.append(n)
+        self.nodes.append(n)
+        if self_closing or tag in VOID:
+            n.close_start = n.end = n.open_end
+        else:
+            self.stack.append(n)
+
+    def handle_starttag(self, tag, attrs):
+        self._open(tag, attrs, False)
+
+    def handle_startendtag(self, tag, attrs):
+        self._open(tag, attrs, True)
+
+    def handle_endtag(self, tag):
+        at = self._pos()
+        gt = self.src.find(">", at)
+        end = len(self.src) if gt < 0 else gt + 1
+        if tag in VOID:
+            return
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i].tag == tag:
+                self._close(i, at, end, explicit=self.stack[i])
+                return
+        self.faults.append((at, f"stray </{tag}>"))
+
+    def handle_data(self, data):
+        self.chunks.append((self._pos(), data, self.stack[-1]))
+
+    def finish(self) -> None:
+        self.close()
+        if len(self.stack) > 1:
+            self._close(1, len(self.src), len(self.src))
+
+
+def slug_base(text: str) -> str:
+    """report.js's heading slug before de-duplication."""
+    b = unicodedata.normalize("NFD", text.lower())
+    b = re.sub("[\u0300-\u036f]", "", b)
+    b = re.sub(r"[^a-z0-9]+", "-", b).strip("-")[:60]
+    return b or "section"
+
+
+def norm(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def clip(s: str, n: int = TITLE_LEN) -> str:
+    return s if len(s) <= n else s[: n - 1] + "\u2026"
+
+
+def short_hash(source: str) -> str:
+    return hashlib.sha256(norm(source).encode("utf-8")).hexdigest()[:8]
+
+
+class Page:
+    def __init__(self, path: Path, data: bytes):
+        self.path = path
+        self.data = data
+        self.src = data.decode("utf-8", errors="surrogateescape")
+        lines = self.src.split("\n")
+        self.line_starts, self.line_bytes = [], []
+        c = b = 0
+        for ln in lines:
+            self.line_starts.append(c)
+            self.line_bytes.append(b)
+            c += len(ln) + 1
+            b += len(ln.encode("utf-8", errors="surrogateescape")) + 1
+        tree = _Tree(self.src, self.line_starts)
+        tree.feed(self.src)
+        tree.finish()
+        self.tree = tree
+        # A <template>'s content is inert, outside the document report.js sees: no parts, ids or cards from it.
+        self.all_nodes = tree.nodes
+        self.nodes = [n for n in tree.nodes if not any(a.tag == "template" for a in n.ancestors_and_self())]
+        self.chunk_pos = [c[0] for c in tree.chunks]
+        self.main = next((n for n in self.nodes if n.tag == "main"), None)
+        self.parts = self._parts()
+
+    # offsets
+    def byte(self, i: int) -> int:
+        k = bisect.bisect_right(self.line_starts, i) - 1
+        return self.line_bytes[k] + len(self.src[self.line_starts[k]:i].encode("utf-8", errors="surrogateescape"))
+
+    def line_of(self, i: int) -> int:
+        return bisect.bisect_right(self.line_starts, i)
+
+    def source(self, part: Part) -> bytes:
+        return self.data[part.start:part.end]
+
+    # text
+    def text_in(self, a: int, b: int) -> str:
+        i, j = bisect.bisect_left(self.chunk_pos, a), bisect.bisect_left(self.chunk_pos, b)
+        return norm("".join(c[1] for c in self.tree.chunks[i:j]))
+
+    def text_of(self, node: Node) -> str:
+        """report.js textOf: the text content without .badge and [data-bn-ui] descendants, whitespace collapsed."""
+        i = bisect.bisect_left(self.chunk_pos, node.open_end)
+        j = bisect.bisect_left(self.chunk_pos, node.close_start)
+        out = []
+        for _, text, owner in self.tree.chunks[i:j]:
+            skip = False
+            for a in owner.ancestors_and_self():
+                if a is node:
+                    break
+                if "badge" in a.classes or "data-bn-ui" in a.attrs:
+                    skip = True
+                    break
+            if not skip:
+                out.append(text)
+        return norm("".join(out))
+
+    # parts
+    def in_main(self, n: Node) -> bool:
+        return self.main is None or (self.main.open_end <= n.start < self.main.close_start)
+
+    def _headings(self) -> list[Node]:
+        def outlined(h: Node) -> bool:
+            for a in h.ancestors_and_self():
+                if a.classes & NOTOC_CLASSES or a.tag in NOTOC_TAGS or "data-item-id" in a.attrs:
+                    return False
+            return True
+        return [n for n in self.nodes if n.tag in ("h2", "h3") and self.in_main(n) and outlined(n)]
+
+    def _parts(self) -> list[Part]:
+        heads = self._headings()
+        used = {n.attrs["id"] for n in self.nodes if "id" in n.attrs}
+        ids = {}
+        for h in heads:
+            if h.attrs.get("id"):
+                ids[h] = (h.attrs["id"], False)
+                continue
+            base = s = slug_base(self.text_of(h))
+            k = 2
+            while s in used:
+                s = f"{base}-{k}"
+                k += 1
+            used.add(s)
+            ids[h] = (s, True)
+        parts = []
+        for h in heads:
+            siblings = h.parent.children
+            end = h.parent.close_start if h.parent.close_start >= 0 else len(self.src)
+            stops = ("h2",) if h.tag == "h2" else ("h2", "h3")
+            for s in siblings[siblings.index(h) + 1:]:
+                if s.tag in stops and s in ids:
+                    end = s.start
+                    break
+            key, derived = ids[h]
+            parts.append(self._part("sec", key, h.tag, h.start, end, self.text_of(h), derived))
+        for n in self.nodes:
+            if not self.in_main(n):
+                continue
+            if "question" in n.classes:
+                q = next((d for d in self._descendants(n) if "q-text" in d.classes), None) \
+                    or next((d for d in self._descendants(n) if d.tag == "p"), None)
+                parts.append(self._part("q", n.attrs.get("data-id") or "?", "question", n.start, n.end,
+                                        self.text_of(q) if q else ""))
+            if "data-item-id" in n.attrs:
+                t = next((d for d in self._descendants(n) if "item-title" in d.classes), None) \
+                    or next((d for d in self._descendants(n) if re.fullmatch(r"h[1-6]", d.tag)), None) \
+                    or (n.children[0] if n.children else None)
+                parts.append(self._part("item", n.attrs["data-item-id"], n.tag, n.start, n.end,
+                                        self.text_of(t) if t else self.text_of(n)))
+        parts.sort(key=lambda p: (p.cstart, -p.cend))
+        stack: list[Part] = []
+        for p in parts:
+            while stack and not (p.cstart >= stack[-1].cstart and p.cend <= stack[-1].cend):
+                stack.pop()
+            p.parent = stack[-1] if stack else None
+            p.depth = len(stack)
+            stack.append(p)
+        for p in parts:
+            if p.kind == "q" or p.kind == "item":
+                for a in self._part_ancestors(p):
+                    if p.kind == "q":
+                        a.cards += 1
+                    else:
+                        a.items += 1
+        return parts
+
+    @staticmethod
+    def _part_ancestors(p: Part):
+        a = p.parent
+        while a is not None:
+            yield a
+            a = a.parent
+
+    @staticmethod
+    def _descendants(n: Node):
+        todo = list(reversed(n.children))
+        while todo:
+            d = todo.pop()
+            yield d
+            todo.extend(reversed(d.children))
+
+    def _part(self, kind, key, tag, cstart, cend, title, derived=False) -> Part:
+        text = self.src[cstart:cend]
+        return Part(kind, key, tag, self.byte(cstart), self.byte(cend), self.line_of(cstart), clip(title),
+                    derived, short_hash(text), text=self.text_in(cstart, cend), cstart=cstart, cend=cend)
+
+    # addresses
+    def resolve(self, address: str) -> Part:
+        scope = None
+        for seg in address.strip().split("/"):
+            seg = seg.strip().rstrip("*")
+            if ":" not in seg:
+                raise AddressError(f"{seg!r} is no address: use sec:<id>, q:<data-id> or item:<data-item-id>")
+            pool = [p for p in self.parts
+                    if scope is None or (p is not scope and scope.cstart <= p.cstart and p.cend <= scope.cend)]
+            hits = [p for p in pool if p.address == seg]
+            where = f" inside {scope.address}" if scope else ""
+            if not hits:
+                near = difflib.get_close_matches(seg, [p.address for p in pool], n=5, cutoff=0.5)
+                hint = f"; close: {', '.join(near)}" if near else ""
+                raise AddressError(f"no part {seg}{where}{hint}")
+            if len(hits) > 1:
+                names = ", ".join(f"{p.address} ({p.tag} line {p.line})" for p in hits)
+                raise AddressError(f"{seg}{where} matches {len(hits)} parts: {names}")
+            scope = hits[0]
+        if scope is None:
+            raise AddressError("empty address")
+        return scope
+
+    # check
+    def problems(self) -> list[str]:
+        out: list[tuple[int, str]] = []
+        html_el = next((n for n in self.nodes if n.tag == "html"), None)
+        if html_el is None:
+            out.append((0, "no <html> element"))
+        elif not html_el.attrs.get("data-doc-id"):
+            out.append((html_el.start, "<html> has no data-doc-id"))
+        for n in self.nodes:
+            if "data-doc-id" in n.attrs and n is not html_el:
+                out.append((n.start, f"data-doc-id on <{n.tag}>, only <html> may carry it"))
+        for attr in ("id", "data-id", "data-item-id"):
+            seen: dict[str, Node] = {}
+            for n in self.nodes:
+                v = n.attrs.get(attr)
+                if v is None:
+                    continue
+                if v in seen:
+                    out.append((n.start, f'duplicate {attr} "{v}" (first on line {seen[v].line})'))
+                else:
+                    seen[v] = n
+        if self.main is None:
+            out.append((0, "no <main> element"))
+            lo, hi = 0, len(self.src)
+        else:
+            lo, hi = self.main.start, self.main.end
+        out += [(at, msg) for at, msg in self.tree.faults if lo <= at < hi]
+        for n in self.nodes:
+            if "question" not in n.classes or not self.in_main(n):
+                continue
+            qid = n.attrs.get("data-id")
+            name = f'question "{qid}"' if qid else "question card"
+            if not qid:
+                out.append((n.start, "question card without data-id"))
+            if not any(d.tag == "p" and "q-text" in d.classes for d in self._descendants(n)):
+                out.append((n.start, f"{name} has no p.q-text"))
+            kind = n.attrs.get("data-type") or "single"
+            if kind not in ("single", "multi", "text"):
+                out.append((n.start, f'{name} has data-type "{kind}", not single, multi or text'))
+            elif kind != "text":
+                lists = [c for c in n.children if c.tag in ("ul", "ol")]
+                if not any(li.tag == "li" for c in lists for li in c.children):
+                    out.append((n.start, f"{name} ({kind}) has no ul or ol of options with li"))
+        out.sort(key=lambda x: x[0])
+        return [f"line {self.line_of(at)}: {msg}" for at, msg in out]
+
+
+def read_page(path) -> Page:
+    path = Path(path)
+    return Page(path, path.read_bytes())
+
+
+def _matcher(find: str):
+    m = re.fullmatch(r"/(.*)/(i?)", find, re.S)
+    if m:
+        rx = re.compile(m.group(1), re.I if m.group(2) else 0)
+        return lambda s: bool(rx.search(s))
+    needle = find.casefold()
+    return lambda s: needle in s.casefold()
+
+
+def select(page: Page, depth: int = 0, find: str | None = None) -> list[Part]:
+    """The parts down to depth levels (0: all); with find, only those whose text matches, and their ancestors."""
+    parts = [p for p in page.parts if not depth or p.depth < depth]
+    if find:
+        match = _matcher(find)
+        hit = [p for p in parts if match(p.title) or match(p.text)]
+        keep = set(hit)
+        for p in hit:
+            keep.update(page._part_ancestors(p))
+        parts = [p for p in parts if p in keep]
+    return parts
+
+
+def human_size(n: int) -> str:
+    return f"{n} B" if n < 1000 else f"{n / 1000:.1f} kB"
+
+
+def outline_lines(page: Page, depth: int = 0, find: str | None = None) -> list[str]:
+    parts = select(page, depth, find)
+    if not parts:
+        return []
+    addr = ["  " * p.depth + p.address + ("*" if p.derived else "") for p in parts]
+    wa = max(len(a) for a in addr)
+    wt = max(len(p.tag) for p in parts)
+    lines = []
+    for a, p in zip(addr, parts):
+        counts = []
+        if p.cards:
+            counts.append(f"{p.cards} card" + ("s" if p.cards > 1 else ""))
+        if p.items:
+            counts.append(f"{p.items} item" + ("s" if p.items > 1 else ""))
+        title = json.dumps(p.title, ensure_ascii=False)
+        lines.append(f"{a:<{wa}}  {p.tag:<{wt}}  {p.hash}  {human_size(p.end - p.start):>8}  {title}"
+                     + (f"  {', '.join(counts)}" if counts else ""))
+    return lines
+
+
+def part_json(p: Part) -> dict:
+    return {"address": p.address, "tag": p.tag, "hash": p.hash, "start": p.start, "end": p.end,
+            "size": p.end - p.start, "line": p.line, "depth": p.depth, "title": p.title,
+            "id_written": not p.derived, "cards": p.cards, "items": p.items,
+            "parent": p.parent.address if p.parent else None}
+
+
+def _load(args) -> Page:
+    try:
+        return read_page(args.path)
+    except OSError as e:
+        print(f"tidemark page: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+def cmd_outline(_cfg, args) -> None:
+    page = _load(args)
+    if args.json:
+        print(json.dumps([part_json(p) for p in select(page, args.depth, args.find)], ensure_ascii=False, indent=1))
+        return
+    for line in outline_lines(page, args.depth, args.find):
+        print(line)
+
+
+def cmd_get(_cfg, args) -> None:
+    page = _load(args)
+    try:
+        part = page.resolve(args.address)
+    except AddressError as e:
+        print(f"tidemark page: {e}", file=sys.stderr)
+        sys.exit(2)
+    data = page.source(part)
+    if args.json:
+        d = part_json(part)
+        d["source"] = data.decode("utf-8", errors="surrogateescape")
+        print(json.dumps(d, ensure_ascii=False, indent=1))
+        return
+    out = sys.stdout
+    out.write(part.hash + "\n")
+    out.flush()
+    if hasattr(out, "buffer"):
+        out.buffer.write(data)
+        out.buffer.flush()
+    else:
+        out.write(data.decode("utf-8", errors="surrogateescape"))
+
+
+def cmd_check(_cfg, args) -> None:
+    page = _load(args)
+    problems = page.problems()
+    for p in problems:
+        print(f"{args.path}:{p}")
+    if problems:
+        sys.exit(1)
+    print(f"{args.path}: ok")
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("page", help="read a page by parts: outline, get, check",
+                       description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n", 1)[1],
+                       formatter_class=__import__("argparse").RawDescriptionHelpFormatter)
+    psub = p.add_subparsers(dest="page_cmd", required=True)
+    o = psub.add_parser("outline", help="list sections, question cards and items with hash, size and title")
+    o.add_argument("path")
+    o.add_argument("--depth", type=int, default=0, help="levels to show (1: sections only; default: all)")
+    o.add_argument("--find", metavar="TEXT|/RE/", help="only parts whose text holds TEXT (any case) or matches RE "
+                   "(/RE/i ignores case), with the parts around them")
+    o.add_argument("--json", action="store_true", help="print the parts as JSON, with byte offsets")
+    o.set_defaults(fn=cmd_outline)
+    g = psub.add_parser("get", help="print a part's hash on the first line, then its exact source bytes")
+    g.add_argument("path")
+    g.add_argument("address", help="sec:<id>, q:<data-id>, item:<data-item-id>, or a path such as sec:a/q:b")
+    g.add_argument("--json", action="store_true", help="print the part with its source as JSON")
+    g.set_defaults(fn=cmd_get)
+    c = psub.add_parser("check", help="check ids, data-doc-id, tags in <main> and question cards; exit 1 on a fault")
+    c.add_argument("path")
+    c.set_defaults(fn=cmd_check)

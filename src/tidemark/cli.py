@@ -5,6 +5,9 @@
   tidemark open <path>                                      open a page in the Mac browser, from either machine
   tidemark url <path>                                       print the server link of a page
   tidemark items <path> [--state S] [--json]                print the ids of a page's archived (or read) items
+  tidemark page outline <path> [--depth N] [--find TEXT]    list a page's sections, question cards and items
+  tidemark page get <path> <address>                        print one part's hash and exact source
+  tidemark page check <path>                                check ids, tags in <main> and question cards
   tidemark drain                                            Mac only: open the pages another machine queued
   tidemark lesson new <slug> --title T [...]                create a lesson folder
   tidemark fig build <file.tex|file.py>                     render a figure (texfig or matplotlib backend)
@@ -20,7 +23,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config, figures, lessons, report
+from . import config, figures, lessons, pagecli, report
 from .server import app as server
 
 
@@ -59,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=report.cmd_items)
     p = sub.add_parser("drain", help="Mac only: open the requests queued by another machine")
     p.set_defaults(fn=report.cmd_drain)
+    pagecli.add_parser(sub)
     lessons.add_parser(sub)
     figures.add_parser(sub)
     p = sub.add_parser("config", help="print the effective configuration")
