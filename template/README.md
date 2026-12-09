@@ -179,15 +179,16 @@ It is an item of the top bar's More menu, after General notes.
 
 A click posts the export Export Markdown builds to `POST /api/send` with the page's id and a send id made in the browser, and answers at once; the server's routes are in the main README, "Send to agent".
 A status line follows under the top bar, with a close button, above any toast; a Sent line goes after eight seconds.
-It reads Sending, then one of Queued in herdr t17 (a pi with the extension, or an Amp thread with the plugin, has it), Queued in Amp on homeserver (an Amp thread outside an hc terminal), Waiting for pi on sylvain-mac (that pi is away), Resuming in Paseo pages, Sending to Paseo agent 1a2b3c4d, Sent once the agent starts on it, Failed: and the server's reason, or Replaced by a newer send.
+It reads Sending, then one of Queued in herdr t17 (a pi with the extension, or an Amp thread with the plugin, has it), Queued in Amp on homeserver (an Amp thread outside an hc terminal), Waiting for pi on sylvain-mac (that pi is away), Sending to Paseo agent 1a2b3c4d, Sent once the agent starts on it, Failed: and the server's reason, or Replaced by a newer send.
 A line that is not final adds how long the send has waited, as in Waiting for pi on sylvain-mac for 12 min.
 While a send is not final, the page asks `GET /api/sends?page=<id>` every three seconds, pauses while the tab is hidden and asks again when it comes back.
 The buttons wait while the post is out and while an agent or the server has claimed the send, since a claimed send is already being delivered.
 While no agent has taken the send yet, a click makes a new send, which replaces the waiting one.
-When no agent holds the page's sessions the line reads No agent has this session (This page records no agent session on a page without a session line), with a second button, Start a new agent, which posts the export again with `"new": true` (the line points to Export instead when the server cannot start one).
+When no live agent holds the page's sessions, the server starts nothing, and the page asks once for that send in a dialog, No live session holds this page, "Start a new one?".
+No, the focused default that Enter, Esc and a click on the backdrop also choose, copies the export to the clipboard to paste into the session the reader works in, and the line reads Export copied: paste it into your session (Copy blocked: use Download .md when the browser refuses).
+Start a new one posts the export again with `"new": true`, which starts an agent of the server's `[harness] new_agent`, an Amp thread by default.
+Behind the dialog the line reads No live session holds this page (This page records no agent session on a page without a session line), with a second button, Start a new agent; the line points to Export instead, and no dialog opens, when the server cannot start one.
 Start a new agent also shows while a send waits for a pi that is away.
-When a pi without the extension may have the session open, the line reads A pi without Send to agent may hold this session in ~/code/project (herdr t4w): reload it, or resume anyway.
-Its second button, Resume anyway, posts the export again with `"force": true`.
 Without a network the export goes to the clipboard as with Export, and the line reads Offline: export copied.
 A click after that sends again under the same send id, so the server stores the send once even when only its answer was lost; a click after a final state is a new send.
 The send waiting for its final state sits in localStorage under `bn-send:<page id>`, so a reload picks its status up again.

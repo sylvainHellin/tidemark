@@ -206,11 +206,6 @@ class SendToAgent(unittest.TestCase):
         self._quiet.start()
         self._timing = mock.patch.multiple(agents, GRACE_S=0, HEARTBEAT_S=0.3)
         self._timing.start()
-        # an empty process table: only the processes a test puts there may hold a session (pi_process)
-        self.proc = home / "proc"
-        self.proc.mkdir()
-        self._proc = mock.patch.object(agents, "PROC", self.proc, create=True)
-        self._proc.start()
         docs = self.docs = home / "docs"
         (docs / "area").mkdir(parents=True)
         self.page_file = docs / "area" / "page.html"
@@ -239,7 +234,6 @@ class SendToAgent(unittest.TestCase):
         agents.close_all()
         self.srv.shutdown()
         self.srv.server_close()
-        self._proc.stop()
         self._timing.stop()
         self._quiet.stop()
         self._env.stop()
@@ -293,16 +287,6 @@ class SendToAgent(unittest.TestCase):
         t = time.time() - age
         os.utime(f, (t, t))
         return f
-
-    def pi_process(self, pid: int, cwd: Path, comm: str = "pi", cmdline: bytes = b"pi" + b"\0" * 40,
-                   environ: bytes = b"") -> None:
-        """A process in the fake /proc, as a pi shows there: comm and cmdline "pi" (it sets its process title)."""
-        d = self.proc / str(pid)
-        d.mkdir()
-        (d / "comm").write_text(comm + "\n")
-        (d / "cmdline").write_bytes(cmdline)
-        (d / "environ").write_bytes(environ)
-        os.symlink(cwd, d / "cwd")
 
     def paseo_agent(self, session: str, agent: str = AGENT, status: str = "idle", archived: bool = False) -> None:
         d = self.home / ".paseo" / "agents" / "work"
@@ -363,11 +347,11 @@ class SendToAgent(unittest.TestCase):
         until(lambda: not (library.DATA / "agents" / f"{AMP}.json").exists(), what="the registration to go")
 
     def test_an_amp_thread_away_is_no_route(self):
-        """An Amp thread with no listener has no Paseo agent or pi session file to fall back on: none."""
+        """An Amp thread with no listener: nothing live holds the page, so the page asks the reader (confirm)."""
         self.page_file.write_text(page(DOC_ID, AMP))
         self.index.scan()
         body = self.send()[1]
-        self.assertEqual((body["route"], body["state"]), ("none", None))
+        self.assertEqual((body["route"], body["state"]), ("confirm", None))
         self.assertEqual(self.paseo_calls(), [])
 
     # ---- delivery ----
@@ -482,14 +466,14 @@ class SendToAgent(unittest.TestCase):
         self.remote_registration(S_NEW, seen_ago=23 * 3600)
         self.assertEqual(self.send()[1]["route"], "pending")
         self.remote_registration(S_NEW, seen_ago=25 * 3600)
-        self.assertEqual(self.send("send-0002")[1]["route"], "none")
+        self.assertEqual(self.send("send-0002")[1]["route"], "confirm")
         self.assertFalse((library.DATA / "agents" / f"{S_NEW}.json").exists())
 
     def test_dead_local_pid_is_not_a_registration(self):
         s = self.listen(S_NEW, pid=2 ** 22 + 12345)  # no such process
         s.close()
         until(lambda: agents.live(S_NEW) is None)
-        self.assertEqual(self.send()[1]["route"], "none")
+        self.assertEqual(self.send()[1]["route"], "confirm")
 
     def claimed_by(self, pid: int, host: str = HOST) -> None:
         s = self.listen(S_NEW, pid=pid, host=host)
@@ -569,12 +553,12 @@ class SendToAgent(unittest.TestCase):
         self.assertEqual(sends, [["send", "--no-wait", "--prompt-file", str(library.DATA / "sends" / "send-0001.md"), AGENT]])
         self.assertEqual(self.item()["status"], "sent")
 
-    def test_a_paseo_agent_busy_for_the_whole_wait_leaves_the_send_none(self):
+    def test_a_paseo_agent_busy_for_the_whole_wait_leaves_the_send_to_confirm(self):
         with mock.patch.multiple(agents, PASEO_RECHECK_S=0.05, PASEO_WAIT_S=0.4, create=True):
             self.paseo_agent(S_NEW, status="running")
             self.send()
-            rec = until(lambda: (r := self.record())["state"] == "none" and r, what="the end of the wait")
-        self.assertEqual(rec["route"], "none")
+            rec = until(lambda: (r := self.record())["state"] == "confirm" and r, what="the end of the wait")
+        self.assertEqual(rec["route"], "confirm")
         self.assertIn("busy", rec["error"])
         self.assertNotIn("send", [c[0] for c in self.paseo_calls()])
 
@@ -614,92 +598,28 @@ class SendToAgent(unittest.TestCase):
         self.assertEqual(self.item()["status"], "sent")
         self.assertEqual(self.req("POST", "/api/agents/claim/send-0001")[0], 409)  # claimed by the server
 
-    def test_resume_route_imports_into_pages_and_sends(self):
-        f = self.session_file(S_NEW)
-        body = self.send()[1]
-        self.assertEqual((body["route"], body["where"]), ("resuming", "Paseo pages"))
-        until(lambda: self.record()["state"] == "started", what="import and send")
-        calls = self.paseo_calls()
-        self.assertEqual(calls[0], ["import", "--provider", "pi", "--cwd", str(self.home / "pages"),
-                                    f"--label", f"tidemark.page={RID}", "--json", str(f)])
-        self.assertEqual(calls[1], ["send", "--no-wait", "--prompt-file", str(library.DATA / "sends" / "send-0001.md"), IMPORTED])
-        self.assertTrue((self.home / "pages").is_dir())
-        rec = self.record()
-        self.assertEqual((rec["agent"], rec["session"]), (IMPORTED, S_NEW))
-
-    def test_resume_env_has_no_paseo_agent_variables(self):
-        self.session_file(S_NEW)
-        dump = self.home / "env.json"
-        (self.home / "bin" / "paseo").write_text(f"#!{sys.executable}\nimport json, os\n"
-                                                 f"open({str(dump)!r}, 'w').write(json.dumps(dict(os.environ)))\n"
-                                                 "print(json.dumps({'agentId': '" + IMPORTED + "'}))\n")
-        self.send()
-        env = until(lambda: dump.exists() and json.loads(dump.read_text()), what="the command")
-        self.assertNotIn("PASEO_AGENT_ID", env)
-        self.assertNotIn("PASEO_AGENT_CWD", env)
-
-    def test_resume_refused_when_the_session_file_is_fresh(self):
-        self.session_file(S_NEW, age=30)
-        body = self.send()[1]
-        self.assertEqual((body["route"], body["state"]), ("failed", "failed"))
-        self.assertIn("2 minutes", body["error"])
+    def test_a_session_no_live_agent_holds_is_never_resumed_the_page_asks(self):
+        """Its pi session file is there, untouched for days, with no listener, registration or Paseo agent: the
+        server starts nothing, imports nothing and stores nothing; the page asks (confirm). Sylvain, 2026-12-09."""
+        self.session_file(S_NEW, age=19 * 86400)
+        status, body = self.send()
+        self.assertEqual((status, body["route"], body["state"]), (200, "confirm", None))
+        time.sleep(0.2)
+        self.assertEqual((self.paseo_calls(), self.amp_calls()), ([], []))
+        self.assertFalse((library.DATA / "sends" / "send-0001.json").exists())
+        self.assertFalse((self.home / "pages").exists())
+        self.assertNotEqual(self.item()["status"], "sent")
+        # Yes on the page: the new-agent route, an Amp thread
+        status, body = self.send("send-0002", new=True)
+        self.assertEqual((status, body["route"], body["harness"]), (200, "new", "amp"))
+        until(lambda: self.record("send-0002")["state"] == "started", what="the new thread")
         self.assertEqual(self.paseo_calls(), [])
+        self.assertEqual(len(self.amp_calls()), 1)
 
-    def test_resume_held_when_a_pi_without_the_extension_runs_in_the_session_folder(self):
-        self.session_file(S_NEW)  # untouched for an hour: the file-age guard lets it through
-        self.pi_process(7001, self.work, environ=b"HC_TERMINAL_ID=t4w\0HOME=/x\0")
-        body = self.send()[1]
-        self.assertEqual((body["state"], body["route"], body["where"], body["terminal"]),
-                         ("held", "held", str(self.work), "herdr t4w"))
-        self.assertEqual(self.paseo_calls(), [])
-        self.assertEqual(self.record()["state"], "held")  # stored: a reload shows it again
-        # Resume anyway: the page posts a new send with force
-        body = self.send("send-0002", force=True)[1]
-        self.assertEqual(body["route"], "resuming")
-        until(lambda: self.record("send-0002")["state"] == "started", what="the forced resume")
-        self.assertEqual(self.record("send-0001")["state"], "held")
-
-    def test_resume_held_when_a_pi_names_the_session_on_its_command_line(self):
-        f = self.session_file(S_NEW)
-        argv = ["node", "/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js", "--session", str(f)]
-        self.pi_process(7002, self.home, comm="node", cmdline="\0".join(argv).encode() + b"\0",
-                        environ=b"PASEO_AGENT_ID=" + AGENT.encode() + b"\0")
-        body = self.send()[1]
-        self.assertEqual((body["state"], body["where"], body["terminal"]), ("held", str(self.work), "Paseo agent " + AGENT))
-
-    def test_a_registered_pi_or_another_program_in_the_session_folder_does_not_hold_it(self):
+    def test_a_force_flag_no_longer_resumes(self):
         self.session_file(S_NEW)
-        self.listen(S_LESSON, pid=7003)  # a pi with the extension, on another session
-        self.pi_process(7003, self.work)
-        self.pi_process(7004, self.work, comm="bash", cmdline=b"bash\0")
-        self.pi_process(7005, self.home)  # a pi elsewhere
-        self.assertEqual(self.send()[1]["route"], "resuming")
-
-    def test_a_fresh_session_file_is_refused_even_when_forced(self):
-        self.session_file(S_NEW, age=30)
-        body = self.send(force=True)[1]
-        self.assertEqual((body["route"], body["state"]), ("failed", "failed"))
-        self.assertIn("2 minutes", body["error"])
-
-    @unittest.skipUnless(Path("/proc/self/comm").exists(), "needs Linux /proc")
-    def test_held_on_the_real_proc_by_a_process_named_pi(self):
-        self.session_file(S_NEW)
-        # a process that names itself pi the way pi's process.title does, in the session's folder
-        child = __import__("subprocess").Popen(
-            [sys.executable, "-c", "open('/proc/self/comm', 'w').write('pi'); import time; time.sleep(30)"], cwd=self.work)
-        try:
-            until(lambda: Path(f"/proc/{child.pid}/comm").read_text().strip() == "pi", what="the child to rename itself")
-            with mock.patch.object(agents, "PROC", Path("/proc")):
-                body = self.send()[1]
-        finally:
-            child.kill()
-            child.wait()
-        self.assertEqual((body["state"], body["where"]), ("held", str(self.work)))
-
-    def test_resume_failed_when_the_working_folder_is_gone(self):
-        self.session_file(S_NEW, cwd=self.home / "removed")
-        body = self.send()[1]
-        self.assertEqual((body["route"], body["error"]), ("failed", "working folder removed"))
+        self.assertEqual(self.send(force=True)[1]["route"], "confirm")
+        time.sleep(0.2)
         self.assertEqual(self.paseo_calls(), [])
 
     def test_an_unexpected_error_in_a_server_delivery_fails_the_send(self):
@@ -727,17 +647,9 @@ class SendToAgent(unittest.TestCase):
                                   "send-done": ("started", None), "send-live": ("claimed", None)})
         self.assertEqual(self.paseo_calls(), [])  # no retry
 
-    def test_resume_failure_is_recorded(self):
-        self.session_file(S_NEW)
-        (self.state / "fail").write_text("")
-        self.send()
-        rec = until(lambda: (r := self.record())["state"] == "failed" and r, what="the failure")
-        self.assertIn("AGENT_IMPORT_FAILED", rec["error"])
-        self.assertNotEqual(self.item()["status"], "sent")
-
-    def test_none_then_a_new_amp_thread(self):
+    def test_confirm_then_a_new_amp_thread(self):
         status, body = self.send()
-        self.assertEqual((status, body["route"]), (200, "none"))
+        self.assertEqual((status, body["route"]), (200, "confirm"))
         status, body = self.send("send-0002", new=True)
         self.assertEqual((status, body["route"], body["harness"]), (200, "new", "amp"))
         rec = until(lambda: (r := self.record("send-0002"))["state"] == "started" and r, what="the new thread")
@@ -805,7 +717,7 @@ class SendToAgent(unittest.TestCase):
         rid = reports.review_id(evil)
         self.session_file(S_NEW)
         body = self.send(rid=rid)[1]
-        self.assertEqual(body["route"], "none")  # no recorded id is a clean UUID
+        self.assertEqual(body["route"], "confirm")  # no recorded id is a clean UUID
         body = self.send("send-0003", rid=rid, new=True)[1]
         until(self.amp_calls, what="the new thread")
         for argv in [*self.paseo_calls(), *(c["argv"] for c in self.amp_calls())]:
@@ -820,22 +732,24 @@ class SendToAgent(unittest.TestCase):
         self.assertTrue(bad.exists())
 
     def test_start_grace_keeps_sends_pending_then_routes_them(self):
-        self.session_file(S_NEW)
+        self.paseo_agent(S_NEW, status="idle")
         with mock.patch.multiple(agents, GRACE_S=60):
             body = self.send()[1]
         self.assertEqual((body["route"], body["where"]), ("pending", "agents reconnecting"))
         self.assertEqual(self.paseo_calls(), [])
         agents.after_grace()  # the timer the server sets for the end of the grace
         until(lambda: self.record()["state"] == "started", what="the route after the grace")
-        self.assertEqual(self.record()["route"], "resuming")
+        self.assertEqual(self.record()["route"], "paseo")
 
-    def test_a_grace_send_with_no_route_after_the_grace_is_stored_as_none(self):
+    def test_a_grace_send_with_no_route_after_the_grace_is_stored_as_confirm(self):
+        self.session_file(S_NEW)  # a session file alone is not a route: nothing resumes it
         with mock.patch.multiple(agents, GRACE_S=60):
             self.assertEqual(self.send()[1]["route"], "pending")
         agents.after_grace()
         rec = self.record()
         self.assertEqual((rec["state"], rec["route"], rec["error"]),
-                         ("none", "none", "no agent holds this session; start a new one"))
+                         ("confirm", "confirm", "no live session holds this page"))
+        self.assertEqual(self.paseo_calls(), [])
         stored = json.loads((library.DATA / "sends" / "send-0001.json").read_text())
         self.assertNotIn("grace", stored)
 

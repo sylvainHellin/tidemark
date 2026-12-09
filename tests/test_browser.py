@@ -1369,7 +1369,8 @@ class Commands(Browser):
 
         def answer(route):
             posts.append(route.request.post_data)
-            route.fulfill(status=200, content_type="application/json", body='{"route": "none", "state": "none"}')
+            # a send waiting for a pi that is away offers Start a new agent on its line
+            route.fulfill(status=200, content_type="application/json", body='{"route": "pending", "state": "pending", "harness": "pi", "host": "mac", "where": ""}')
         self.send_page("commands-again", answer)
         self.page.evaluate("bn.review.setNotes('a note')")
         self.cmd("send")
@@ -1379,14 +1380,14 @@ class Commands(Browser):
         self.assertFalse(self.cmd("send.again", "when"), "the line is hidden and the panel closed: no Start button")
         self.cmd("send.again")
         self.page.wait_for_timeout(200)
-        self.assertEqual(len(posts), 1, "a hidden Start a new agent posts nothing")
+        self.assertEqual(len([p for p in posts if p]), 1, "a hidden Start a new agent posts nothing")
         self.page.keyboard.press(" ")
         self.page.keyboard.press("c")
         self.assertFalse(self.cmd("send.again", "when"), "the open panel has no Start button of its own")
 
     def test_the_send_line_and_a_toast_stack_without_covering_each_other(self):
         self.send_page("commands-stack", lambda route: route.fulfill(
-            status=200, content_type="application/json", body='{"route": "none", "state": "none"}'))
+            status=200, content_type="application/json", body='{"route": "pending", "state": "pending", "harness": "pi", "host": "mac", "where": ""}'))
         self.page.evaluate("bn.review.setNotes('a note')")
         self.page.evaluate("navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }")
         self.cmd("send")
@@ -1400,6 +1401,47 @@ class Commands(Browser):
             t = self.page.locator(".bn-toast:not(.bn-item-toast)").bounding_box()
             self.assertTrue(s["y"] + s["height"] <= t["y"] or t["y"] + t["height"] <= s["y"],
                             f"panel open: {panel}; send line {s}, toast {t}")
+
+    def test_no_live_session_asks_no_copies_and_yes_starts_a_new_agent(self):
+        posts = []
+
+        def answer(route):
+            if route.request.method != "POST":  # the polls of a send not final
+                return route.fulfill(status=200, content_type="application/json", body='{"sends": []}')
+            body = json.loads(route.request.post_data)
+            posts.append(body)
+            reply = {"route": "new", "state": "claimed", "harness": "amp", "where": "new agent"} if body.get("new") \
+                else {"route": "confirm", "state": None}
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(reply))
+        self.send_page("send-confirm", answer)
+        self.page.evaluate("bn.review.setNotes('a note')")
+        self.page.evaluate("navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }")
+        dlg = ".bn-modal [role=alertdialog]"
+        for width, close in ((1200, "Escape"), (390, "Enter")):  # desktop and phone; Esc and the default button say no
+            self.page.set_viewport_size({"width": width, "height": 800})
+            self.page.evaluate("window.copied = null")
+            self.cmd("send")
+            self.page.wait_for_selector(dlg, state="visible")
+            self.assertEqual(self.page.text_content(dlg + " h2"), "No live session holds this page")
+            self.assertEqual(self.page.evaluate("document.activeElement.textContent"), "No, copy the export",
+                             "No is the default button")
+            box = self.page.locator(dlg).bounding_box()
+            self.assertTrue(0 <= box["x"] and box["x"] + box["width"] <= width, f"the dialog fits {width} px: {box}")
+            self.page.keyboard.press(close)
+            self.page.wait_for_selector(".bn-modal", state="detached")
+            self.page.wait_for_function("window.copied")
+            self.assertIn("a note", self.page.evaluate("window.copied"))
+            self.assertEqual(self.page.text_content(".bn-send-st .txt"), "Export copied: paste it into your session")
+            self.assertTrue(all(not p.get("new") for p in posts), "No starts nothing")
+        self.page.set_viewport_size({"width": 1200, "height": 800})
+        self.page.evaluate("window.copied = null")
+        self.cmd("send")
+        self.page.click(dlg + " button:has-text('Start a new one')")
+        self.page.wait_for_function("document.querySelector('.bn-send-st .txt').textContent === 'Starting a new agent'")
+        self.assertEqual(len(posts), 4)
+        self.assertEqual(posts[-1]["new"], True)
+        self.assertIn("a note", posts[-1]["markdown"])
+        self.assertIsNone(self.page.evaluate("window.copied"), "Yes copies nothing")
 
     def test_filter_waits_for_a_query_and_a_dialog_covers_the_bar(self):
         self.revised("commands-filter")

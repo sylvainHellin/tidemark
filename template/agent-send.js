@@ -4,19 +4,22 @@
    whether the server can start a new agent. A page opened as a file never loads it, so it has no Send button.
      AgentSend.controller(hooks)  report.js, once the review layer is built; null when the page has nothing to send
                                   to (no AgentSend.page(), or no tidemark-session meta and no new agent).
-                                  hooks = {markdown(), exportable(), copy(text, done(ok)), sent(), change?(state)}:
-                                  the export, whether there is one, the clipboard copy and the mark Export uses.
+                                  hooks = {markdown(), exportable(), copy(text, done(ok)), sent(), change?(state),
+                                  confirm?(done(yes))}: the export, whether there is one, the clipboard copy, the
+                                  mark Export uses, and the dialog asking whether to start a new agent.
        .view({btn, line, again})  one place showing the send: the button, its status line and the second button
-                                  (Start a new agent or Resume anyway, its label set here); every view shows the
-                                  same state
+                                  (Start a new agent); every view shows the same state
        .send()                    POST /api/send {page, id, markdown}; answers at once with a route, then
                                   GET /api/sends?page= every POLL_MS while the send is not final, paused while the
                                   tab is hidden; the line says how long a send not final has waited
-       .startNew()                the same with new: true, offered when no agent holds the page's sessions and while
-                                  a send waits for a pi that is away
-       .resumeAnyway()            the same with force: true, offered when the server held a resume back (state
-                                  held: a pi without the extension may have the session open)
-       .again()                   what the second button offers now: startNew() or resumeAnyway()
+       .startNew()                the same with new: true, offered when no live session holds the page and while a
+                                  send waits for a pi that is away
+       .copyExport()              the export to the clipboard and the line saying so: the No of the confirmation
+       .again()                   what the second button offers now: startNew()
+   Confirmation: when the server answers confirm (no live session holds the page; it started nothing) and can start a
+   new agent, the page asks once per send, through hooks.confirm, "No live session holds this page. Start a new
+   one?": yes is startNew(), no (also Escape and the default button) is copyExport(), so the reader pastes the export
+   into the session they work in. Without the hook, the line and its Start a new agent button stay.
    The buttons are disabled while the post is out and while the send is claimed (an agent or the server took it and
    delivers it); while it is still pending, a click is a new send and the server cancels the pending one. The send id is made here: a retry after a lost answer (offline) reuses it, so the server
    stores one send; a click after a final state is a new send. The send in flight is kept in localStorage
@@ -52,26 +55,22 @@
     return ' for ' + Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '');
   }
   /* A send record (POST /api/send's answer, an entry of GET /api/sends) as one line: {text, state, final, offerNew,
-     offer}; state is the record's (none for a route none), offer the second button: 'new' (Start a new agent),
-     'force' (Resume anyway) or ''; a none on a page without session ids says the page records none. now: seconds. */
+     offer, confirm}; state is the record's (confirm for a route confirm), offer the second button: 'new' (Start a
+     new agent) or ''; confirm says no live session holds the page and nothing started. A confirm on a page without
+     session ids says the page records none. none and held, from records stored before the confirm route, read as
+     confirm. now: seconds. */
   function describe(r, now) {
     var st = r.state, route = r.route, canNew = !!(boot && boot.new);
     if (now == null) now = Date.now() / 1000;
-    if (st === 'none' || (route === 'none' && !st)) {
-      var none = sessions().length ? 'No agent has this session' : 'This page records no agent session';
-      return { text: canNew ? none : none + ': use Export', state: 'none', final: true, offerNew: canNew, offer: canNew ? 'new' : '' };
-    }
-    if (st === 'held') {
-      var term = String(r.terminal || '').replace(/^(Paseo agent [0-9a-fA-F]{8})-[0-9a-fA-F-]+$/, '$1');
-      return { text: 'A pi without Send to agent may hold this session in ' + (r.where || 'its folder') + (term ? ' (' + term + ')' : '') +
-        ': reload it, or resume anyway', state: st, final: true, offerNew: false, offer: 'force' };
+    if (st === 'confirm' || st === 'none' || st === 'held' || ((route === 'confirm' || route === 'none') && !st)) {
+      var none = sessions().length ? 'No live session holds this page' : 'This page records no agent session';
+      return { text: canNew ? none : none + ': use Export', state: 'confirm', final: true, offerNew: canNew, offer: canNew ? 'new' : '', confirm: true };
     }
     if (st === 'failed' || route === 'failed') return { text: 'Failed: ' + (r.error || 'no reason given'), state: 'failed', final: true, offerNew: false, offer: '' };
     if (st === 'started') return { text: 'Sent', state: st, final: true, offerNew: false, offer: '' };
     if (st === 'cancelled') return { text: 'Replaced by a newer send', state: st, final: true, offerNew: false, offer: '' };
     var text = route === 'live' ? 'Queued in ' + where(r)
       : route === 'pending' ? 'Waiting for ' + where(r)
-      : route === 'resuming' ? 'Resuming in Paseo pages'
       : route === 'paseo' ? 'Sending to ' + where(r)
       : route === 'new' ? 'Starting a new agent'
       : 'Sending';
@@ -95,7 +94,7 @@
     function busy() { return !!cur && (cur.phase === 'posting' || (cur.phase === 'waiting' && cur.state === 'claimed')); }
     function save() {
       try {
-        if (cur && cur.phase !== 'final') localStorage.setItem(KEY, JSON.stringify({ id: cur.id, isNew: cur.isNew, force: cur.force, phase: cur.phase }));
+        if (cur && cur.phase !== 'final') localStorage.setItem(KEY, JSON.stringify({ id: cur.id, isNew: cur.isNew, phase: cur.phase }));
         else localStorage.removeItem(KEY);
       } catch (e) {}
     }
@@ -109,7 +108,7 @@
         if (v.again) {
           v.again.hidden = !offer;
           v.again.disabled = b;
-          if (offer) v.again.textContent = offer === 'force' ? 'Resume anyway' : 'Start a new agent';
+          if (offer) v.again.textContent = 'Start a new agent';
         }
       });
       if (h.change) h.change({ text: text, busy: b, final: !!cur && cur.phase === 'final', offerNew: !!offer, offer: offer });
@@ -127,6 +126,27 @@
       misses = 0;
       set(d.final ? 'final' : 'waiting', d.text, d.offer, d.state);
       if (!d.final) schedule(POLL_MS);
+      else if (d.confirm) ask();
+    }
+    /* No live session holds the page: ask once for this send whether to start a new agent; no copies the export. */
+    function ask() {
+      if (!h.confirm || !boot.new || !cur || cur.asked) return;
+      cur.asked = true;
+      var id = cur.id;
+      h.confirm(function (yes) {
+        if (!cur || cur.id !== id || busy()) return; // another send since
+        if (yes) startNew();
+        else copyExport();
+      });
+    }
+    function copyExport() {
+      if (busy() || !h.exportable()) return;
+      var md = h.markdown();
+      if (!cur) cur = { id: null, isNew: false, phase: 'final' };
+      h.copy(md, function (ok) {
+        if (ok) h.sent();
+        set('final', ok ? 'Export copied: paste it into your session' : 'Copy blocked: use Download .md', '');
+      });
     }
     function schedule(ms) {
       if (timer) clearTimeout(timer);
@@ -155,19 +175,18 @@
         set('offline', ok ? 'Offline: export copied' : 'Offline: copy blocked, use Download .md');
       });
     }
-    function post(id, isNew, force) {
-      cur = { id: id, isNew: !!isNew, force: !!force, phase: 'posting' };
+    function post(id, isNew) {
+      cur = { id: id, isNew: !!isNew, phase: 'posting' };
       misses = 0;
       set('posting', isNew ? 'Starting a new agent' : 'Sending');
       var md = h.markdown(), body = { page: pg, id: id, markdown: md };
       if (isNew) body['new'] = true;
-      if (force) body.force = true;
       fetch(api + 'send', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         .then(function (r) {
           return r.json().catch(function () { return {}; }).then(function (j) {
             if (!cur || cur.id !== id) return;
             if (r.ok) {
-              if (j.route !== 'none' && j.state !== 'failed' && j.state !== 'none' && j.state !== 'held') h.sent();
+              if (j.route !== 'confirm' && j.state !== 'failed' && j.state !== 'confirm') h.sent();
               return apply(j);
             }
             if (r.status === 409 && !(j && j.urls)) { set('waiting', 'Sending'); return schedule(POLL_MS); } // being routed
@@ -182,17 +201,13 @@
         return set('final', 'Nothing to send yet');
       }
       var retry = cur && cur.id && (cur.phase === 'offline' || cur.phase === 'retry');
-      post(retry ? cur.id : newId(), retry ? cur.isNew : false, retry ? cur.force : false);
+      post(retry ? cur.id : newId(), retry ? cur.isNew : false);
     }
     function startNew() {
       if (busy() || !boot.new) return;
       post(newId(), true);
     }
-    function resumeAnyway() {
-      if (busy() || !h.exportable()) return;
-      post(newId(), false, true);
-    }
-    function again() { return offer === 'force' ? resumeAnyway() : startNew(); }
+    function again() { return startNew(); }
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'hidden') { if (timer) clearTimeout(timer); timer = null; }
       else if (cur && cur.phase === 'waiting' && !timer) poll();
@@ -201,7 +216,7 @@
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
     if (saved && typeof saved.id === 'string') {
-      cur = { id: saved.id, isNew: !!saved.isNew, force: !!saved.force, phase: saved.phase };
+      cur = { id: saved.id, isNew: !!saved.isNew, phase: saved.phase };
       if (saved.phase === 'posting' || saved.phase === 'waiting') {
         cur.phase = 'waiting';
         text = 'Checking';
@@ -212,7 +227,7 @@
       view: function (v) { views.push(v); render(); },
       send: send,
       startNew: startNew,
-      resumeAnyway: resumeAnyway,
+      copyExport: copyExport,
       again: again,
       state: function () { return { id: cur && cur.id, phase: cur ? cur.phase : 'idle', text: text, busy: busy(), offerNew: !!offer, offer: offer }; }
     };

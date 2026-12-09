@@ -1,5 +1,6 @@
 // template/agent-send.js in a fake browser: when the Send to agent button shows, what it posts, the status line
-// it keeps from the server's answers, Start a new agent and the offline fallback.
+// it keeps from the server's answers, Start a new agent, the confirmation when no live session holds the page and the
+// offline fallback.
 //     node --test tests/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -9,7 +10,7 @@ import vm from 'node:vm'
 const SRC = readFileSync(new URL('../template/agent-send.js', import.meta.url), 'utf8')
 const PAGE = 'r0123456789abcdef'
 
-function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001' } = {}) {
+function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = false } = {}) {
   const store = new Map()
   const listeners = {}
   const calls = []
@@ -43,12 +44,14 @@ function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001' } = {}) {
   vm.runInContext(SRC, win)
   const copied = []
   let sentMarks = 0
+  const asks = [] // the confirmation dialogs report.js would open: each is its done(yes)
   const hooks = {
     markdown: () => '# Comments on Page\n\n## Comment 1\n\nfix it\n',
     exportable: () => true,
     copy: (text, done) => { copied.push(text); done(true) },
     sent: () => { sentMarks++ },
   }
+  if (ask) hooks.confirm = (done) => { asks.push(done) }
   const view = () => ({
     btn: { disabled: false, hidden: true },
     line: { textContent: '', hidden: true },
@@ -56,7 +59,7 @@ function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001' } = {}) {
   })
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)) }
   return {
-    win, calls, answers, copied, store, view, settle, listeners,
+    win, calls, answers, copied, store, view, settle, listeners, asks,
     sentMarks: () => sentMarks,
     controller: () => win.AgentSend.controller(hooks),
     // run the timers due now (the 3 s poll), as the browser would after the delay
@@ -161,25 +164,33 @@ test('each route and state reads as one plain line', async () => {
   assert.equal(d(rec({ route: 'pending', harness: 'pi', where: '', host: 'sylvain-mac' })).text, 'Waiting for pi on sylvain-mac')
   assert.equal(d(rec({ route: 'live', harness: 'amp', where: '', host: 'homeserver' })).text, 'Queued in Amp on homeserver')
   assert.equal(d(rec({ route: 'pending', harness: '', where: 'agents reconnecting', host: '' })).text, 'Waiting for agents to reconnect')
-  assert.equal(d(rec({ route: 'resuming', state: 'claimed', harness: '', where: 'Paseo pages' })).text, 'Resuming in Paseo pages')
   assert.equal(d(rec({ route: 'paseo', state: 'claimed', harness: 'paseo', where: 'aaaaaaaa-0000-4000-8000-000000000001' })).text, 'Sending to Paseo agent aaaaaaaa')
   assert.equal(d(rec({ route: 'new', state: 'claimed', harness: 'paseo', where: 'new agent' })).text, 'Starting a new agent')
   assert.equal(d(rec({ route: 'failed', state: 'failed', error: 'working folder removed' })).text, 'Failed: working folder removed')
   assert.equal(d(rec({ state: 'cancelled' })).text, 'Replaced by a newer send')
   assert.equal(d(rec({ state: 'started' })).final, true)
   assert.equal(d(rec({ state: 'pending' })).final, false)
+  const confirm = d(rec({ state: null, route: 'confirm', where: '', harness: '' }))
+  assert.equal(confirm.text, 'No live session holds this page')
+  assert.equal(confirm.final, true)
+  assert.equal(confirm.confirm, true)
+  // none and held, stored before the confirm route, read as confirm
+  assert.equal(d(rec({ state: 'none', route: 'none' })).text, 'No live session holds this page')
+  assert.equal(d(rec({ state: 'held', route: 'held', where: '/w' })).text, 'No live session holds this page')
+  assert.equal(d(rec({ state: 'held', route: 'held' })).offer, 'new')
 })
 
-test('none: Start a new agent posts a new send with new: true', async () => {
+test('confirm without the dialog hook: Start a new agent posts a new send with new: true', async () => {
   const b = browser()
   b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
   const c = b.controller()
   const v = b.view()
   c.view(v)
-  b.answers.post.push({ status: 200, body: rec({ state: null, route: 'none', where: '', harness: '' }) })
+  b.answers.post.push({ status: 200, body: rec({ state: null, route: 'confirm', where: '', harness: '' }) })
   c.send()
   await b.settle()
-  assert.equal(v.line.textContent, 'No agent has this session')
+  assert.equal(v.line.textContent, 'No live session holds this page')
+  assert.equal(b.sentMarks(), 0) // nothing went out
   assert.equal(v.again.hidden, false)
   assert.equal(v.btn.disabled, false)
   assert.equal(b.pending(), 0)
@@ -194,7 +205,7 @@ test('none: Start a new agent posts a new send with new: true', async () => {
   assert.equal(v.btn.disabled, true) // the new agent's send is claimed
 })
 
-test('none stored after the server start grace offers Start a new agent too; without one it points to Export', async () => {
+test('confirm stored after the server start grace offers Start a new agent too; without one it points to Export', async () => {
   const b = browser()
   b.win.AgentSend.page({ api: '/api/', page: PAGE, new: false })
   const c = b.controller()
@@ -204,20 +215,20 @@ test('none stored after the server start grace offers Start a new agent too; wit
   c.send()
   await b.settle()
   const id = b.calls[0].body.id
-  b.answers.get.push({ status: 200, body: { sends: [rec({ id, state: 'none', route: 'none' })] } })
+  b.answers.get.push({ status: 200, body: { sends: [rec({ id, state: 'confirm', route: 'confirm' })] } })
   await b.tick()
-  assert.equal(v.line.textContent, 'No agent has this session: use Export')
+  assert.equal(v.line.textContent, 'No live session holds this page: use Export')
   assert.equal(v.again.hidden, true) // the server cannot start one
 })
 
-test('none on a page without a session line says the page records no agent session and still offers Start a new agent', async () => {
+test('confirm on a page without a session line says the page records no agent session and still offers Start a new agent', async () => {
   for (const sessions of [null, '  ']) { // no tidemark-session meta, or an empty one
     const b = browser({ sessions })
     b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
     const c = b.controller()
     const v = b.view()
     c.view(v)
-    b.answers.post.push({ status: 200, body: rec({ state: null, route: 'none', where: '', harness: '' }) })
+    b.answers.post.push({ status: 200, body: rec({ state: null, route: 'confirm', where: '', harness: '' }) })
     c.send()
     await b.settle()
     assert.equal(v.line.textContent, 'This page records no agent session')
@@ -226,11 +237,11 @@ test('none on a page without a session line says the page records no agent sessi
   }
 })
 
-test('describe: none on a page without a session line points to Export when no new agent can start', () => {
+test('describe: confirm on a page without a session line points to Export when no new agent can start', () => {
   for (const sessions of [null, '  ']) {
     const b = browser({ sessions })
     b.win.AgentSend.page({ api: '/api/', page: PAGE, new: false })
-    const d = b.win.AgentSend.describe(rec({ state: 'none', route: 'none' }))
+    const d = b.win.AgentSend.describe(rec({ state: 'confirm', route: 'confirm' }))
     assert.equal(d.text, 'This page records no agent session: use Export')
     assert.equal(d.offer, '')
   }
@@ -413,31 +424,89 @@ test('the line says how long a send has waited', () => {
   assert.equal(d(rec({ state: 'started', created: now - 600 }), now).text, 'Sent') // final: no time
 })
 
-test('held: the line names the folder and Resume anyway posts again with force', async () => {
-  const b = browser()
+test('confirm: the page asks once; No copies the export and says so, without another request', async () => {
+  const b = browser({ ask: true })
   b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
   const c = b.controller()
   const v = b.view()
   c.view(v)
-  b.answers.post.push({ status: 200, body: rec({ state: 'held', route: 'held', where: '/home/s/work', terminal: 'herdr t4w', harness: 'paseo' }) })
+  b.answers.post.push({ status: 200, body: rec({ state: null, route: 'confirm', where: '', harness: '' }) })
   c.send()
   await b.settle()
-  assert.equal(v.line.textContent, 'A pi without Send to agent may hold this session in /home/s/work (herdr t4w): reload it, or resume anyway')
-  assert.equal(b.sentMarks(), 0) // nothing went out
+  assert.equal(b.asks.length, 1) // the dialog opened once
+  assert.equal(b.sentMarks(), 0) // nothing went out yet
   assert.equal(b.pending(), 0) // final: no polling
-  assert.equal(v.again.hidden, false)
-  assert.equal(v.again.textContent, 'Resume anyway')
   assert.equal(v.btn.disabled, false)
-  const first = b.calls[0].body.id
-  b.answers.post.push({ status: 200, body: rec({ state: 'claimed', route: 'resuming', harness: 'paseo', where: 'Paseo pages' }) })
-  c.again()
+  b.asks[0](false) // No, also Escape and the default button
   await b.settle()
-  const forced = b.calls[1].body
-  assert.equal(forced.force, true)
-  assert.equal(forced.new, undefined)
-  assert.notEqual(forced.id, first)
-  assert.equal(v.line.textContent, 'Resuming in Paseo pages')
+  assert.deepEqual(b.copied, ['# Comments on Page\n\n## Comment 1\n\nfix it\n'])
+  assert.equal(b.sentMarks(), 1) // copied: the page records what went out, as Export does
+  assert.equal(v.line.textContent, 'Export copied: paste it into your session')
   assert.equal(v.again.hidden, true)
-  assert.equal(b.win.AgentSend.describe(rec({ state: 'held', route: 'held', where: '/w', terminal: 'Paseo agent aaaaaaaa-0000-4000-8000-000000000001' })).text,
-    'A pi without Send to agent may hold this session in /w (Paseo agent aaaaaaaa): reload it, or resume anyway')
+  assert.equal(b.calls.length, 1) // No posts nothing
+  assert.equal(b.asks.length, 1)
+})
+
+test('confirm: Yes starts a new agent through the new-agent route', async () => {
+  const b = browser({ ask: true })
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const c = b.controller()
+  const v = b.view()
+  c.view(v)
+  b.answers.post.push({ status: 200, body: rec({ state: null, route: 'confirm', where: '', harness: '' }) })
+  c.send()
+  await b.settle()
+  const first = b.calls[0].body.id
+  b.answers.post.push({ status: 200, body: rec({ state: 'claimed', route: 'new', harness: 'amp', where: 'new agent' }) })
+  b.asks[0](true)
+  await b.settle()
+  const yes = b.calls[1]
+  assert.equal(yes.url, '/api/send')
+  assert.equal(yes.body.new, true)
+  assert.notEqual(yes.body.id, first)
+  assert.equal(yes.body.markdown, '# Comments on Page\n\n## Comment 1\n\nfix it\n')
+  assert.deepEqual(b.copied, [])
+  assert.equal(v.line.textContent, 'Starting a new agent')
+  assert.equal(b.asks.length, 1)
+})
+
+test('confirm: a confirm found by a poll asks too; no dialog when the server cannot start an agent', async () => {
+  const b = browser({ ask: true })
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const c = b.controller()
+  c.view(b.view())
+  b.answers.post.push({ status: 200, body: rec({ route: 'pending', harness: '', where: 'agents reconnecting', host: '' }) })
+  c.send()
+  await b.settle()
+  assert.equal(b.asks.length, 0)
+  const id = b.calls[0].body.id
+  b.answers.get.push({ status: 200, body: { sends: [rec({ id, state: 'confirm', route: 'confirm' })] } })
+  await b.tick()
+  assert.equal(b.asks.length, 1)
+  const old = browser({ ask: true })
+  old.win.AgentSend.page({ api: '/api/', page: PAGE, new: false })
+  const o = old.controller()
+  const v = old.view()
+  o.view(v)
+  old.answers.post.push({ status: 200, body: rec({ state: null, route: 'confirm', where: '', harness: '' }) })
+  o.send()
+  await old.settle()
+  assert.equal(old.asks.length, 0)
+  assert.equal(v.line.textContent, 'No live session holds this page: use Export')
+})
+
+test('a confirm answer for a send already replaced does nothing', async () => {
+  const b = browser({ ask: true })
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const c = b.controller()
+  c.view(b.view())
+  b.answers.post.push({ status: 200, body: rec({ state: null, route: 'confirm', where: '', harness: '' }) })
+  c.send()
+  await b.settle()
+  b.answers.post.push({ status: 200, body: rec({ state: 'started' }) })
+  c.send()
+  await b.settle()
+  b.asks[0](false)
+  await b.settle()
+  assert.deepEqual(b.copied, [])
 })

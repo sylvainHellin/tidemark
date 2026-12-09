@@ -52,7 +52,7 @@
   GET/POST /api/lessons/<slug>/review  answers, comments, notes of a lesson, shared by the web library and the phone
                                  (POST "at" as for /api/reviews)
   POST /api/send                 {"page": <id>, "id": <send id>, "markdown": <export>, "new"?: true}: Send to agent;
-                                 answers at once with the route (live, pending, paseo, resuming, failed, none, new)
+                                 answers at once with the route (live, pending, paseo, failed, confirm, new)
   GET  /api/sends?page=<id>      the page's sends, newest first; GET /api/sends/<id>/markdown: a send's export
   GET  /api/rounds?page=<id>     the page's rounds, newest first (rounds.py: a copy of the page file and the export at
                                  each Send to agent); GET /api/rounds/<id>/<n>: round n's page file as it was,

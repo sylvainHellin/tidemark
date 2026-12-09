@@ -3646,8 +3646,8 @@
     command({ id: 'close', name: 'Close', keys: ['Esc'], local: true, order: 110, when: escapable,
               help: 'Leave pick or highlight mode, the search, a comment box or the panel; close the outline, a figure, a change note or the More menu',
               run: function () { press('Escape'); } });
-    /* Send sits in the More menu, offered while not busy; Start a new agent (or Resume anyway) only while the
-       status line under the bar shows its button. */
+    /* Send sits in the More menu, offered while not busy; Start a new agent only while the status line under the bar
+       shows its button. */
     function sendState() { return sender ? sender.state() : null; }
     function canSend() { var s = sendState(); return !!s && !s.busy; }
     function canAgain() { var s = sendState(); return !!s && !s.busy && !!s.offer && shown(sendBoxNew); }
@@ -3655,7 +3655,7 @@
               help: 'Send comments, answers and notes to the agent session that wrote this page',
               run: function () { sendGone = null; sender.send(); } });
     command({ id: 'send.again', leader: 'a', name: 'Start a new agent', when: canAgain,
-              help: 'Start a new agent, or resume anyway when the server held a resume back',
+              help: 'Start a new agent for this page when no live session holds it',
               run: function () { sendGone = null; sender.again(); } });
     command({ id: 'download', leader: 'w', name: 'Download Markdown', help: 'Download comments, answers and notes as a Markdown file',
               run: function () { downloadMd(); } });
@@ -3990,15 +3990,26 @@
       exportable: function () { return !!exportable(); },
       copy: copyText,
       sent: markSent,
-      change: sendChanged
+      change: sendChanged,
+      confirm: sendConfirm
     }) : null;
+    /* No live session holds the page and the server started nothing: start a new agent, or copy the export to paste
+       into the session the reader works in. No is the default button, and Esc or a backdrop click answer no too. */
+    function sendConfirm(done) {
+      dialog({
+        title: 'No live session holds this page', role: 'alertdialog', cancel: false,
+        body: ['Start a new one? No copies the export, to paste into the session you work in.'],
+        buttons: [{ label: 'No, copy the export', value: false, focus: true }, { label: 'Start a new one', value: true, cls: 'solid' }],
+        onClose: function (yes) { sendGone = null; done(!!yes); }
+      });
+    }
     var sendBox = null, sendBoxText = null, sendBoxNew = null, sendGone = null, sendHide = 0;
     function sendChanged(s) {
       if (!sendBox) return;
       if (s.text !== sendGone) sendGone = null;
       sendBox.hidden = !s.text || sendGone === s.text;
       clearTimeout(sendHide);
-      if (s.final && !s.offerNew && /^(Sent|Replaced)/.test(s.text)) {
+      if (s.final && !s.offerNew && /^(Sent|Replaced|Export copied)/.test(s.text)) {
         var t = s.text;
         sendHide = setTimeout(function () { if (sendBoxText.textContent === t) { sendGone = t; sendBox.hidden = true; } }, 8000);
       }
@@ -4020,7 +4031,6 @@
       notices.insertBefore(sendBox, toast);
       sender.view({ btn: $('bn-send'), line: sendBoxText, again: sendBoxNew });
       $('bn-send').addEventListener('click', function () { sendGone = null; sender.send(); });
-      // Start a new agent, or Resume anyway when the server held a resume back: agent-send.js sets the label
       sendBoxNew.addEventListener('click', function () { sendGone = null; sender.again(); });
     }
     function download() {

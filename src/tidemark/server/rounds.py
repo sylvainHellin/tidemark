@@ -1,6 +1,6 @@
 """Round history: what each Send to agent sent, kept under the page's id in the data folder.
 
-At each send the route takes (a live session, a resumed or new agent), the server copies the page file's exact bytes
+At each send the route takes (a live session, a Paseo agent or a new agent), the server copies the page file's exact bytes
 and the export it sent. One page's rounds stay together, under the same id as its review and its sends
 (reports.review_id of its key):
 

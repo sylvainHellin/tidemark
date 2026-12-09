@@ -21,6 +21,17 @@ Rejected: a fixed bar with the change arrows (it overflows on the iPad and holds
 Source: chat with Sylvain, 2026-12-09.
 Status: accepted
 
+## 2026-12-09 - Send to agent never resumes a session no live agent holds; the page asks whether to start a new one, and No copies the export
+Why: a send from a page whose pi session (01a1f9ea, of 20 November) no live agent held was resumed in Paseo, which then worked the export in parallel with the Amp thread Sylvain was using and collided with it on the same repo; a session with no live holder may well live on in another agent the server cannot see.
+Rule: the server delivers only to a live holder: a registered pi with the extension, an Amp thread's listener, or an idle Paseo agent holding the session, with the pending, start-grace and busy-Paseo waits as before; otherwise it answers `confirm`, stores nothing and starts or imports nothing.
+Rule: a send that waited and found no holder after the start grace, or a Paseo agent busy for 30 minutes, ends as `confirm` too.
+Rule: on `confirm` the page asks once per send, "No live session holds this page. Start a new one?"; No is the default, chosen also by Enter, Esc and a click on the backdrop, and copies the export to the clipboard with a short notice; Yes posts the export with `"new": true`, which starts an agent of `[harness] new_agent`, an Amp thread by default.
+Rule: the `held` case (a pi without the extension may have the session open) folds into `confirm`, since nothing resumes on its own any more and such a pi is the session the copy serves; records stored before this entry as `none` or `held` read as `confirm`.
+Rejected: resuming with the held and fresh-file guards (they cannot see an agent in another harness or on another machine); a Resume anyway button (it brings back the same collision by one click); Yes as the default (the expected answer is No, to paste into the session already open).
+Supersedes: the resume rule of the 2026-11-22 entry.
+Source: Sylvain's request in chat, 2026-12-09.
+Status: accepted
+
 ## 2026-12-09 - The panel holds only questions and comments; general notes open in a centred dialog; commands live in the More menu
 Why: on the iPad, a swipe over the panel's head, notes or buttons scrolled the page behind it, and the panel mixed reading the answers with export and agent commands.
 Rule: the whole panel is one scroll container with its title row sticky at the top; it contains its own scrolling, also when its lists are shorter than the panel, and a gesture outside it still scrolls the page.

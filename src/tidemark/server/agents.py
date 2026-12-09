@@ -17,18 +17,16 @@ repeat is the same send) and the export beside it as <id>.md, then picks a route
             closed and seen in the last REMOTE_TTL_S), a Paseo agent holding the session is running, or the server
             started less than GRACE_S ago; the send waits for that session's stream and is pushed when it connects.
             One waiting on a running Paseo agent is also checked every PASEO_RECHECK_S: once the agent is idle the
-            server sends it itself (route paseo); after PASEO_WAIT_S of a busy agent it is stored as none
+            server sends it itself (route paseo); after PASEO_WAIT_S of a busy agent it is stored as confirm
   paseo     an idle Paseo agent holds the session: the server claims the send and runs `send` ([harness.paseo])
-  resuming  a pi session file on this machine (one match, header cwd present, untouched for FRESH_S): the server
-            claims it, imports the session into Paseo with --cwd pages_dir, then sends
-  held      the session file could be resumed, but a pi without the extension may hold it (_holders reads /proc):
-            stored with where = that pi's folder; the app offers Resume anyway, POST /api/send {..., "force": true},
-            which skips this check only
-  failed    the session file was written in the last FRESH_S (forced or not), or its working folder is gone
-  none      none of these: the app offers a new agent, POST /api/send {..., "new": true}, which runs the `new` command
-            of [harness] new_agent in the page's folder and adds the new agent's session to the page: an Amp thread
-            (the default; its id as soon as `amp --execute --stream-json` prints it, the command then runs on to the
-            end of the turn) or a Paseo agent (its pi session id once Paseo stores it)
+  confirm   none of these: nothing live holds any of the page's sessions (or the page names none). The server
+            starts nothing and never resumes or imports a session on its own (a send kept pending and then left
+            without a route is stored as confirm, others are not stored); the page asks the
+            reader "No live session holds this page. Start a new one?": No copies the export to the clipboard, Yes
+            posts POST /api/send {..., "new": true} (route new)
+  new       runs the `new` command of [harness] new_agent in the page's folder and adds the new agent's session to
+            the page: an Amp thread (the default; its id as soon as `amp --execute --stream-json` prints it, the
+            command then runs on to the end of the turn) or a Paseo agent (its pi session id once Paseo stores it)
 POST /api/agents/release/<id> hands a claimed send that did not start back (pending, pushed again); a new
 registration of the session takes back its claimed sends that never started when their claimer is gone: a dead pid on
 this host, or for a claimer on another host a registration from that host with another pid. GET /api/sends?page=<id> lists
@@ -70,15 +68,14 @@ HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,253}$")
 HARNESSES = ("paseo", "herdr", "pi", "amp")
 HEARTBEAT_S = 20.0
 GRACE_S = 60.0  # after a start, the agents get this long to reconnect before a send falls back
-FRESH_S = 120.0  # a session file written this recently may be open in a pi without the extension
 REMOTE_TTL_S = 24 * 3600.0  # another host's registration not closed cleanly counts as gone after a day unseen
 PASEO_RECHECK_S = 30.0  # how often a send waiting on a running Paseo agent checks whether it is idle
-PASEO_WAIT_S = 30 * 60.0  # how long it waits for that agent before it is stored as none
+PASEO_WAIT_S = 30 * 60.0  # how long it waits for that agent before it is stored as confirm
 MD_LIMIT = 600_000
 COMMAND_S = 120  # one Paseo command
 INSPECT_S = 5  # `paseo inspect`, run inside POST /api/send: past this, Paseo's stored status answers
 SESSION_WAIT_S = 30  # how long a new agent gets to name its session
-SERVER_ROUTES = ("paseo", "resuming", "new")  # sends the server claims itself
+SERVER_ROUTES = ("paseo", "resuming", "new")  # sends the server claims itself; resuming: records from before 2026-12-09
 # set in an agent's shell, they would pull new agents into it
 DROP_ENV = ("PASEO_AGENT_ID", "PASEO_AGENT_CWD", "AMP_CURRENT_THREAD_ID")
 
@@ -91,7 +88,6 @@ AMP_COMMANDS: dict[str, list[str]] = default_amp()  # [harness.amp]
 NEW_AGENT = "amp"  # [harness] new_agent: the harness Start a new agent starts
 STARTED = time.time()
 HOST = socket.gethostname()
-PROC = Path("/proc")
 
 _lock = threading.RLock()
 _generation = 0  # bumped by configure(): a background watcher of an older configuration stops
@@ -555,7 +551,6 @@ def send(body) -> dict:
     if len(md.encode("utf-8")) > MD_LIMIT:
         raise SendError(f"the export is larger than {MD_LIMIT // 1000} kB")
     new = body.get("new") is True
-    force = body.get("force") is True
     with _lock:
         known = _load(send_id)
         if known is not None:
@@ -564,14 +559,14 @@ def send(body) -> dict:
             raise LookupError(f"send {send_id} is being routed: ask again for its state")
         _inflight.add(send_id)
     try:
-        return _send(rid, send_id, md, new, force)
+        return _send(rid, send_id, md, new)
     finally:
         with _lock:
             _inflight.discard(send_id)
             _snapshots.pop(send_id, None)
 
 
-def _send(rid: str, send_id: str, md: str, new: bool, force: bool = False) -> dict:
+def _send(rid: str, send_id: str, md: str, new: bool) -> dict:
     item = library.get_item(rid)
     if item is None:
         raise KeyError(rid)
@@ -591,8 +586,6 @@ def _send(rid: str, send_id: str, md: str, new: bool, force: bool = False) -> di
             _snapshots[send_id] = (file.read_bytes(), time.time())
         except OSError:
             pass
-    if force:
-        rec["force"] = True  # Resume anyway: a pi without the extension in the session's folder does not hold it back
     if new:
         return _route_new(rec, item, md)
     return _route(rec, md)
@@ -618,7 +611,7 @@ def _route(rec: dict, md: str | None = None) -> dict:
     """Pick the route of a pending send (md: its export, when it is new) and act on it; the summary answers."""
     sessions = rec["sessions"]
     if not sessions:
-        return {**summary(rec), "route": "none", "state": None}
+        return {**summary(rec), "route": "confirm", "state": None}
     with _lock:
         for s in sessions:
             lst = _live.get(s)
@@ -651,11 +644,8 @@ def _route(rec: dict, md: str | None = None) -> dict:
             return out
         rec.update(route="paseo")
         return _server_claim(rec, md, lambda r: _run_send(r, agent["id"]))
-    for s in sessions:
-        files = _session_files(s)
-        if files:
-            return _resume(rec, md, s, files)
-    return {**summary(rec), "route": "none", "state": None}
+    # nothing live holds a session: never resumed or imported here, the page asks the reader (route confirm)
+    return {**summary(rec), "route": "confirm", "state": None}
 
 
 def _keep(rec: dict, md: str | None) -> dict:
@@ -665,11 +655,6 @@ def _keep(rec: dict, md: str | None) -> dict:
         else:
             _save(rec)
     return summary(rec)
-
-
-def _fail(rec: dict, md: str | None, error: str) -> dict:
-    rec.update(state="failed", route="failed", error=error)
-    return _keep(rec, md)
 
 
 def _server_claimer() -> dict:
@@ -705,7 +690,7 @@ def _deliver(send_id: str, work) -> None:
     _mark_sent(rec, rec["started_at"])
 
 
-NO_AGENT = "no agent holds this session; start a new one"
+NO_AGENT = "no live session holds this page"
 
 
 def _waits_for_grace(rec: dict) -> bool:
@@ -714,8 +699,8 @@ def _waits_for_grace(rec: dict) -> bool:
 
 def after_grace() -> None:
     """The start grace is over: route each send that still waits for it, as it is on disk now (a pi may have taken
-    it, or a newer send replaced it, since the listing). One that finds no route is stored as none, so the app
-    offers a new agent instead of showing it pending."""
+    it, or a newer send replaced it, since the listing). One that finds no route is stored as confirm, so the
+    page asks the reader instead of showing it pending."""
     with _lock:
         waiting = [r["id"] for r in _records() if _waits_for_grace(r)]
     for send_id in waiting:
@@ -733,11 +718,11 @@ def after_grace() -> None:
             out = {"route": "failed", "state": None, "error": str(e)[:2000]}
         if out.get("state") is not None:
             continue  # routed and stored
-        with _lock:  # none, or an error before anything stored it: never left pending
+        with _lock:  # confirm, or an error before anything stored it: never left pending
             cur = _load(send_id)
             if cur is not None and cur.get("state") == "pending" and cur.get("session") is None:
-                if out["route"] == "none":
-                    cur.update(state="none", route="none", error=NO_AGENT)
+                if out["route"] == "confirm":
+                    cur.update(state="confirm", route="confirm", error=NO_AGENT)
                 else:
                     cur.update(state="failed", route="failed", error=out["error"])
                 _save(cur)
@@ -761,7 +746,7 @@ def _paseo_watch(send_id: str, gen: int) -> None:
     ever claim it. Every PASEO_RECHECK_S, while the send still waits and no stream holds its session: once the agent
     is not running the server claims the send and runs `send` (paseo send --no-wait), as for an idle agent; `send`
     to a running agent would abort its turn (Paseo has no follow-up queue), so it is never sent while running.
-    PASEO_WAIT_S after the send was made, a still busy agent leaves it as none. A live stream of the session takes
+    PASEO_WAIT_S after the send was made, a still busy agent leaves it as confirm. A live stream of the session takes
     over: it was pushed the send when it connected and claims it itself."""
     while True:
         time.sleep(PASEO_RECHECK_S)
@@ -786,7 +771,7 @@ def _paseo_watch(send_id: str, gen: int) -> None:
                 _save(rec)
             elif agent is None or time.time() - float(rec.get("created") or 0) >= PASEO_WAIT_S:
                 error = NO_AGENT if agent is None else PASEO_BUSY.format(max(1, round(PASEO_WAIT_S / 60)))
-                rec.update(state="none", route="none", error=error)
+                rec.update(state="confirm", route="confirm", error=error)
                 _save(rec)
                 return
             else:
@@ -829,115 +814,6 @@ def _paseo_status(agent: dict) -> str:
         if stored and stored.get("lastStatus"):
             return str(stored["lastStatus"]).lower()
     return str(agent.get("lastStatus") or "").lower()
-
-
-def _session_files(session: str) -> list[Path]:
-    return sorted((Path.home() / ".pi" / "agent" / "sessions").glob(f"*/*_{session}.jsonl"))
-
-
-def _pi_processes() -> list[dict]:
-    """The pi processes running on this host as /proc shows them: [{pid, args, cwd, terminal}].
-
-    How a pi shows in /proc (checked on the home server, pi-coding-agent run by node): pi sets process.title to
-    "pi", so /proc/<pid>/comm reads "pi" and /proc/<pid>/cmdline is "pi" padded with NULs: the original arguments
-    (a --session <file>, say) are gone. A process counts as a pi when its comm is "pi", or when its command line
-    still names pi-coding-agent (one caught before it renamed itself, or started some other way); /proc/<pid>/exe
-    is node either way and is not needed. Its working folder is the /proc/<pid>/cwd link, readable only for this
-    user's processes, which are the only ones that can write this user's session files. The terminal comes from
-    the environment it was started with: HC_TERMINAL_ID (herdr) or PASEO_AGENT_ID (a Paseo agent). pi holds no
-    file descriptor on its session file (it appends and closes), so an open file cannot be looked for."""
-    out = []
-    try:
-        entries = list(PROC.iterdir())
-    except OSError:
-        return out
-    for d in entries:
-        if not d.name.isdigit() or int(d.name) == os.getpid():
-            continue
-        try:
-            comm = (d / "comm").read_text(errors="replace").strip()
-            args = [a.decode(errors="replace") for a in (d / "cmdline").read_bytes().split(b"\0") if a]
-        except OSError:
-            continue
-        if comm != "pi" and not any("pi-coding-agent" in a for a in args):
-            continue
-        try:
-            cwd = os.path.realpath(d / "cwd", strict=True)
-        except OSError:
-            continue  # another user's process, or one that exited meanwhile
-        terminal = ""
-        try:
-            env = dict(e.split("=", 1) for e in (d / "environ").read_bytes().decode(errors="replace").split("\0")
-                       if "=" in e)
-        except OSError:
-            env = {}
-        if env.get("HC_TERMINAL_ID"):
-            terminal = f"herdr {env['HC_TERMINAL_ID']}"
-        elif env.get("PASEO_AGENT_ID"):
-            terminal = f"Paseo agent {env['PASEO_AGENT_ID']}"
-        out.append({"pid": int(d.name), "args": args, "cwd": cwd, "terminal": terminal})
-    return out
-
-
-def _holders(session: str, f: Path, cwd: str) -> list[dict]:
-    """The pi on this host that may hold a session the server is about to resume, so two pi would write one file:
-    one whose command line names the session id or file, or one working in the session's folder that has no
-    registration (a pi with the extension registers the session it holds, and a held session is routed live or
-    pending before it gets here; one without the extension, not reloaded yet or superseded, is the normal case).
-    A heuristic: a pi in that folder on another session also counts, and Resume anyway is the way past it."""
-    with _lock:
-        registered = {lst.reg["pid"] for lst in _live.values() if lst.reg.get("host") == HOST}
-    if AGENTS.is_dir():
-        for p in AGENTS.glob("*.json"):
-            reg = _read(p) or {}
-            if reg.get("host") == HOST and isinstance(reg.get("pid"), int):
-                registered.add(reg["pid"])
-    try:
-        folder = os.path.realpath(cwd)
-    except OSError:
-        folder = cwd
-    found = []
-    for p in _pi_processes():
-        if any(session in a or str(f) in a for a in p["args"]):
-            found.append(p)
-        elif p["cwd"] == folder and p["pid"] not in registered:
-            found.append(p)
-    return found
-
-
-HELD = "a pi without the tidemark extension may hold this session in {}: reload it, or resume anyway"
-
-
-def _resume(rec: dict, md: str | None, session: str, files: list[Path]) -> dict:
-    rec.update(session=session, harness="paseo", host=HOST)
-    if len(files) != 1:
-        return _fail(rec, md, f"several session files for {session}")
-    f = files[0]
-    try:
-        with f.open(encoding="utf-8", errors="replace") as fh:
-            header = json.loads(fh.readline())
-        cwd = str(header.get("cwd") or "") if isinstance(header, dict) else ""
-        mtime = f.stat().st_mtime
-    except (OSError, ValueError):
-        return _fail(rec, md, "the session file cannot be read")
-    if not cwd or not Path(cwd).is_dir():
-        return _fail(rec, md, "working folder removed")
-    if time.time() - mtime < FRESH_S:
-        return _fail(rec, md, f"the session was written in the last {int(FRESH_S // 60)} minutes, so a pi without "
-                              "the tidemark extension may still hold it: send again once it is closed")
-    if not rec.get("force"):
-        held = _holders(session, f, cwd)
-        if held:
-            rec.update(state="held", route="held", where=cwd, terminal=held[0]["terminal"], error=HELD.format(cwd))
-            return _keep(rec, md)
-    rec.update(route="resuming", where="Paseo pages")
-
-    def work(r: dict) -> None:
-        PAGES_DIR.mkdir(parents=True, exist_ok=True)
-        agent = _agent_id(_run("import", session_file=str(f), pages_dir=str(PAGES_DIR), page=r["page"]))
-        r["agent"] = agent
-        _run_send(r, agent)
-    return _server_claim(rec, md, work)
 
 
 def _route_new(rec: dict, item: dict, md: str) -> dict:

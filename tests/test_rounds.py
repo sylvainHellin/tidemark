@@ -164,7 +164,7 @@ class RoundHistory(unittest.TestCase):
 
     def test_a_send_nobody_takes_keeps_no_round(self):
         status, body = self.send("send-0001")  # no listener, registration, Paseo agent or session file
-        self.assertEqual((status, body["route"]), (200, "none"))
+        self.assertEqual((status, body["route"]), (200, "confirm"))
         self.assertEqual(self.rounds(), {"page": ts.RID, "count": 0, "rounds": []})
         self.assertFalse(self.store().exists())
 

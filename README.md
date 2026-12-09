@@ -168,7 +168,7 @@ A pi loads extensions when it starts, so each running pi needs `/reload` or a re
 An Amp thread reaches the server through the `tidemark-inbox` Amp plugin (in Sylvain's dotfiles, `amp/.config/amp/plugins/tidemark-inbox`, stowed to `~/.config/amp/plugins/`).
 Its one process holds a stream for every thread it sees start, with the harness `herdr` in an hc terminal, else `amp`, and the plugin's pid.
 It appends a send to its thread as a steering message, which Amp queues behind the work in progress and keeps in the thread, so the plugin reports the send started as soon as Amp accepts it.
-An Amp thread has no Paseo agent or session file on the server, so with no stream and no registration its send is `none`.
+An Amp thread with no stream and no registration has no live holder, so its send is `confirm`.
 A running Amp picks up the plugin after `plugins: reload` from the command palette, or a restart.
 
 `POST /api/send` with `{"page": <page id>, "id": <send id from the page>, "markdown": <the export>}` stores the send and answers at once with its route.
@@ -177,15 +177,13 @@ The server adds that script and the page's id to every page it serves with the r
 
 - `live`: a pi holds one of the sessions; it gets the send, fetches the export, claims it and queues it as a follow-up; the claim names the pi's pid and host, so a retry whose first answer was lost is answered again for that same pi only.
 - `pending`: a session's pi is registered but not connected (a live process on this machine, or another machine's pi that never closed its registration and was connected in the last 24 hours), a Paseo agent holding the session is running, or the server started less than a minute ago; the send goes to that pi when it connects, and one waiting for the start is routed again after that minute.
-  A send waiting on a running Paseo agent is also checked every 30 s: once the agent is idle the server sends it with `paseo send --no-wait`, since a send to a running agent would abort its turn, and after 30 minutes of a busy agent it is stored as `none`.
+  A send waiting on a running Paseo agent is also checked every 30 s: once the agent is idle the server sends it with `paseo send --no-wait`, since a send to a running agent would abort its turn, and after 30 minutes of a busy agent it is stored as `confirm`.
   The server asks Paseo for the agent's status with `paseo inspect` for at most 5 s, then reads the status Paseo stored.
 - `paseo`: an idle Paseo agent holds the session; the server sends the export to it with `paseo send`.
-- `resuming`: no agent holds the session but its pi session file is on this machine; the server imports it into Paseo with `--cwd <pages_dir>`, so the agent shows in the Paseo workspace `pages` and works in the session's own folder, then sends the export.
-- `held`: the session file could be resumed, but a pi on this machine may have it open without the extension: a pi whose command line names the session, or a pi working in the session's folder with no registration.
-  The page then offers Resume anyway, `POST /api/send` with `"force": true`, which skips this check only.
-  A pi names itself `pi` in `/proc/<pid>/comm` and loses its arguments from `/proc/<pid>/cmdline`, so the folder is usually what finds it.
-- `failed`: the session file changed in the last 2 minutes (a pi without the extension may have it open, forced or not), or the session's working folder is gone; the Export button still works.
-- `none`: nothing holds or stores the sessions; the page then offers Start a new agent, `POST /api/send` with `"new": true`, which starts an agent of the config's `[harness] new_agent` on the export and adds its session to the page.
+- `confirm`: nothing live holds the page's sessions, or the page names none; the server starts nothing and never resumes or imports a session by itself, even when the session's pi file is on this machine, since that session may live on in another agent.
+  The page asks "No live session holds this page. Start a new one?"; No, its default button and Esc, copies the export to the clipboard to paste into the session the reader works in, and Yes posts `POST /api/send` with `"new": true`.
+- `failed`: a delivery the server started did not go through; the Export button still works.
+- `new`: what Yes or Start a new agent posts; it starts an agent of the config's `[harness] new_agent` on the export and adds its session to the page.
   By default it is an Amp thread: the server runs `[harness.amp] new` (`amp --execute <prompt> --stream-json`) in the page's folder, records the thread id the first stream line names, and leaves the command running to the end of the turn; an `--executor runner:<id>` in that command line runs the thread in an Amp runner, which keeps it going if the server restarts.
   With `new_agent = "paseo"` it starts a Paseo agent in the page's folder and records its pi session once Paseo stores it.
 
@@ -193,13 +191,14 @@ The page is listed as Sent when the delivery starts (the pi reports the queued m
 A claimed send that never started goes back to pending when its pi releases it, or when the session registers again and the claiming pi is gone: a dead process on the server's machine, or a new pi on the claimer's own machine (the server cannot look into another machine's processes).
 Two pi on the same session on one other machine can therefore both deliver a send; this gap is accepted.
 A click while a send waits makes a new send, which cancels the page's send only while no agent has taken it yet (state `pending`); once a send is claimed, the page disables its buttons until the send is final, so a click cannot deliver the export twice.
-`GET /api/sends?page=<page id>` lists a page's sends with their state: `pending`, `claimed`, `started`, `failed`, `held`, `cancelled` when a newer send of the page replaced one still pending, or `none` when a send found no agent after waiting out the server's first minute or a busy Paseo agent, so the page offers Start a new agent.
+`GET /api/sends?page=<page id>` lists a page's sends with their state: `pending`, `claimed`, `started`, `failed`, `cancelled` when a newer send of the page replaced one still pending, or `confirm` when a send found no live holder after waiting out the server's first minute or a busy Paseo agent, so the page asks as above.
+The page reads the `none` and `held` of records stored before 2026-12-09 as `confirm`.
 The Paseo command lines are the config's `[harness.paseo]` keys and Amp's is `[harness.amp] new`; each runs as an argument list with no shell, and only UUIDs, the hex page id and paths the server chose fill their placeholders.
 
 ### Round history
 
 Each send the server stores keeps a numbered, timed round of its own: the page file's exact bytes when the reader clicked Send and the export it sent, under `_data/rounds/<page id>/`.
-That includes a send that later ends as `failed`, or as `none` when no agent turns up after the start grace; a send refused at once as `none` keeps no round.
+That includes a send that later ends as `failed`, or as `confirm` when no agent turns up after the start grace; a send answered at once with `confirm` keeps no round.
 The same send id asked again (an HTTP retry) returns its round instead of adding one, and rounds with the same bytes share one stored copy, named by its sha256.
 The page id is the one Send to agent uses: a `data-doc-id` fit for a permanent link, a tutor lesson's, or else the id derived from the page's URL, whose rounds stay behind if the page moves.
 `GET /api/rounds?page=<page id>` lists the rounds, newest first; `GET /api/rounds/<page id>/<n>` answers round n's page file as plain text and `GET /api/rounds/<page id>/<n>/export` its export.
