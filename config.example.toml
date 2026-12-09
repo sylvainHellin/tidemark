@@ -6,7 +6,7 @@
 # base_url defaults to http://<host>:<port>; set it when a proxy publishes the server elsewhere.
 # host = "127.0.0.1"
 # port = 8320
-# base_url = "https://example-host.example.ts.net:15443"
+# base_url = "https://tidemark.example.com"
 
 # Folder of the lessons (one subfolder per lesson). Default: ~/.local/share/tidemark/lessons
 # lessons_dir = "~/lessons"

@@ -24,7 +24,7 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
    It records the current agent session (`$TIDEMARK_SESSION`, else pi's `$PI_SESSION_ID`, else Amp's `$AMP_CURRENT_THREAD_ID`; `--session <id>` when the harness exposes none) in `<meta name="tidemark-session">`, and Send to agent later delivers the reader's comments to that session.
    In a pi subagent it records the session that dispatched the subagent, never the subagent's own; a parent that writes pages through a subagent passes `TIDEMARK_SESSION=<its own $PI_SESSION_ID>` in the task to make that explicit.
 2. Replace everything inside `<main>`; leave `<head>` as it is, and add no `<style>`, `<script>`, wrapper divs or ids.
-3. `tidemark url <path>` prints the server link of a page under a configured root; the hand-over, notes, mails and other devices get that link, never a `file://` path.
+3. `tidemark url <path>` prints the server link of a page under a configured root, starting with the config's `base_url`; the hand-over, notes, mails and other devices get that link, never a `file://` path or an address typed by hand.
    It is the permanent link `/p/<data-doc-id>`, which survives a move or rename, when the page has its own `data-doc-id` and the server finds it.
    A page with no `data-doc-id`, or with the template's `report-slug`, gets the path link with no note; a failed server lookup (server unreachable, page not found, id shared with another page) gives the path link with the reason on stderr.
    `--direct` prints the path link always.

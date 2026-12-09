@@ -11,7 +11,8 @@ Status: accepted
 ## 2026-12-07 - Tidemark moves to tidemark.hellin.me on the tailnet only, and gets an agent page CLI, live reload, round history and permanent links
 Why: two tailnet ports for one server are history of the 2026-11-11 merge; agents and subagents need to edit big canvas pages section by section without reading the whole HTML.
 Rule: the address is tidemark.hellin.me, an OVH A record to the home server's tailnet IP, with a Let's Encrypt certificate by DNS-01 through an OVH API key; no public port and no Funnel.
-Rule: ports 15443 and 16443 redirect to the same path on the new address, and links in the vault and synced files are rewritten.
+Rule: Caddy, downloaded from caddyserver.com's download page with the caddy-dns/ovh module, holds the address and proxies to 127.0.0.1:8095; it runs as the system unit caddy-tidemark.service as user sylvain with only CAP_NET_BIND_SERVICE, listening on the tailnet IP's ports 80 and 443 (Sylvain, 2026-12-09).
+Rule: ports 15443 and 16443 redirect to the same path and query on the new address: `tailscale serve` points both at a Caddy site on 127.0.0.1:8097 that answers every request with a 308, which keeps a POST's method and body; links in the vault and synced files are rewritten.
 Rule: `tidemark page` addresses a section by an id the CLI writes from the heading text on first touch and keeps through renames, a question card by its data-id and an item by its data-item-id; a write checks a short content hash of the part it replaces.
 Rule: pages stay HTML files; the CLI, live reload, round history and permanent links add to the server and CLI without a rewrite.
 Rejected: a public address with a login (the server trusts whoever reaches it and Send to agent starts agents); a Tailscale Services name (needs a tagged host); an extra Tailscale node (keeps the tail2702a7 name); headings whose address changes with their text.

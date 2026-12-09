@@ -128,6 +128,9 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8320
 ```
 
 Then set `base_url = "https://<machine>.<tailnet>.ts.net:8443"` in the config; HTTPS also lets the pages' Export button write to the clipboard.
+For an address of your own, such as `https://tidemark.example.com`, point a DNS record at the machine's tailnet IP and put a reverse proxy there that gets its certificate by a DNS-01 challenge, Caddy with your DNS provider's module for instance; `base_url` is then that address.
+The proxy has to pass `text/event-stream` responses through unbuffered, as Caddy's `reverse_proxy` does by default, or pages stop following their files.
+An old address can stay alive as a redirect: `tailscale serve` on the old port to a loopback site of the proxy that answers `redir https://tidemark.example.com{uri} 308`.
 On an iPhone, open that URL in Safari and use Share, Add to Home Screen.
 
 An open page follows its file: `GET /api/pages/events?url=<page url>` is a Server-Sent Events stream that sends `change` with the file's new revision (the `X-Tidemark-Revision` header the page answers with) within about a second of a write, and `gone` when the file is deleted or moved.
