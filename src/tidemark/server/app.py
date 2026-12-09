@@ -103,6 +103,7 @@ DOCTYPE_RE = re.compile(r"\s*<!doctype[^>]*>", re.I)
 # does reaches local storage, Send to agent or the page APIs, and it submits no form. Its links still open.
 ROUND_CSP = ("sandbox allow-popups allow-popups-to-escape-sandbox; script-src 'none'; object-src 'none'; "
              "form-action 'none'")
+FONT_EXT = {".woff", ".woff2", ".ttf", ".otf"}
 # an earlier round is read-only: no comment, send, export or clear control of report.js, should a browser run it
 ROUND_STYLE = ("#bn-send,#bn-pick,#bn-comments,#bn-chg,#bn-export,#bn-clear,.anno-add,.anno-drawer,.anno-pop"
                "{display:none!important}"
@@ -217,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _file(self, path: Path, base: Path, cache: str = "no-cache"):
+    def _file(self, path: Path, base: Path, cache: str = "no-cache", headers: dict | None = None):
         try:
             path = path.resolve()
             path.relative_to(base.resolve())
@@ -262,6 +263,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", cache)  # no-cache by default: lessons are revised in place
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         if self.command == "HEAD":
             return
@@ -307,7 +310,9 @@ class Handler(BaseHTTPRequestHandler):
         parts = Path(rel).parts
         if not rel or ".." in parts or hidden(parts) or Path(rel).suffix.lower() not in ASSET_EXT:
             return self.send_error(HTTPStatus.NOT_FOUND)
-        return self._file(TEMPLATE_DIR / rel, TEMPLATE_DIR)
+        # an earlier round is sandboxed to an opaque origin, for which a font is a cross-origin (CORS) load
+        cors = {"Access-Control-Allow-Origin": "*"} if Path(rel).suffix.lower() in FONT_EXT else None
+        return self._file(TEMPLATE_DIR / rel, TEMPLATE_DIR, headers=cors)
 
     def _report(self, name: str, rest: str):
         """A page or asset under a root: only what the index allows; pages get their file:// links rewritten."""

@@ -333,6 +333,31 @@ class RoundHistory(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_an_earlier_round_loads_the_template_fonts_in_a_browser(self):
+        try:
+            from playwright.sync_api import Error as PlaywrightError, sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed (uv sync installs the dev dependencies)")
+        self.revise("<title>", '<link rel="stylesheet" href="/_template/report.css"><title>')
+        self.inert_round()
+        # the Korean serif is the template's one font served as a file (the others are inlined in report.css)
+        load = ("() => document.fonts.load('16px \"Report Serif KR\"', '\\uD55C')"
+                ".then(fs => fs.map(f => f.family + ': ' + f.status).join(), e => 'failed: ' + e.name)")
+        with mock.patch.dict("os.environ", PLAYWRIGHT_BROWSERS_PATH=BROWSERS), sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except PlaywrightError as e:
+                self.skipTest(f"no Playwright Chromium ({e})")
+            try:
+                page = browser.new_context(service_workers="block").new_page()
+                page.goto(self.base + URL)
+                self.assertEqual(page.evaluate(load), "Report Serif KR: loaded", "the live page loads it")
+                page.goto(f"{self.base}{URL}?round=1")
+                page.get_by_text("Round 1 of 1").wait_for()
+                self.assertEqual(page.evaluate(load), "Report Serif KR: loaded", "so does the round view")
+            finally:
+                browser.close()
+
     def test_the_live_page_offers_its_rounds(self):
         text = self.req("GET", URL)[1]
         m = re.search(r'<script src="/_template/rounds\.js"></script>\s*<script>Rounds\.page\((.*?)\);</script>', text)
