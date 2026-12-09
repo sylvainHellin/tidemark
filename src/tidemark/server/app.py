@@ -99,7 +99,11 @@ CHARSET_RE = re.compile(r"<meta\b[^>]*\bcharset\b[^>]*>", re.I)
 HTML_RE = re.compile(r"<html\b", re.I)
 BODY_RE = re.compile(r"<body(?:\s[^>]*)?>", re.I)
 DOCTYPE_RE = re.compile(r"\s*<!doctype[^>]*>", re.I)
-# an earlier round is read-only: no comment, send, export or clear control of report.js
+# An earlier round is inert: none of its scripts run (its own, report.js, nor those of frames in it), so nothing it
+# does reaches local storage, Send to agent or the page APIs, and it submits no form. Its links still open.
+ROUND_CSP = ("sandbox allow-popups allow-popups-to-escape-sandbox; script-src 'none'; object-src 'none'; "
+             "form-action 'none'")
+# an earlier round is read-only: no comment, send, export or clear control of report.js, should a browser run it
 ROUND_STYLE = ("#bn-send,#bn-pick,#bn-comments,#bn-chg,#bn-export,#bn-clear,.anno-add,.anno-drawer,.anno-pop"
                "{display:none!important}"
                ".tm-round-bar{position:sticky;top:0;z-index:2147483000;display:flex;flex-wrap:wrap;gap:.4rem 1rem;"
@@ -132,10 +136,11 @@ def inject_boot(text: str, boot: dict, send: dict | None = None, rounds_boot: di
 
 def round_view(text: str, rid: str, rnd: dict, count: int, path: str) -> str:
     """An earlier round of a page (text: its copy, links already rewritten; path: the URL it is served at, quoted),
-    read-only: a data-doc-id of its own (report.js keys its localStorage by it, so nothing mixes with the live page's
-    comments), a style hiding the comment, send, export and clear controls, and a bar on top: "Round N of M, date",
-    links to the live page, the rounds before and after it and the export it sent. No review sync, Send to agent
-    or round menu is injected."""
+    read-only: served under ROUND_CSP, so no script of it runs; as a second line, a data-doc-id of its own (report.js
+    keys its localStorage by it, so nothing would mix with the live page's comments) and a style hiding the comment,
+    send, export and clear controls; and a bar on top, in the HTML itself: "Round N of M, date", links to the live
+    page, the rounds before and after it and the export it sent. No review sync, Send to agent or round menu is
+    injected."""
     n = rnd["n"]
     doc = html.escape(f"{rid}~round-{n}")
     m = DOC_ID_RE.search(text)
@@ -364,7 +369,8 @@ class Handler(BaseHTTPRequestHandler):
         if rewrite:
             text = self.site.rewrite(text)
         text = round_view(text, rid, rnd, count, urlsplit(self.path).path)
-        return self._send(text.encode("utf-8"), "text/html; charset=utf-8", "no-store")
+        return self._send(text.encode("utf-8"), "text/html; charset=utf-8", "no-store",
+                          headers={"Content-Security-Policy": ROUND_CSP})
 
     def _rounds_api(self, rest: str):
         """GET /api/rounds/<id>/<n> (the page file's bytes) and /api/rounds/<id>/<n>/export (the export it sent)."""

@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import io
 import json
+import os
 import re
 import sys
 import time
@@ -29,6 +30,15 @@ from tidemark.server import agents, library, reports
 
 MD2 = "# Comments on Send test\n\n- the table is fixed, now the chart\n"
 URL = "/documents/area/page.html"
+# Playwright's browsers, found before setUp moves HOME to a temporary folder
+BROWSERS = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(Path.home() / ".cache" / "ms-playwright")
+# a page that runs a script of its own and asks a question, whose answer report.js keeps in local storage
+INERT_BODY = """<p>Text.</p>
+<script>document.title = "ran"; localStorage.setItem("own-script", "ran");</script>
+<div class="question" data-id="queue" data-type="single">
+<p class="q-text">Which queue?</p>
+<ul><li data-value="postgres">Postgres queue table</li><li data-value="rq">RQ with Redis</li></ul>
+</div>"""
 
 
 class RoundHistory(unittest.TestCase):
@@ -224,6 +234,61 @@ class RoundHistory(unittest.TestCase):
         with mock.patch.object(urllib.request.HTTPRedirectHandler, "redirect_request", return_value=None):
             status, _, headers = self.raw(f"/p/{ts.DOC_ID}?round=1")
         self.assertEqual((status, headers["Location"]), (302, f"..{URL}?round=1"))
+
+    def inert_round(self) -> None:
+        """One round of a page with a script of its own and a question card."""
+        self.revise("<p>Text.</p>", INERT_BODY)
+        self.revise("file:///home/someone/code/tidemark/template/report.js", "/_template/report.js")
+        self.listen(ts.S_NEW, where="t1")
+        self.assertEqual(self.send("send-0001")[1]["route"], "live")
+
+    def test_an_earlier_round_runs_no_script(self):
+        self.inert_round()
+        status, text, headers = self.raw(f"{URL}?round=1")
+        self.assertEqual(status, 200)
+        csp = headers.get("Content-Security-Policy", "")
+        directives = {d.strip().split(" ")[0]: d.strip() for d in csp.split(";") if d.strip()}
+        self.assertIn("sandbox", directives, "a sandbox without allow-scripts or allow-forms")
+        self.assertNotIn("allow-scripts", directives["sandbox"])
+        self.assertNotIn("allow-forms", directives["sandbox"])
+        self.assertEqual(directives.get("script-src"), "script-src 'none'")
+        self.assertEqual(directives.get("form-action"), "form-action 'none'")
+        self.assertIn(b"Round 1 of 1", text, "the bar is in the page itself, no script draws it")
+        self.assertNotIn("Content-Security-Policy", self.raw(URL)[2], "the live page runs as before")
+
+    def test_an_earlier_round_runs_no_script_in_a_browser(self):
+        try:
+            from playwright.sync_api import Error as PlaywrightError, sync_playwright
+        except ImportError:
+            self.skipTest("playwright is not installed (uv sync installs the dev dependencies)")
+        self.inert_round()
+        with mock.patch.dict("os.environ", PLAYWRIGHT_BROWSERS_PATH=BROWSERS), sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except PlaywrightError as e:
+                self.skipTest(f"no Playwright Chromium ({e})")
+            try:
+                ctx = browser.new_context(service_workers="block")
+                page = ctx.new_page()
+                posts = []
+                page.on("request", lambda r: r.method != "GET" and posts.append(r.url))
+                page.goto(self.base + URL)  # the live page: its own script and report.js run
+                page.wait_for_selector(".bn-bar")
+                self.assertEqual(page.title(), "ran")
+                ctx.clear_cookies()
+                page.evaluate("localStorage.clear()")
+                page.goto(f"{self.base}{URL}?round=1")
+                page.get_by_text("Round 1 of 1").wait_for()
+                self.assertTrue(page.locator("p.q-text", has_text="Which queue?").is_visible(), "the page stays readable")
+                page.get_by_text("Postgres queue table").click()
+                page.wait_for_timeout(300)
+                self.assertEqual(page.title(), "Send test", "the page's own script did not run")
+                self.assertEqual(page.locator(".bn-bar").count(), 0, "report.js did not run")
+                storage = [o for o in ctx.storage_state()["origins"] if o["localStorage"]]
+                self.assertEqual(storage, [], "nothing written to local storage")
+                self.assertEqual(posts, [], "no write request")
+            finally:
+                browser.close()
 
     def test_the_live_page_offers_its_rounds(self):
         text = self.req("GET", URL)[1]
