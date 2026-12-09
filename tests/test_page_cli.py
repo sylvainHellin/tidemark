@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -245,7 +246,7 @@ class Check(PageFiles):
             self.assertEqual(pagecli.read_page(path).problems(), [], path.name)
 
 
-class Commands(PageFiles):
+class CliCase(PageFiles):
     def setUp(self):
         super().setUp()
         self._env = mock.patch.dict(os.environ, {"TIDEMARK_CONFIG": str(self.tmp / "config.toml")})
@@ -265,6 +266,8 @@ class Commands(PageFiles):
                 code = e.code or 0
         return code, out.getvalue()
 
+
+class Commands(CliCase):
     def test_outline_marks_ids_not_yet_written(self):
         code, out = self.run_cli("page", "outline", str(self.good))
         self.assertEqual(code, 0)
@@ -292,6 +295,159 @@ class Commands(PageFiles):
         code, out = self.run_cli("page", "check", str(self.bad))
         self.assertEqual(code, 1)
         self.assertIn("unclosed <section>", out)
+
+
+def wrap(body: str) -> bytes:
+    return f'<html data-doc-id="t"><body><main>{body}</main></body></html>'.encode("utf-8")
+
+
+class Fragments(PageFiles):
+    def page_of(self, body: str) -> tuple[pagecli.Page, bytes]:
+        path = self.tmp / "frag.html"
+        data = wrap(body)
+        path.write_bytes(data)
+        return pagecli.read_page(path), data
+
+    def src(self, page, address) -> bytes:
+        return page.source(page.resolve(address))
+
+
+class TemplateBoundary(Fragments):
+    def test_li_inside_a_template_does_not_close_the_live_item(self):
+        page, _ = self.page_of('<h2>Plan</h2><ul><li data-item-id="live">Live<template>'
+                               '<li data-item-id="inert">Hidden</li></template><li>Next</ul>')
+        self.assertEqual(self.src(page, "item:live"),
+                         b'<li data-item-id="live">Live<template><li data-item-id="inert">Hidden</li></template>')
+        self.assertNotIn("item:inert", [p.address for p in page.parts])
+        self.assertEqual(page.problems(), [])
+
+    def test_end_tag_inside_a_template_does_not_close_an_outer_element(self):
+        page, _ = self.page_of('<h2>Plan</h2><ul><li data-item-id="a">A<template></li></template> tail</li></ul>')
+        self.assertEqual(self.src(page, "item:a"), b'<li data-item-id="a">A<template></li></template> tail</li>')
+
+
+class SectionEnds(Fragments):
+    def test_a_heading_left_out_of_the_outline_still_ends_the_section(self):
+        page, _ = self.page_of('<h2>First</h2><p>First body</p><h2 class="bn-notoc">Unlisted</h2>'
+                               '<p>Unlisted body</p><h2>Last</h2>')
+        self.assertEqual(self.src(page, "sec:first"), b"<h2>First</h2><p>First body</p>")
+        self.assertEqual([p.address for p in page.parts], ["sec:first", "sec:last"])
+
+    def test_a_wrapped_heading_ends_the_section_and_nests_like_the_browser_outline(self):
+        page, _ = self.page_of('<h2>A</h2><p>a</p><section><h2>B</h2></section><div><h3>C</h3></div><h2>D</h2>')
+        self.assertEqual([(p.address, p.depth) for p in page.parts],
+                         [("sec:a", 0), ("sec:b", 0), ("sec:c", 1), ("sec:d", 0)])
+        self.assertEqual(self.src(page, "sec:a"), b"<h2>A</h2><p>a</p>")
+        self.assertEqual(self.src(page, "sec:b"), b"<h2>B</h2>")
+        self.assertEqual(self.src(page, "sec:c"), b"<h3>C</h3>")
+        self.assertEqual(page.resolve("sec:b/sec:c").address, "sec:c")
+        self.assertIn("sec:b*", [ln.split()[0] for ln in pagecli.outline_lines(page, depth=1)])
+
+    def test_a_wrapped_subsection_stays_in_its_section_but_ends_the_previous_subsection(self):
+        page, data = self.page_of('<h2>A</h2><h3>X</h3><p>x</p><div><h3>Y</h3><p>y</p></div>')
+        self.assertEqual(self.src(page, "sec:x"), b"<h3>X</h3><p>x</p>")
+        self.assertEqual(self.src(page, "sec:a"), between(data, b"<h2>A</h2>", b"</main>"))
+        self.assertEqual([(p.address, p.depth) for p in page.parts], [("sec:a", 0), ("sec:x", 1), ("sec:y", 1)])
+
+    def test_a_sibling_h1_ends_a_section(self):
+        page, _ = self.page_of("<h2>A</h2><p>a</p><h1>Part two</h1><p>b</p>")
+        self.assertEqual(self.src(page, "sec:a"), b"<h2>A</h2><p>a</p>")
+
+
+class ParagraphEnds(Fragments):
+    def test_block_start_tags_from_the_html_spec_close_an_open_p(self):
+        for tag in ("search", "center", "summary", "dir", "listing", "xmp"):
+            page, _ = self.page_of(f'<h2>T</h2><p data-item-id="x">Abc<{tag}>In</{tag}><h2>N</h2>')
+            self.assertEqual(self.src(page, "item:x"), b'<p data-item-id="x">Abc', tag)
+        page, _ = self.page_of('<h2>T</h2><ul><li><p data-item-id="x">Abc<li>b</ul>')
+        self.assertEqual(self.src(page, "item:x"), b'<p data-item-id="x">Abc')
+        page, _ = self.page_of('<h2>T</h2><dl><dt><p data-item-id="x">Abc<dd>b</dl>')
+        self.assertEqual(self.src(page, "item:x"), b'<p data-item-id="x">Abc')
+
+    def test_a_block_inside_a_button_does_not_close_the_p_around_it(self):
+        page, _ = self.page_of('<h2>T</h2><p data-item-id="x">A<button><div>b</div></button>c</p>')
+        self.assertEqual(self.src(page, "item:x"), b'<p data-item-id="x">A<button><div>b</div></button>c</p>')
+
+
+class ReservedIds(Fragments):
+    def test_headings_avoid_the_ids_report_js_claims_first(self):
+        page, _ = self.page_of("<h2>Top</h2><h2>Content</h2><h2>bn toc</h2><h2>Top</h2>")
+        self.assertEqual([p.address for p in page.parts], ["sec:top-2", "sec:content-2", "sec:bn-toc-2", "sec:top-3"])
+
+    def test_content_is_free_when_main_has_its_own_id(self):
+        path = self.tmp / "m.html"
+        path.write_text('<html data-doc-id="t"><body><main id="m"><h2>Content</h2></main></body></html>',
+                        encoding="utf-8")
+        self.assertEqual([p.address for p in pagecli.read_page(path).parts], ["sec:content"])
+
+    def test_the_reserved_list_matches_report_js(self):
+        js = (TEMPLATE_DIR / "report.js").read_text(encoding="utf-8")
+        chrome = js[js.index("function buildChrome"):js.index("var used = {}")]
+        ids = {a or b for a, b in re.findall(r"""\bid="([\w-]+)"|\.id = '([\w-]+)'""", chrome)}
+        self.assertEqual(ids, set(pagecli.CHROME_IDS) | {"content"})
+
+
+# CRLF line ends and multi-byte characters (2, 3 and 4 bytes) before and inside every part.
+CRLF = ('<!DOCTYPE html>\r\n<html data-doc-id="crlf">\r\n<head><meta charset="utf-8"><title>Ça</title></head>\r\n'
+        '<body>\r\n<main>\r\n<p>Ça coûte 5 € 🙂</p>\r\n<h2 id="één">Één 🙂</h2>\r\n<p>Größe\r\n'
+        '<div class="question" data-id="q😀" data-type="text">\r\n<p class="q-text">Wie groß?</p>\r\n</div>\r\n'
+        '<h2>Zwei ✓</h2>\r\n<p>Ende 🙂</p>\r\n</main>\r\n</body>\r\n</html>\r\n').encode("utf-8")
+
+
+class JsonCommands(PageFiles):
+    def setUp(self):
+        super().setUp()
+        self.crlf = self.tmp / "crlf.html"
+        self.crlf.write_bytes(CRLF)
+
+    def cli_json(self, *argv: str):
+        res = subprocess.run([sys.executable, "-m", "tidemark.cli", "page", *argv], capture_output=True, check=True,
+                             env={**os.environ, "TIDEMARK_CONFIG": str(self.tmp / "config.toml")})
+        return json.loads(res.stdout.decode("utf-8"))
+
+    def expected(self):
+        een = between(CRLF, '<h2 id="één">'.encode(), "<h2>Zwei".encode())
+        card = between(CRLF, b'<div class="question"', b"\r\n<h2>Zwei")
+        zwei = between(CRLF, "<h2>Zwei".encode(), b"</main>")
+        return {"sec:één": een, "q:q😀": card, "sec:zwei": zwei}
+
+    def test_outline_json_gives_byte_offsets(self):
+        got = self.cli_json("outline", str(self.crlf), "--json")
+        want = self.expected()
+        self.assertEqual([p["address"] for p in got], list(want))
+        for p in got:
+            src = want[p["address"]]
+            self.assertEqual((p["start"], p["end"], p["size"]), (CRLF.index(src), CRLF.index(src) + len(src), len(src)))
+            self.assertEqual(p["hash"], short_hash(src))
+        self.assertEqual([(p["parent"], p["depth"], p["id_written"]) for p in got],
+                         [(None, 0, True), ("sec:één", 1, True), (None, 0, False)])
+        self.assertEqual(got[1]["title"], "Wie groß?")
+
+    def test_get_json_gives_the_exact_source(self):
+        for address, src in self.expected().items():
+            got = self.cli_json("get", str(self.crlf), address, "--json")
+            self.assertEqual(got["source"].encode("utf-8"), src, address)
+            self.assertEqual(CRLF[got["start"]:got["end"]], src, address)
+            self.assertEqual(got["hash"], short_hash(src), address)
+
+
+class BadInput(CliCase):
+    def test_a_page_that_is_not_utf8_is_one_line_and_exit_2(self):
+        path = self.tmp / "latin1.html"
+        path.write_bytes(b'<html data-doc-id="x"><body><main><h2>A\xff</h2></main></body></html>')
+        for argv in (("check", str(path)), ("outline", str(path)), ("outline", str(path), "--json"),
+                     ("get", str(path), "sec:a")):
+            code, out = self.run_cli("page", *argv)
+            self.assertEqual(code, 2, argv)
+            self.assertEqual(len(out.strip().splitlines()), 1, out)
+            self.assertIn("UTF-8", out)
+
+    def test_a_bad_find_regex_is_one_line_and_exit_2(self):
+        for extra in ((), ("--json",)):
+            code, out = self.run_cli("page", "outline", str(self.good), "--find", "/[/", *extra)
+            self.assertEqual(code, 2, extra)
+            self.assertEqual(len(out.strip().splitlines()), 1, out)
+            self.assertIn("regex", out)
 
 
 if __name__ == "__main__":

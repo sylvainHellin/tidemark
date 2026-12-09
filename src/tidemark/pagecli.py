@@ -41,16 +41,29 @@ IMPLIED_CLOSE = {
     "option": ({"option"}, {"select", "datalist", "optgroup"}),
     "optgroup": ({"optgroup", "option"}, {"select"}),
 }
-# A start tag of these closes an open p (past any inline elements inside it).
-CLOSES_P = {"address", "article", "aside", "blockquote", "details", "dialog", "div", "dl", "fieldset", "figcaption",
-            "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "main", "menu",
-            "nav", "ol", "p", "pre", "section", "table", "ul"}
-PHRASING = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd",
-            "label", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var"}
+# A start tag of these closes an open p, as the HTML parser's "in body" rules do ("close a p element").
+CLOSES_P = {"address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl", "dd", "dt",
+            "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+            "hgroup", "hr", "li", "listing", "main", "menu", "nav", "ol", "p", "plaintext", "pre", "search",
+            "section", "summary", "table", "ul", "xmp"}
+# The p that start tag closes must be in button scope: the search stops at these.
+P_SCOPE = {"applet", "button", "caption", "html", "marquee", "object", "table", "td", "th", "template", "svg", "math"}
+LEVEL = {f"h{i}": i for i in range(1, 7)}
 # report.js keeps a heading inside these out of the outline (and so out of the sections).
 NOTOC_CLASSES = {"callout", "kpi", "card", "question", "bn-notoc"}
 NOTOC_TAGS = {"figure", "details"}
+# Ids report.js's buildChrome gives its chrome before it names the headings (main also gets "content" when it has
+# no id); a derived heading id skips them as the browser does. tests/test_page_cli.py keeps this in step with it.
+CHROME_IDS = frozenset({
+    "top", "bn-toc", "bn-toc-btn", "bn-toc-list", "bn-lightbox", "bn-doc-title", "bn-search", "bn-q", "bn-count",
+    "bn-prev", "bn-next", "bn-filter", "bn-chg", "bn-chg-tog", "bn-chg-n", "bn-chg-prev", "bn-chg-next",
+    "bn-chg-read", "bn-pick", "bn-comments", "bn-comments-n", "bn-q-wrap", "bn-q-n", "bn-more-wrap", "bn-more",
+    "bn-menu", "bn-send", "bn-export", "bn-clear", "bn-theme", "bn-vim", "bn-menu-app"})
 TITLE_LEN = 60
+
+
+class PageError(Exception):
+    """A page or argument the commands cannot read: one line on stderr, exit 2."""
 
 
 class AddressError(Exception):
@@ -137,14 +150,14 @@ class _Tree(HTMLParser):
                 if t == "p":
                     self._close(i, at, at)
                     break
-                if t not in PHRASING:
+                if t in P_SCOPE:
                     break
         if tag in IMPLIED_CLOSE:
             closed, stop = IMPLIED_CLOSE[tag]
             found = None
             for i in range(len(self.stack) - 1, 0, -1):
                 t = self.stack[i].tag
-                if t in stop:
+                if t in stop or t == "template":
                     break
                 if t in closed:
                     found = i
@@ -180,6 +193,8 @@ class _Tree(HTMLParser):
             if self.stack[i].tag == tag:
                 self._close(i, at, end, explicit=self.stack[i])
                 return
+            if self.stack[i].tag == "template":  # an end tag in a template's content cannot close what is outside
+                break
         self.faults.append((at, f"stray </{tag}>"))
 
     def handle_data(self, data):
@@ -282,7 +297,9 @@ class Page:
 
     def _parts(self) -> list[Part]:
         heads = self._headings()
-        used = {n.attrs["id"] for n in self.nodes if "id" in n.attrs}
+        used = {n.attrs["id"] for n in self.nodes if "id" in n.attrs} | CHROME_IDS
+        if self.main is not None and not self.main.attrs.get("id"):
+            used.add("content")
         ids = {}
         for h in heads:
             if h.attrs.get("id"):
@@ -295,13 +312,19 @@ class Page:
                 k += 1
             used.add(s)
             ids[h] = (s, True)
+        # A section runs to the next sibling heading of its level or higher, outlined or not (report.js folds the
+        # same way), or to the next sibling that wraps an outlined heading of that level, so one never holds another.
+        inner: dict[Node, int] = {}
+        for h in heads:
+            for a in h.ancestors_and_self():
+                if a is not h:
+                    inner[a] = min(inner.get(a, 9), LEVEL[h.tag])
         parts = []
         for h in heads:
-            siblings = h.parent.children
+            lv, siblings = LEVEL[h.tag], h.parent.children
             end = h.parent.close_start if h.parent.close_start >= 0 else len(self.src)
-            stops = ("h2",) if h.tag == "h2" else ("h2", "h3")
             for s in siblings[siblings.index(h) + 1:]:
-                if s.tag in stops and s in ids:
+                if LEVEL.get(s.tag, 9) <= lv or inner.get(s, 9) <= lv:
                     end = s.start
                     break
             key, derived = ids[h]
@@ -320,13 +343,21 @@ class Page:
                     or (n.children[0] if n.children else None)
                 parts.append(self._part("item", n.attrs["data-item-id"], n.tag, n.start, n.end,
                                         self.text_of(t) if t else self.text_of(n)))
+        # Sections nest as in the browser's outline: an h3 under the h2 before it. A card or item sits in the
+        # innermost part whose bytes hold it.
         parts.sort(key=lambda p: (p.cstart, -p.cend))
         stack: list[Part] = []
+        last_h2 = None
         for p in parts:
             while stack and not (p.cstart >= stack[-1].cstart and p.cend <= stack[-1].cend):
                 stack.pop()
-            p.parent = stack[-1] if stack else None
-            p.depth = len(stack)
+            if p.kind == "sec":
+                p.parent = None if p.tag == "h2" else last_h2
+                if p.tag == "h2":
+                    last_h2 = p
+            else:
+                p.parent = stack[-1] if stack else None
+            p.depth = p.parent.depth + 1 if p.parent else 0
             stack.append(p)
         for p in parts:
             if p.kind == "q" or p.kind == "item":
@@ -365,7 +396,7 @@ class Page:
             if ":" not in seg:
                 raise AddressError(f"{seg!r} is no address: use sec:<id>, q:<data-id> or item:<data-item-id>")
             pool = [p for p in self.parts
-                    if scope is None or (p is not scope and scope.cstart <= p.cstart and p.cend <= scope.cend)]
+                    if scope is None or any(a is scope for a in self._part_ancestors(p))]
             hits = [p for p in pool if p.address == seg]
             where = f" inside {scope.address}" if scope else ""
             if not hits:
@@ -429,13 +460,21 @@ class Page:
 
 def read_page(path) -> Page:
     path = Path(path)
-    return Page(path, path.read_bytes())
+    data = path.read_bytes()
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise PageError(f"{path} is not UTF-8 (byte 0x{data[e.start]:02x} at offset {e.start})") from None
+    return Page(path, data)
 
 
 def _matcher(find: str):
     m = re.fullmatch(r"/(.*)/(i?)", find, re.S)
     if m:
-        rx = re.compile(m.group(1), re.I if m.group(2) else 0)
+        try:
+            rx = re.compile(m.group(1), re.I if m.group(2) else 0)
+        except re.error as e:
+            raise PageError(f"bad regex {find}: {e}") from None
         return lambda s: bool(rx.search(s))
     needle = find.casefold()
     return lambda s: needle in s.casefold()
@@ -488,18 +527,26 @@ def part_json(p: Part) -> dict:
 def _load(args) -> Page:
     try:
         return read_page(args.path)
-    except OSError as e:
-        print(f"tidemark page: {e}", file=sys.stderr)
-        sys.exit(2)
+    except (OSError, PageError) as e:
+        _fail(e)
+
+
+def _fail(e: Exception):
+    print(f"tidemark page: {e}", file=sys.stderr)
+    sys.exit(2)
 
 
 def cmd_outline(_cfg, args) -> None:
     page = _load(args)
-    if args.json:
-        print(json.dumps([part_json(p) for p in select(page, args.depth, args.find)], ensure_ascii=False, indent=1))
-        return
-    for line in outline_lines(page, args.depth, args.find):
-        print(line)
+    try:
+        if args.json:
+            out = json.dumps([part_json(p) for p in select(page, args.depth, args.find)], ensure_ascii=False, indent=1)
+        else:
+            out = "\n".join(outline_lines(page, args.depth, args.find))
+    except PageError as e:
+        _fail(e)
+    if out:
+        print(out)
 
 
 def cmd_get(_cfg, args) -> None:
@@ -507,8 +554,7 @@ def cmd_get(_cfg, args) -> None:
     try:
         part = page.resolve(args.address)
     except AddressError as e:
-        print(f"tidemark page: {e}", file=sys.stderr)
-        sys.exit(2)
+        _fail(e)
     data = page.source(part)
     if args.json:
         d = part_json(part)
