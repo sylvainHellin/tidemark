@@ -271,6 +271,11 @@ class Page:
         self.all_nodes = tree.nodes
         self.nodes = [n for n in tree.nodes if not any(a.tag == "template" for a in n.ancestors_and_self())]
         self.chunk_pos = [c[0] for c in tree.chunks]
+        inert_owner: dict[int, bool] = {}
+        for _, _, owner in tree.chunks:
+            if id(owner) not in inert_owner:
+                inert_owner[id(owner)] = any(a.tag == "template" for a in owner.ancestors_and_self())
+        self.chunk_inert = [inert_owner[id(owner)] for _, _, owner in tree.chunks]  # text in a template's content
         self.main = next((n for n in self.nodes if n.tag == "main"), None)
         self.parts = self._parts()
 
@@ -288,15 +293,16 @@ class Page:
     # text
     def text_in(self, a: int, b: int) -> str:
         i, j = bisect.bisect_left(self.chunk_pos, a), bisect.bisect_left(self.chunk_pos, b)
-        return norm("".join(c[1] for c in self.tree.chunks[i:j]))
+        return norm("".join(c[1] for k, c in enumerate(self.tree.chunks[i:j], i) if not self.chunk_inert[k]))
 
     def text_of(self, node: Node) -> str:
-        """report.js textOf: the text content without .badge and [data-bn-ui] descendants, whitespace collapsed."""
+        """report.js textOf: the text content without .badge and [data-bn-ui] descendants, whitespace collapsed;
+        a template's content is no text of the page."""
         i = bisect.bisect_left(self.chunk_pos, node.open_end)
         j = bisect.bisect_left(self.chunk_pos, node.close_start)
         out = []
-        for _, text, owner in self.tree.chunks[i:j]:
-            skip = False
+        for k, (_, text, owner) in enumerate(self.tree.chunks[i:j], i):
+            skip = self.chunk_inert[k]
             for a in owner.ancestors_and_self():
                 if a is node:
                     break
@@ -367,18 +373,18 @@ class Page:
                     or (n.children[0] if n.children else None)
                 parts.append(self._part("item", n.attrs["data-item-id"], n.tag, n.start, n.end,
                                         self.text_of(t) if t else self.text_of(n)))
-        # Sections nest as in the browser's outline: an h3 under the h2 before it. A card or item sits in the
-        # innermost part whose bytes hold it.
+        # Sections nest as in the browser's outline (report.js): an h3 under the top-level section before it, and
+        # an h3 before any h2 at the top. A card or item sits in the innermost part whose bytes hold it.
         parts.sort(key=lambda p: (p.cstart, -p.cend))
         stack: list[Part] = []
-        last_h2 = None
+        last_top = None
         for p in parts:
             while stack and not (p.cstart >= stack[-1].cstart and p.cend <= stack[-1].cend):
                 stack.pop()
             if p.kind == "sec":
-                p.parent = None if p.tag == "h2" else last_h2
-                if p.tag == "h2":
-                    last_h2 = p
+                p.parent = None if p.tag == "h2" else last_top
+                if p.parent is None:
+                    last_top = p
             else:
                 p.parent = stack[-1] if stack else None
             p.depth = p.parent.depth + 1 if p.parent else 0
@@ -401,11 +407,13 @@ class Page:
 
     @staticmethod
     def _descendants(n: Node):
+        """n's descendants in document order, none from a template's inert content."""
         todo = list(reversed(n.children))
         while todo:
             d = todo.pop()
             yield d
-            todo.extend(reversed(d.children))
+            if d.tag != "template":
+                todo.extend(reversed(d.children))
 
     def _part(self, kind, key, tag, cstart, cend, title, derived=False) -> Part:
         start, end = self.byte(cstart), self.byte(cend)
@@ -420,13 +428,17 @@ class Page:
     # addresses
     def resolve(self, address: str) -> Part:
         scope = None
-        for seg in address.strip().split("/"):
-            seg = seg.strip().rstrip("*")
+        # A "/" starts a new step only before a kind, so an id with a "/" in it is addressed as outline lists it.
+        for seg in re.split(r"\s*/\s*(?=(?:sec|q|item):)", address.strip()):
+            seg = seg.strip()
             if ":" not in seg:
                 raise AddressError(f"{seg!r} is no address: use sec:<id>, q:<data-id> or item:<data-item-id>")
             pool = [p for p in self.parts
                     if scope is None or any(a is scope for a in self._part_ancestors(p))]
-            hits = [p for p in pool if p.address == seg]
+            hits = [p for p in pool if p.address == seg]  # an id ending in "*" as it is, else the outline's mark off
+            if not hits:
+                seg = seg.rstrip("*")
+                hits = [p for p in pool if p.address == seg]
             where = f" inside {scope.address}" if scope else ""
             if not hits:
                 near = difflib.get_close_matches(seg, [p.address for p in pool], n=5, cutoff=0.5)

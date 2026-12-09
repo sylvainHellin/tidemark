@@ -330,6 +330,36 @@ class TemplateBoundary(Fragments):
         page, _ = self.page_of('<h2>Plan</h2><ul><li data-item-id="a">A<template></li></template> tail</li></ul>')
         self.assertEqual(self.src(page, "item:a"), b'<li data-item-id="a">A<template></li></template> tail</li>')
 
+    def test_template_text_is_left_out_of_heading_ids_titles_and_cards(self):
+        page, _ = self.page_of('<h2>Plan<template> hidden</template></h2><p>p</p>'
+                               '<div class="question" data-id="q1" data-type="text">'
+                               '<template><p class="q-text">Inert?</p></template><p>Live?</p></div>')
+        self.assertEqual([(p.address, p.title) for p in page.parts], [("sec:plan", "Plan"), ("q:q1", "Live?")])
+        self.assertNotIn("Inert", page.parts[0].text)
+        self.assertIn('question "q1" has no p.q-text', "\n".join(page.problems()))
+
+
+class Addresses(Fragments):
+    def test_an_id_with_a_slash_is_addressed_as_the_outline_lists_it(self):
+        page, _ = self.page_of('<h2 id="a/b">AB</h2><div class="question" data-id="x/y" data-type="text">'
+                               '<p class="q-text">Q</p></div><h2 id="c">C</h2>')
+        listed = [ln.split()[0] for ln in pagecli.outline_lines(page, depth=0)]
+        self.assertIn("sec:a/b", listed)
+        for address in listed:
+            self.assertIs(page.resolve(address.rstrip("*")), page.resolve(address))
+        self.assertEqual(page.resolve("sec:a/b").address, "sec:a/b")
+        self.assertEqual(page.resolve("sec:a/b/q:x/y").address, "q:x/y")
+        self.assertEqual(page.resolve(" sec:a/b / q:x/y ").address, "q:x/y")
+        with self.assertRaises(pagecli.AddressError):
+            page.resolve("sec:a/q:x")
+
+    def test_h3s_before_the_first_h2_nest_as_the_browser_outline_does(self):
+        page, _ = self.page_of("<h3>X</h3><p>x</p><h3>Y</h3><p>y</p><h2>B</h2><h3>Z</h3>")
+        self.assertEqual([(p.address, p.depth) for p in page.parts],
+                         [("sec:x", 0), ("sec:y", 1), ("sec:b", 0), ("sec:z", 1)])
+        self.assertEqual(page.resolve("sec:x/sec:y").address, "sec:y")
+        self.assertEqual(page.resolve("sec:b/sec:z").address, "sec:z")
+
 
 class SectionEnds(Fragments):
     def test_a_heading_left_out_of_the_outline_still_ends_the_section(self):
