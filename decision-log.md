@@ -16,6 +16,7 @@ Rule: ports 15443 and 16443 redirect to the same path and query on the new addre
 Rule: on the old ports /sw.js answers 200 with a worker that deletes the old origin's caches, unregisters itself and sends open windows to the same path on the new address, since a browser's update check of the app's offline worker cannot follow a redirect and the old worker would go on serving stale pages whose API calls fail across origins (source beside the Caddyfile in dotfiles, 2026-12-09).
 Rule: `tidemark page` addresses a section by an id the CLI writes from the heading text on first touch and keeps through renames, a question card by its data-id and an item by its data-item-id; a write checks a short content hash of the part it replaces.
 Rule: pages stay HTML files; the CLI, live reload, round history and permanent links add to the server and CLI without a rewrite.
+Rule: each stored Send to agent keeps the page file's exact bytes and its export under the page's id in `_data/rounds`, for pages with an id of their own (a permanent-link `data-doc-id` or a tutor lesson); earlier rounds are listed under Earlier rounds in the More menu and by `tidemark rounds`, and shown read-only at `?round=N`.
 Rejected: a public address with a login (the server trusts whoever reaches it and Send to agent starts agents); a Tailscale Services name (needs a tagged host); an extra Tailscale node (keeps the tail2702a7 name); headings whose address changes with their text.
 Source: comment export of .sync/2026-12-07_how-tidemark-works.html, 2026-12-07.
 Status: accepted

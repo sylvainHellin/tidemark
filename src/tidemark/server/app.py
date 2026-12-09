@@ -53,6 +53,9 @@
   POST /api/send                 {"page": <id>, "id": <send id>, "markdown": <export>, "new"?: true}: Send to agent;
                                  answers at once with the route (live, pending, paseo, resuming, failed, none, new)
   GET  /api/sends?page=<id>      the page's sends, newest first; GET /api/sends/<id>/markdown: a send's export
+  GET  /api/rounds?page=<id>     the page's rounds, newest first (rounds.py: a copy of the page file and the export at
+                                 each Send to agent); GET /api/rounds/<id>/<n>: round n's page file as it was,
+                                 /api/rounds/<id>/<n>/export: its export. <page url>?round=N shows round N read-only
   GET  /api/agents/listen?session&pid&host&harness&where   a pi's SSE stream (tidemark-inbox extension)
   POST /api/agents/claim/<id> {pid, host}, /release/<id>, /started/<id>; DELETE /api/agents/<session>   the same pi
 
@@ -78,10 +81,10 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .. import REPO, TEMPLATE_DIR
 from ..config import Config, ConfigError
-from . import agents, jobs, library, live
+from . import agents, jobs, library, live, rounds
 from .theme import app_theme_css
-from .reports import (ASSET_EXT, INPLACE_PREFIX, PAGE_EXT, PASTED_DIR, Index, Site, hidden, page_id_ok, page_kind,
-                      pasted_ext, review_id)
+from .reports import (ASSET_EXT, DOC_ID_RE, INPLACE_PREFIX, PAGE_EXT, PASTED_DIR, Index, Site, hidden, page_id_ok,
+                      page_kind, pasted_ext, review_id)
 
 UI = REPO / "apps" / "ui" / "dist"  # one Vite build (base './') served at / and at /app/
 ROOT_ICONS = {"/favicon.ico", "/favicon.png", "/apple-touch-icon.png"}  # from the template, for every page
@@ -90,8 +93,18 @@ SW = "sw.js"  # the service worker, served at the app root only (a copy under /a
 IMMUTABLE = "public, max-age=31536000, immutable"  # Vite's content-hashed files under assets/
 REVIEW_JS = "/_template/review-sync.js"
 SEND_JS = "/_template/agent-send.js"
+ROUNDS_JS = "/_template/rounds.js"
 HEAD_RE = re.compile(r"<head(?:\s[^>]*)?>", re.I)
 CHARSET_RE = re.compile(r"<meta\b[^>]*\bcharset\b[^>]*>", re.I)
+HTML_RE = re.compile(r"<html\b", re.I)
+BODY_RE = re.compile(r"<body(?:\s[^>]*)?>", re.I)
+DOCTYPE_RE = re.compile(r"\s*<!doctype[^>]*>", re.I)
+# an earlier round is read-only: no comment, send, export or clear control of report.js
+ROUND_STYLE = ("#bn-send,#bn-pick,#bn-comments,#bn-chg,#bn-export,#bn-clear,.anno-add,.anno-drawer,.anno-pop"
+               "{display:none!important}"
+               ".tm-round-bar{position:sticky;top:0;z-index:2147483000;display:flex;flex-wrap:wrap;gap:.4rem 1rem;"
+               "align-items:baseline;padding:.45rem 1rem;font:14px/1.4 system-ui,sans-serif;background:#fff4c2;"
+               "color:#3b3000;border-bottom:1px solid #d9c46a}.tm-round-bar a{color:inherit}")
 PASTE_LIMIT = 10 * 1024 * 1024  # bytes of one image pasted into a comment box
 
 
@@ -100,18 +113,64 @@ def _js_arg(value: dict) -> str:
             .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
 
 
-def inject_boot(text: str, boot: dict, send: dict | None = None) -> str:
+def inject_boot(text: str, boot: dict, send: dict | None = None, rounds_boot: dict | None = None) -> str:
     """The page with review-sync.js and its TutorSync.page() call at the top of its head (after <meta charset>),
-    so they run before report.js reads localStorage; with `send`, agent-send.js and its AgentSend.page() call too."""
+    so they run before report.js reads localStorage; with `send`, agent-send.js and its AgentSend.page() call too;
+    with `rounds_boot`, rounds.js and its Rounds.page() call (the Earlier rounds item of the More menu)."""
     snippet = f'\n<script src="{REVIEW_JS}"></script>\n<script>TutorSync.page({_js_arg(boot)});</script>'
     if send is not None:
         snippet += f'\n<script src="{SEND_JS}"></script>\n<script>AgentSend.page({_js_arg(send)});</script>'
+    if rounds_boot is not None:
+        snippet += f'\n<script src="{ROUNDS_JS}"></script>\n<script>Rounds.page({_js_arg(rounds_boot)});</script>'
     head = HEAD_RE.search(text)
     if head is None:
         return snippet.lstrip() + "\n" + text
     charset = CHARSET_RE.search(text, head.end(), head.end() + 2000)
     at = (charset or head).end()
     return text[:at] + snippet + text[at:]
+
+
+def round_view(text: str, rid: str, rnd: dict, count: int, path: str) -> str:
+    """An earlier round of a page (text: its copy, links already rewritten; path: the URL it is served at, quoted),
+    read-only: a data-doc-id of its own (report.js keys its localStorage by it, so nothing mixes with the live page's
+    comments), a style hiding the comment, send, export and clear controls, and a bar on top: "Round N of M, date",
+    links to the live page, the rounds before and after it and the export it sent. No review sync, Send to agent
+    or round menu is injected."""
+    n = rnd["n"]
+    doc = html.escape(f"{rid}~round-{n}")
+    m = DOC_ID_RE.search(text)
+    if m:
+        text = text[:m.start(1)] + doc + text[m.end(1):]
+    attrs = f' data-tm-round="{n}"' + ("" if m else f' data-doc-id="{doc}"')
+    h = HTML_RE.search(text)
+    if h:
+        text = text[:h.end()] + attrs + text[h.end():]
+    else:
+        d = DOCTYPE_RE.match(text)
+        at = d.end() if d else 0
+        text = text[:at] + f"<html{attrs}>" + text[at:]
+    style = f'<style data-tm-round>{ROUND_STYLE}</style>'
+    head = HEAD_RE.search(text)
+    if head:
+        text = text[:head.end()] + style + text[head.end():]
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(rnd["at"]))
+    last = path.rsplit("/", 1)[-1]
+    links = [f'<a href="{html.escape(last or "./")}">Live page</a>']
+    if n > 1:
+        links.append(f'<a href="?round={n - 1}">Round {n - 1}</a>')
+    if n < count:
+        links.append(f'<a href="?round={n + 1}">Round {n + 1}</a>')
+    links.append(f'<a href="{"../" * (path.count("/") - 1)}api/rounds/{rid}/{n}/export">Export sent</a>')
+    bar = (f'<div class="tm-round-bar" data-bn-ui role="note"><strong>Round {n} of {count}, {when}</strong>'
+           f'<span>Read-only copy of the page as it was sent.</span>{"".join(links)}</div>')
+    if not head:
+        bar = style + bar
+    body = BODY_RE.search(text)
+    if body:
+        return text[:body.end()] + bar + text[body.end():]
+    return text + bar
+
+
 mimetypes.add_type("image/svg+xml", ".svg")
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -277,6 +336,9 @@ class Handler(BaseHTTPRequestHandler):
         """An HTML page with its review boot (and, under a root, its file:// links rewritten). Its file's revision
         (live.revision, taken before the read) goes into X-Tidemark-Revision and the boot's live part, which
         review-sync.js compares with the events of /api/pages/events."""
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        if "round" in query:  # <page url>?round=N: round N of the page, read-only
+            return self._round_page(real, rewrite, query["round"][0])
         rev = live.revision(real) or ""
         try:
             text = real.read_text(encoding="utf-8", errors="replace")
@@ -287,8 +349,43 @@ class Handler(BaseHTTPRequestHandler):
         boot = self.review_boot(real, text)
         if boot is not None:
             boot["live"] = {"url": urlsplit(self.path).path, "rev": rev}
-            text = inject_boot(text, boot, boot.pop("send", None))
+            text = inject_boot(text, boot, boot.pop("send", None), boot.pop("rounds", None))
         return self._send(text.encode("utf-8"), "text/html; charset=utf-8", headers={"X-Tidemark-Revision": rev})
+
+    def _rounds_id(self, real: Path) -> str | None:
+        """The id a page's rounds are kept under (rounds.py), as Send to agent names it; None for a page keyed by its
+        URL, which keeps none."""
+        slug = self._lesson_slug(real)
+        key = library.tutor_key(slug) if slug else next(
+            (e["key"] for e in self.index.all_entries() if e["file"] == real), None)
+        return review_id(key) if rounds.eligible(key) else None
+
+    def _round_page(self, real: Path, rewrite: bool, n: str):
+        rid = self._rounds_id(real)
+        found = rounds.get(rid, n) if rid else None
+        if found is None:
+            return self._message(HTTPStatus.NOT_FOUND, "No such round",
+                                 f"<p>This page has no round <code>{html.escape(n)}</code>. Its rounds are kept at each "
+                                 "Send to agent; the More menu of the live page lists them.</p>")
+        rnd, count, data = found
+        text = data.decode("utf-8", errors="replace")
+        if rewrite:
+            text = self.site.rewrite(text)
+        text = round_view(text, rid, rnd, count, urlsplit(self.path).path)
+        return self._send(text.encode("utf-8"), "text/html; charset=utf-8", "no-store")
+
+    def _rounds_api(self, rest: str):
+        """GET /api/rounds/<id>/<n> (the page file's bytes) and /api/rounds/<id>/<n>/export (the export it sent)."""
+        parts = rest.split("/")
+        if len(parts) == 2:
+            found = rounds.get(*parts)
+            if found is not None:
+                return self._send(found[2], "text/plain; charset=utf-8", "no-store")
+        elif len(parts) == 3 and parts[2] == "export":
+            md = rounds.export(parts[0], parts[1])
+            if md is not None:
+                return self._send(md.encode("utf-8"), "text/markdown; charset=utf-8", "no-store")
+        return self._json({"error": "no such round"}, HTTPStatus.NOT_FOUND)
 
     def _live_locator(self, url: str):
         """What /api/pages/events polls for a page URL: a function giving the file the URL serves now, through the
@@ -325,7 +422,8 @@ class Handler(BaseHTTPRequestHandler):
             slug = next((s for s, e in self.index.inplace_lessons().items() if e["file"] == real), None)
         r = None if slug else self.index.review_of(real)
         if tutor:
-            send_id = review_id(library.tutor_key(tutor))
+            key = library.tutor_key(tutor)
+            send_id = review_id(key)
         else:  # a report page or a marked page under a root: the id of its key, as /api/items lists it
             key = next((e["key"] for e in self.index.all_entries() if e["file"] == real), None)
             send_id = review_id(key) if key is not None and len(self.index.urls_of(key)) == 1 else None
@@ -343,6 +441,8 @@ class Handler(BaseHTTPRequestHandler):
             boot = {"api": "/api/", "path": f"reviews/{r['id']}", "lesson": False, "shared": r["shared"], "state": state}
         if send is not None:
             boot["send"] = send
+            if rounds.eligible(key):  # what Rounds.page() gets: where the page's rounds are listed
+                boot["rounds"] = {"api": "/api/", "page": send_id}
         return boot
 
     def _page_real(self, url: str) -> Path | None:
@@ -534,6 +634,15 @@ class Handler(BaseHTTPRequestHandler):
             if locate is None:
                 return self._json({"error": "no such page"}, HTTPStatus.NOT_FOUND)
             return live.stream(self, unquote(page_url), locate)
+        if p == "/api/rounds":
+            rid = parse_qs(url.query).get("page", [""])[0]
+            try:
+                found = rounds.list_rounds(rid)
+            except ValueError as e:
+                return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
+            return self._json({"page": rid, "count": len(found), "rounds": found[::-1]})
+        if p.startswith("/api/rounds/"):
+            return self._rounds_api(p[len("/api/rounds/"):])
         if p.startswith("/api/reviews/"):
             return self._review(p[len("/api/reviews/"):].strip("/"))
         if p.startswith("/_template/"):

@@ -5,6 +5,7 @@
   tidemark open <path>                                      open a page in the Mac browser, from either machine
   tidemark url <path> [--direct]                            print the permanent link of a page, else its path link
   tidemark items <path> [--state S] [--json]                print the ids of a page's archived (or read) items
+  tidemark rounds <path> [--json]                           list a page's rounds (each Send to agent), newest first
   tidemark page outline <path> [--depth N] [--find TEXT]    list a page's sections, question cards and items
   tidemark page get <path> <address>                        print one part's hash and exact source
   tidemark page check <path>                                check ids, tags in <main> and question cards
@@ -61,6 +62,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="which items to list (default: archived)")
     p.add_argument("--json", action="store_true", help="print every item's state as JSON instead")
     p.set_defaults(fn=report.cmd_items)
+    p = sub.add_parser("rounds", help="list what each Send to agent sent of a page, newest first, with view links")
+    p.add_argument("path")
+    p.add_argument("--json", action="store_true", help="print the rounds as JSON instead")
+    p.set_defaults(fn=report.cmd_rounds)
     p = sub.add_parser("drain", help="Mac only: open the requests queued by another machine")
     p.set_defaults(fn=report.cmd_drain)
     pagecli.add_parser(sub)

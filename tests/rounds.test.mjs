@@ -1,0 +1,85 @@
+// template/rounds.js in a fake browser: the Earlier rounds item it puts into report.js's More menu, when it shows,
+// and the rows of its dialog.
+//     node --test tests/
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+
+const SRC = readFileSync(new URL('../template/rounds.js', import.meta.url), 'utf8')
+const PAGE = 'r0123456789abcdef'
+
+function node(tag, attrs = {}) {
+  return { tagName: tag, children: [], style: {}, hidden: false, listeners: {}, ...attrs,
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f) },
+    setAttribute(k, v) { this[k] = v } }
+}
+
+function browser({ rounds = [], menu = true } = {}) {
+  const sep = node('div', { className: 'bn-menu-sep' })
+  const send = node('button', { id: 'bn-send', className: 'bn-mi' })
+  const m = node('div', { id: 'bn-menu' })
+  m.children.push(send, sep)
+  m.querySelector = (sel) => (sel === '.bn-menu-sep' ? sep : null)
+  m.insertBefore = (el, before) => { m.children.splice(m.children.indexOf(before), 0, el) }
+  const calls = []
+  const docListeners = {}
+  const win = {
+    document: {
+      readyState: 'complete',
+      documentElement: {},
+      getElementById: (id) => (id === 'bn-menu' && menu ? m : null),
+      createElement: (tag) => node(tag),
+      addEventListener: (t, f) => ((docListeners[t] = docListeners[t] || []).push(f)),
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    fetch: async (url) => { calls.push(url); return { ok: true, json: async () => ({ rounds }) } },
+  }
+  win.window = win
+  vm.createContext(win)
+  vm.runInContext(SRC, win)
+  return { win, menu: m, calls }
+}
+
+const settle = () => new Promise((r) => setImmediate(r))
+const R = (n, at, sends) => ({ n, at, sends, sha256: 'x', size: 1, url: '/a/b.html' })
+
+test('the item goes into the More menu before its separator, hidden while the page has no round', async () => {
+  const b = browser()
+  b.win.Rounds.page({ api: '/api/', page: PAGE })
+  await settle()
+  const ids = b.menu.children.map((c) => c.id || c.className)
+  assert.deepEqual(ids, ['bn-send', 'bn-rounds', 'bn-menu-sep'])
+  const item = b.menu.children[1]
+  assert.equal(item.className, 'bn-mi')
+  assert.match(item.innerHTML, /Earlier rounds/)
+  assert.deepEqual(b.calls, [`/api/rounds?page=${PAGE}`])
+  assert.equal(item.hidden, true)
+})
+
+test('the item shows once the page has a round', async () => {
+  const b = browser({ rounds: [R(1, 1765000000, ['send-0001'])] })
+  b.win.Rounds.page({ api: '/api/', page: PAGE })
+  await settle()
+  assert.equal(b.menu.children[1].hidden, false)
+})
+
+test('no boot, no item', async () => {
+  const b = browser()
+  b.win.Rounds.page({ api: '/api/' })
+  await settle()
+  assert.equal(b.menu.children.length, 2)
+  assert.deepEqual(b.calls, [])
+})
+
+test('the rows link each round read-only and its export, the latest first and marked', () => {
+  const b = browser()
+  b.win.Rounds.page({ api: '/x/api/', page: PAGE })
+  const at = new Date(2026, 11, 9, 8, 5).getTime() / 1000
+  const rows = b.win.Rounds.rows([R(3, at, ['s3', 's4']), R(1, at - 3600, ['s1'])])
+  assert.deepEqual(JSON.parse(JSON.stringify(rows)), [
+    { n: 3, href: '?round=3', label: 'Round 3 (latest)', meta: '2026-12-09 08:05, sent 2 times',
+      exportHref: `/x/api/rounds/${PAGE}/3/export` },
+    { n: 1, href: '?round=1', label: 'Round 1', meta: '2026-12-09 07:05', exportHref: `/x/api/rounds/${PAGE}/1/export` },
+  ])
+})

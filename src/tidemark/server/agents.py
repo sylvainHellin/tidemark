@@ -59,7 +59,7 @@ from pathlib import Path
 
 from ..config import PLACEHOLDER_RE, default_amp, default_paseo
 from ..page import add_session
-from . import library
+from . import library, rounds
 
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 AMP_RE = re.compile(r"^T-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -583,6 +583,8 @@ def _send(rid: str, send_id: str, md: str, new: bool, force: bool = False) -> di
            "session": None, "state": "pending", "route": "", "where": "", "harness": "", "host": "", "agent": None,
            "error": None, "created": time.time(), "claimed_at": None, "started_at": None, "claimer": None,
            "markdown": str(SENDS / f"{send_id}.md")}
+    if rounds.eligible(item["key"]) and (file := _page_path(item)) is not None:
+        rec["file"] = str(file)  # its round copies the page file as it is when the send is stored
     if force:
         rec["force"] = True  # Resume anyway: a pi without the extension in the session's folder does not hold it back
     if new:
@@ -600,6 +602,10 @@ def _store_new(rec: dict, md: str) -> None:
             other.update(state="cancelled", replaced_by=rec["id"])
             _save(other)
     _save(rec)
+    try:
+        rounds.record(rec, md)
+    except Exception as e:  # the round history never fails a send
+        print(f"tidemark: round of send {rec['id']} not kept: {e}", file=sys.stderr)
 
 
 def _route(rec: dict, md: str | None = None) -> dict:

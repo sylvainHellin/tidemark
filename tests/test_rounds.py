@@ -1,0 +1,196 @@
+"""Round history: at each Send to agent the server keeps an exact copy of the page file and the export it sent, under
+the page's id in _data/rounds; GET /api/rounds lists them, <page url>?round=N shows one read-only, `tidemark rounds`
+lists them from the shell. Runs on the temporary home of test_send.py (fake pi sessions, Paseo and amp).
+
+    uv run python -m unittest discover -s tests
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import io
+import json
+import re
+import time
+import unittest
+import urllib.error
+import urllib.request
+from unittest import mock
+
+import test_send as ts
+from tidemark import cli, config
+from tidemark.server import library, reports
+
+MD2 = "# Comments on Send test\n\n- the table is fixed, now the chart\n"
+URL = "/documents/area/page.html"
+
+
+class RoundHistory(unittest.TestCase):
+    # the temporary home, server and helpers of the Send to agent tests, without their test methods
+    setUp, start, tearDown = ts.SendToAgent.setUp, ts.SendToAgent.start, ts.SendToAgent.tearDown
+    req, send, listen, item = ts.SendToAgent.req, ts.SendToAgent.send, ts.SendToAgent.listen, ts.SendToAgent.item
+
+    def rounds(self, rid: str = ts.RID) -> dict:
+        status, body = self.req("GET", f"/api/rounds?page={rid}")
+        self.assertEqual(status, 200)
+        return body
+
+    def raw(self, path: str) -> tuple[int, bytes, dict]:
+        try:
+            with urllib.request.urlopen(self.base + path, timeout=10) as r:
+                return r.status, r.read(), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), dict(e.headers)
+
+    def revise(self, old: str, new: str) -> bytes:
+        self.page_file.write_text(self.page_file.read_text().replace(old, new))
+        self.index.scan()
+        return self.page_file.read_bytes()
+
+    def two_rounds(self) -> tuple[bytes, bytes]:
+        self.listen(ts.S_NEW, where="t1")
+        first = self.page_file.read_bytes()
+        self.assertEqual(self.send("send-0001")[1]["route"], "live")
+        second = self.revise("<p>Text.</p>", "<p>Revised text.</p>")
+        self.assertEqual(self.send("send-0002", markdown=MD2)[1]["route"], "live")
+        return first, second
+
+    def store(self, rid: str = ts.RID):
+        return library.DATA / "rounds" / rid
+
+    # ---- storage and list ----
+    def test_each_send_keeps_the_page_bytes_and_the_export_as_a_round(self):
+        first, second = self.two_rounds()
+        body = self.rounds()
+        self.assertEqual((body["page"], body["count"]), (ts.RID, 2))
+        self.assertEqual([r["n"] for r in body["rounds"]], [2, 1], "newest first")
+        r2, r1 = body["rounds"]
+        self.assertEqual((r1["sends"], r2["sends"]), (["send-0001"], ["send-0002"]))
+        self.assertEqual(r1["url"], URL)
+        self.assertLess(r1["at"], r2["at"])
+        self.assertEqual(r1["size"], len(first))
+        self.assertNotEqual(r1["sha256"], r2["sha256"])
+        self.assertEqual(self.raw(f"/api/rounds/{ts.RID}/1")[:2], (200, first))
+        self.assertEqual(self.raw(f"/api/rounds/{ts.RID}/2")[:2], (200, second))
+        self.assertEqual(self.req("GET", f"/api/rounds/{ts.RID}/1/export")[1], ts.MD)
+        self.assertEqual(self.req("GET", f"/api/rounds/{ts.RID}/2/export")[1], MD2)
+        # one folder per page: its list, its page copies by content hash, its exports by round
+        d = self.store()
+        self.assertEqual(sorted(p.name for p in d.iterdir()), ["exports", "pages", "rounds.json"])
+        self.assertEqual((d / "pages" / f"{r1['sha256']}.html").read_bytes(), first)
+        self.assertEqual((d / "exports" / "2.md").read_text(), MD2)
+        stored = json.loads((d / "rounds.json").read_text())
+        self.assertEqual((stored["page"], stored["key"], stored["doc_id"]), (ts.RID, ts.DOC_ID, ts.DOC_ID))
+
+    def test_an_unchanged_page_shares_one_copy_and_a_repeated_send_stays_one_round(self):
+        self.listen(ts.S_NEW, where="t1")
+        self.send("send-0001")
+        self.send("send-0002", markdown=MD2)  # same page, new comments: a new round, the same copy
+        self.send("send-0003", markdown=MD2)  # sent again unchanged: the same round
+        rounds = self.rounds()["rounds"]
+        self.assertEqual([(r["n"], r["sends"]) for r in rounds], [(2, ["send-0002", "send-0003"]), (1, ["send-0001"])])
+        self.assertEqual(len(list((self.store() / "pages").iterdir())), 1)
+
+    def test_a_send_nobody_takes_keeps_no_round(self):
+        status, body = self.send("send-0001")  # no listener, registration, Paseo agent or session file
+        self.assertEqual((status, body["route"]), (200, "none"))
+        self.assertEqual(self.rounds(), {"page": ts.RID, "count": 0, "rounds": []})
+        self.assertFalse(self.store().exists())
+
+    def test_a_page_without_its_own_id_keeps_no_round(self):
+        # keyed by its URL, as for permanent links: a move would lose the history, so there is none
+        self.page_file.write_text(ts.page("report-slug", ts.S_NEW))
+        self.index.scan()
+        rid = reports.review_id(URL)
+        self.listen(ts.S_NEW)
+        self.assertEqual(self.send("send-0001", rid=rid)[1]["route"], "live")
+        self.assertEqual(self.rounds(rid)["count"], 0)
+        self.assertNotIn("rounds.js", self.req("GET", URL)[1])
+
+    def test_a_tutor_lesson_keeps_rounds(self):
+        slug = "2026-01-02_round-lesson"
+        d = self.cfg.lessons_dir / slug
+        d.mkdir()
+        (d / "index.html").write_text(ts.page(slug, ts.S_LESSON, "A lesson").replace(f' data-doc-id="{slug}"', ""))
+        (d / "lesson.json").write_text(json.dumps({"title": "A lesson"}))
+        rid = reports.review_id(library.tutor_key(slug))
+        self.listen(ts.S_LESSON)
+        self.assertEqual(self.send("send-0001", rid=rid)[1]["route"], "live")
+        self.assertEqual(self.rounds(rid)["rounds"][0]["url"], f"/lessons/{slug}/")
+        status, text = self.req("GET", f"/lessons/{slug}/?round=1")
+        self.assertEqual(status, 200)
+        self.assertIn("Round 1 of 1", text)
+        self.assertIn(f'data-doc-id="{rid}~round-1"', text, "a page without data-doc-id gets one of its own")
+
+    def test_bad_requests(self):
+        self.two_rounds()
+        self.assertEqual(self.req("GET", "/api/rounds?page=nope")[0], 400)
+        self.assertEqual(self.req("GET", "/api/rounds?page=r0000000000000000")[1]["count"], 0)
+        for path in (f"/api/rounds/{ts.RID}/3", f"/api/rounds/{ts.RID}/0", f"/api/rounds/{ts.RID}/x",
+                     f"/api/rounds/{ts.RID}/3/export", "/api/rounds/r0000000000000000/1", "/api/rounds/../1"):
+            self.assertEqual(self.raw(path)[0], 404, path)
+        for q in ("3", "0", "x", ""):
+            self.assertEqual(self.raw(f"{URL}?round={q}")[0], 404, q)
+        self.assertEqual(self.raw("/documents/area/none.html?round=1")[0], 404)
+
+    # ---- the read-only view ----
+    def test_an_earlier_round_is_served_read_only(self):
+        self.revise("</head>", f'<link rel="stylesheet" href="file://{self.page_file.parent}/page.css"></head>')
+        self.two_rounds()
+        status, text = self.req("GET", f"{URL}?round=1")
+        self.assertEqual(status, 200)
+        self.assertIn("<p>Text.</p>", text)
+        self.assertNotIn("Revised", text)
+        self.assertIn("Round 1 of 2", text)
+        self.assertIn(time.strftime("%Y", time.localtime()), text)
+        self.assertIn('href="page.html"', text, "a link back to the live page, relative to the round's URL")
+        self.assertIn('href="?round=2"', text)
+        self.assertIn(f'href="../../api/rounds/{ts.RID}/1/export"', text)
+        # no review sync, no Send to agent, no round menu: its comments stay apart from the live page's
+        for s in ("review-sync.js", "TutorSync", "agent-send.js", "AgentSend", "rounds.js"):
+            self.assertNotIn(s, text)
+        self.assertIn(f'data-doc-id="{ts.RID}~round-1"', text)
+        self.assertIn("data-tm-round", text)
+        self.assertIn("#bn-send", text, "the read-only style hides the send, comment and export controls")
+        self.assertIn('href="/documents/area/page.css"', text, "its file:// links are rewritten as the live page's")
+        # the latest round, and through the permanent link
+        self.assertIn("Round 2 of 2", self.req("GET", f"{URL}?round=2")[1])
+        with mock.patch.object(urllib.request.HTTPRedirectHandler, "redirect_request", return_value=None):
+            status, _, headers = self.raw(f"/p/{ts.DOC_ID}?round=1")
+        self.assertEqual((status, headers["Location"]), (302, f"..{URL}?round=1"))
+
+    def test_the_live_page_offers_its_rounds(self):
+        text = self.req("GET", URL)[1]
+        m = re.search(r'<script src="/_template/rounds\.js"></script>\s*<script>Rounds\.page\((.*?)\);</script>', text)
+        self.assertIsNotNone(m)
+        self.assertEqual(json.loads(m.group(1)), {"api": "/api/", "page": ts.RID})
+        self.assertLess(text.index("rounds.js"), text.index("report.js"))
+        self.assertEqual(self.raw("/_template/rounds.js")[0], 200)
+
+    # ---- tidemark rounds ----
+    def cli(self, *argv: str) -> str:
+        out = io.StringIO()
+        with mock.patch.object(config, "load", return_value=dataclasses.replace(self.cfg, base_url=self.base)), \
+                contextlib.redirect_stdout(out):
+            cli.main(["rounds", *argv])
+        return out.getvalue()
+
+    def test_rounds_command_lists_a_pages_rounds(self):
+        path = str(self.page_file)
+        self.assertEqual(self.cli(path), "")
+        self.two_rounds()
+        lines = self.cli(path).splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertRegex(lines[0], r"^2  \d{4}-\d\d-\d\d \d\d:\d\d  send-0002  " + re.escape(self.base + URL + "?round=2") + "$")
+        self.assertTrue(lines[1].startswith("1  "))
+        rounds = json.loads(self.cli(path, "--json"))
+        self.assertEqual([r["n"] for r in rounds], [2, 1])
+        self.assertEqual(rounds[1]["view"], f"{self.base}{URL}?round=1")
+        # with the server down, from the data folder on this machine
+        with mock.patch.object(urllib.request, "urlopen", side_effect=urllib.error.URLError("down")):
+            self.assertEqual(self.cli(path).splitlines(), lines)
+
+
+if __name__ == "__main__":
+    unittest.main()

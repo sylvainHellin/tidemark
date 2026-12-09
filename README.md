@@ -60,6 +60,7 @@ tidemark new <path.html> [--title T] [--id slug] [--theme T]   # report page fro
 tidemark session <path> [--add [ID]]                           # agent sessions that wrote a page (add the current one)
 tidemark open <path>                                           # open the server's copy (Mac), or queue it for the Mac
 tidemark url <path> [--direct]                                 # permanent server link of a page under a configured root
+tidemark rounds <path> [--json]                                # the page's earlier rounds: one per Send to agent, with its view link
 tidemark page outline <path> [--depth N] [--find TEXT|/RE/]    # sections, question cards and items with address, hash, size
 tidemark page get <path> <address>                             # a part's hash, then its exact source (sec:id, q:id, item:id)
 tidemark page check <path>                                     # data-doc-id, unique ids, tags in <main>, complete cards
@@ -91,6 +92,7 @@ The browser tests (`tests/test_browser.py`) open pages in headless Chromium thro
 - Lessons: `<lessons_dir>/<YYYY-MM-DD>_<slug>/` with `index.html`, `lesson.json` and `figures/`; `<lessons_dir>/_assets` is a symlink to `template/` (`tidemark lesson new` creates it).
 - Server state (review sync, inbox, jobs, statuses and tags, Send to agent): `<lessons_dir>/_data/`, never served as files.
 - Send to agent: `_data/agents/<session>.json`, one per pi registered with the server; `_data/sends/<send id>.json` with the export beside it as `<send id>.md`.
+- Round history: `_data/rounds/<page id>/`, one folder per page under the id Send to agent uses, with `rounds.json` (number, time, send ids, hash, size, URL and path of each round), `pages/<sha256>.html` (the page file's exact bytes, once per distinct content) and `exports/<n>.md` (the export round n sent).
 - Status, tags, projects, topic and summary of every page: `<lessons_dir>/_data/items.json`, keyed by the page's `data-doc-id` (its URL when it has none, `tutor:<slug>` for a tutor lesson), so a page that keeps its id keeps them through a move; the lesson tag of a page under a root is its marker, in the file.
   Only a change in the app writes it, and only the fields it sets; every other field of a tutor lesson comes from its `lesson.json` (status `open`, `done` or `archived`; `learning` and `understood` still read as open and done), which the server reads and never writes.
   The older URL-keyed `_data/pages.json` is not read for the list: `tidemark migrate-items`, run once by hand with the server stopped (its `items.json` lock holds only within one process), copies the entry of each URL that names a page today into `items.json` under that page's key (`understood` becomes `done`, `learning` becomes `open`, a field `items.json` already has stays), prints and drops the URLs with no page now, and renames the file `pages.json.migrated`.
@@ -186,6 +188,15 @@ Two pi on the same session on one other machine can therefore both deliver a sen
 A click while a send waits makes a new send, which cancels the page's send only while no agent has taken it yet (state `pending`); once a send is claimed, the page disables its buttons until the send is final, so a click cannot deliver the export twice.
 `GET /api/sends?page=<page id>` lists a page's sends with their state: `pending`, `claimed`, `started`, `failed`, `held`, `cancelled` when a newer send of the page replaced one still pending, or `none` when a send found no agent after waiting out the server's first minute or a busy Paseo agent, so the page offers Start a new agent.
 The Paseo command lines are the config's `[harness.paseo]` keys and Amp's is `[harness.amp] new`; each runs as an argument list with no shell, and only UUIDs, the hex page id and paths the server chose fill their placeholders.
+
+### Round history
+
+Each send the server stores (every route but `none`, `failed` included) keeps a round: the page file's exact bytes at that moment and the export it sent, under `_data/rounds/<page id>/`.
+A send with the same bytes and the same export as the last round joins that round; the same bytes with a new export make a new round that shares the stored copy.
+Only a page with an id of its own keeps rounds, a `data-doc-id` fit for a permanent link or a tutor lesson, since a page keyed by its URL would lose them when it moves.
+`GET /api/rounds?page=<page id>` lists the rounds, newest first; `GET /api/rounds/<page id>/<n>` answers round n's page file as plain text and `GET /api/rounds/<page id>/<n>/export` its export.
+`<page url>?round=N` shows round N read-only: a banner reads "Round N of M" with its date and links to the live page, the rounds before and after it and the export, and the page has no Send, comment or review sync.
+Earlier rounds in the More menu (`template/rounds.js`) lists them once the page has one, and `tidemark rounds <path>` prints them, from the server's `_data` when the server is down.
 
 ## Agent skills
 
