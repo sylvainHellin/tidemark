@@ -787,8 +787,48 @@ class OtherWriters(WriteCase):
         self.assertIn(b'<meta name="tidemark-session" content="pi-session-2">', data)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class CrlfWriters(WriteCase):
+    """The session line and the lesson tag keep a CRLF page's line ends, as `tidemark page` writes do."""
+
+    CRLF_PAGE = HEADED.replace(b"\n", b"\r\n")
+
+    def assertCrlf(self, data: bytes):
+        self.assertEqual(data.count(b"\n"), data.count(b"\r\n"), data)
+
+    def test_send_session_line_keeps_crlf(self):
+        from tidemark.server import agents
+        self.good.write_bytes(self.CRLF_PAGE)
+        with mock.patch.object(agents.library, "_pages", None):
+            agents._add_page_session("no-such-send", "s1", self.good)
+            agents._add_page_session("no-such-send", "s2", self.good)  # the line exists: replaced in place
+        data = self.good.read_bytes()
+        self.assertEqual(data, self.CRLF_PAGE.replace(
+            b'<meta charset="utf-8">\r\n', b'<meta charset="utf-8">\r\n<meta name="tidemark-session" content="s1 s2">\r\n'))
+
+    def test_session_add_keeps_crlf(self):
+        from tidemark import report
+        self.good.write_bytes(self.CRLF_PAGE)
+        with contextlib.redirect_stdout(io.StringIO()):
+            for sid in ("s1", "s2"):
+                report.cmd_session(None, argparse.Namespace(path=str(self.good), add=sid))
+        self.assertCrlf(self.good.read_bytes())
+        self.assertIn(b'content="s1 s2">\r\n<title>', self.good.read_bytes())
+
+    def test_lesson_tag_keeps_crlf(self):
+        from tidemark.server import reports
+        self.good.write_bytes(self.CRLF_PAGE)
+        reports.write_kind(self.good.resolve(), "lesson")
+        self.assertCrlf(self.good.read_bytes())
+        reports.write_kind(self.good.resolve(), "report")
+        self.assertEqual(self.good.read_bytes(), self.CRLF_PAGE)
+
+    def test_a_lf_page_keeps_lf(self):
+        from tidemark import report
+        self.good.write_bytes(HEADED)
+        with contextlib.redirect_stdout(io.StringIO()):
+            report.cmd_session(None, argparse.Namespace(path=str(self.good), add="s1"))
+        self.assertEqual(self.good.read_bytes(), HEADED.replace(
+            b'<meta charset="utf-8">\n', b'<meta charset="utf-8">\n<meta name="tidemark-session" content="s1">\n'))
 
 
 class EdgeAddresses(PageCase):
@@ -835,3 +875,7 @@ class ImplicitlyClosed(PageCase):
                                  "--old", "A note", "--new", "A <em>note")
         self.assertEqual(code, 2, out)
         self.assertUnchanged(before)
+
+
+if __name__ == "__main__":
+    unittest.main()

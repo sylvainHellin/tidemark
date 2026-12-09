@@ -55,7 +55,7 @@ def set_doc_id(page: str, slug: str) -> str:
 # TIDEMARK_SESSION serves any agent harness and wins; else PI_SESSION_ID, unless that is a pi-subagents child;
 # else Amp's AMP_CURRENT_THREAD_ID. The names from before the rename to Tidemark (AGENT_PAGES_SESSION, the meta
 # agent-pages-session and agent-pages-kind) are still read; a page gets the new name when its line is rewritten.
-SESSION_META = re.compile(r'<meta\s+name="(?:tidemark|agent-pages)-session"\s+content="([^"]*)"\s*/?>\n?', re.I)
+SESSION_META = re.compile(r'<meta\s+name="(?:tidemark|agent-pages)-session"\s+content="([^"]*)"\s*/?>(?:\r?\n)?', re.I)
 # The prompt markers of a pi-subagents child (the same test as the tidemark-inbox pi extension).
 SUBAGENT_RE = re.compile(r"<active_agent name=|<sub_agent_context>|operating as a sub-agent")
 HEAD_LINES = 12  # the session header and the system prompt sit in the first lines of a pi session file
@@ -123,22 +123,24 @@ def add_session(page: str, session: str) -> str:
     if not session or ids[-1:] == [session]:
         return page
     kept = [i for i in ids if i != session]
-    line = f'<meta name="tidemark-session" content="{html.escape(" ".join(kept + [session]))}">\n'
+    nl = "\r\n" if "\r\n" in page else "\n"  # the page's own line end
+    line = f'<meta name="tidemark-session" content="{html.escape(" ".join(kept + [session]))}">{nl}'
     if ids:
         return SESSION_META.sub(lambda _: line, page, count=1)
-    anchor = re.search(r'<meta\s+name="(?:tidemark|agent-pages)-kind"[^>]*>\n?', page, re.I) or re.search(r"<meta\s+charset[^>]*>\n?", page, re.I)
+    anchor = re.search(r'<meta\s+name="(?:tidemark|agent-pages)-kind"[^>]*>(?:\r?\n)?', page, re.I) \
+        or re.search(r"<meta\s+charset[^>]*>(?:\r?\n)?", page, re.I)
     if not anchor:
         return page
     end = anchor.end()
     if not anchor.group(0).endswith("\n"):
-        line = "\n" + line.rstrip("\n")
+        line = nl + line[:-len(nl)]
     return page[:end] + line + page[end:]
 
 
 def with_session(data: bytes, session: str) -> bytes | None:
-    """A page file's bytes with the session added as add_session adds it, read as Path.read_text reads (line ends
-    made \\n); None when the page already ends its list with it or has no place for the line."""
-    text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    """A page file's bytes with the session added as add_session adds it, every other byte and the line ends kept;
+    None when the page already ends its list with it or has no place for the line."""
+    text = data.decode("utf-8")
     revised = add_session(text, session)
     return None if revised == text else revised.encode("utf-8")
 
