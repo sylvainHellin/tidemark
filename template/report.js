@@ -523,6 +523,7 @@
     sun: '<svg class="i sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
     moon: '<svg class="i moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
     pick: '<svg class="i" viewBox="0 0 24 24"><path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/><path d="M5 21a2 2 0 0 1-2-2"/><path d="M9 3h1"/><path d="M9 21h2"/><path d="M14 3h1"/><path d="M3 9v1"/><path d="M21 9v2"/><path d="M3 14v1"/><path d="m12 12 4 10 1.7-4.3L22 16Z"/></svg>',
+    highlight: '<svg class="i" viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>',
     comment: '<svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     question: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>',
     close: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
@@ -583,7 +584,9 @@
       '<button class="bn-btn bn-chg-read" id="bn-chg-read" type="button" title="Mark this version as read: the marks go away and the next revision is compared against this one" aria-label="Mark as read">' + ICON.read + '</button>' +
       '</span>' +
       '<button class="bn-btn bn-pick" id="bn-pick" type="button" aria-pressed="false" title="Comment on an element (Cmd+Shift+E)">' + ICON.pick + '<span class="lbl">Pick</span></button>' +
-      '<button class="bn-btn bn-comments" id="bn-comments" type="button" aria-pressed="false" title="Comments, notes and export (c)">' + ICON.comment + '<span class="n" id="bn-comments-n">0</span><span class="bn-qcount" id="bn-q-wrap" hidden>' + ICON.question + '<span class="n" id="bn-q-n">0/0</span></span></button>' +
+      '<button class="bn-btn bn-hl" id="bn-hl" type="button" aria-pressed="false" title="Highlight: drag over text with the pen or the mouse to comment on it; a finger still scrolls">' + ICON.highlight + '<span class="lbl">Highlight</span></button>' +
+      /* The panel button: the comment symbol, or on a page with question cards the answered count in its place. */
+      '<button class="bn-btn bn-comments" id="bn-comments" type="button" aria-pressed="false" title="Comments, notes and export (c)"><span class="bn-cicon">' + ICON.comment + '</span><span class="bn-qcount" id="bn-q-wrap" hidden>' + ICON.question + '<span class="n" id="bn-q-n">0/0</span></span></button>' +
       /* Actions used once per round and settings sit in the More menu; the app adds its own items to #bn-menu-app. */
       '<span class="bn-more-wrap" id="bn-more-wrap">' +
       '<button class="bn-btn bn-more" id="bn-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="bn-menu" aria-label="More" title="More: export, send, clear, light or dark, Vim keys">' + ICON.more + '</button>' +
@@ -2852,7 +2855,7 @@
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedulePins);
 
     /* ---------- Panel ---------- */
-    var trigger = $('bn-comments'), trigN = $('bn-comments-n'), pickBtn = $('bn-pick');
+    var trigger = $('bn-comments'), pickBtn = $('bn-pick');
     var drawer = ui(el('aside', 'anno-drawer'));
     drawer.setAttribute('aria-label', 'Comments');
     var head = el('div', 'anno-head');
@@ -3165,9 +3168,9 @@
       if (stale) ansList.appendChild(el('li', 'anno-empty', stale + (stale === 1 ? ' saved answer belongs to a question' : ' saved answers belong to questions') + ' no longer on the page.'));
     }
     function renderPanel() {
-      trigN.textContent = String(store.length);
       var qWrap = $('bn-q-wrap');
       if (qWrap) { qWrap.hidden = !questions.length; $('bn-q-n').textContent = answeredCount() + '/' + questions.length; }
+      trigger.classList.toggle('has-q', !!questions.length);
       trigger.setAttribute('aria-label', store.length + ' comments' + (questions.length ? ', ' + answeredCount() + ' of ' + questions.length + ' questions answered' : ''));
       headCount.textContent = String(store.length);
       headAns.hidden = !questions.length;
@@ -3175,7 +3178,7 @@
       renderAnswers();
       list.textContent = '';
       if (!ordered.length) {
-        list.appendChild(el('li', 'anno-empty', 'Select text and choose Add comment (Cmd+Shift+M), or press Pick (Cmd+Shift+E) and click an element.'));
+        list.appendChild(el('li', 'anno-empty', 'Select text and choose Add comment (Cmd+Shift+M), press Highlight and drag over text, or press Pick (Cmd+Shift+E) and click an element.'));
         return;
       }
       ordered.forEach(function (c) {
@@ -3210,7 +3213,7 @@
       if (!open && drawer.contains(document.activeElement)) document.activeElement.blur();
       openDrawer(open);
     }
-    function unpick(fn) { return function () { if (picking) setPick(false); fn(); }; }
+    function unpick(fn) { return function () { if (picking) setPick(false); if (highlighting) setHighlight(false); fn(); }; }
     command({ id: 'notes', leader: 'n', name: 'General notes', keys: ['n'], order: 10, help: 'Open the panel with the cursor in General notes',
               run: unpick(focusNotes) });
     command({ id: 'panel', leader: 'c', name: 'Comments panel', keys: ['c'], order: 20, help: 'Open or close the panel', run: unpick(togglePanel) });
@@ -3221,6 +3224,9 @@
     command({ id: 'pick', leader: 'p', name: 'Pick an element', keys: ['Mod+Shift+E'], repeat: true, order: 60,
               help: 'Pick an element; <kbd>\u2191</kbd> <kbd>\u2193</kbd> widen or narrow, <kbd>Enter</kbd> comments',
               run: function () { setPick(!picking); } });
+    command({ id: 'highlight', leader: 'i', name: 'Highlight mode', repeat: true, order: 65,
+              help: 'Drag over text with the pen or the mouse to comment on it; Esc leaves the mode',
+              run: function () { setHighlight(!highlighting); } });
     command({ id: 'export', leader: 'e', name: 'Export Markdown', keys: ['Mod+Shift+X'], order: 70,
               help: 'Export comments, answers and notes as Markdown to the clipboard', run: function () { exportMd(true); } });
     /* Cmd+Enter acts in the comment box, the general notes and an answer box; Esc everywhere, as its handlers decide. */
@@ -3235,12 +3241,12 @@
        the figure viewer, a change note or the More menu. */
     function escapable() {
       var lb = $('bn-lightbox');
-      return !!modal || picking || document.activeElement === $('bn-q') || !!pop || !addBtn.hidden || doneBox() ||
+      return !!modal || picking || highlighting || document.activeElement === $('bn-q') || !!pop || !addBtn.hidden || doneBox() ||
         drawer.classList.contains('open') || document.body.classList.contains('bn-toc-open') || !!page.cursor.mode() ||
         (!!lb && !lb.hidden) || !!document.querySelector('.bn-chg-pop') || !$('bn-menu').hidden;
     }
     command({ id: 'close', name: 'Close', keys: ['Esc'], local: true, order: 110, when: escapable,
-              help: 'Leave pick mode, the search, a comment box or the panel; close the outline, a figure, a change note or the More menu',
+              help: 'Leave pick or highlight mode, the search, a comment box or the panel; close the outline, a figure, a change note or the More menu',
               run: function () { press('Escape'); } });
     /* Send sits in the More menu and the panel, offered while not busy; Start a new agent (or Resume anyway) only
        while the status line or the open panel shows its button. */
@@ -3902,6 +3908,7 @@
     }
     function setPick(on) {
       picking = !!on;
+      if (picking && highlighting) setHighlight(false);
       document.body.classList.toggle('bn-picking', picking);
       pickBtn.setAttribute('aria-pressed', picking ? 'true' : 'false');
       hint.hidden = !picking;
@@ -3950,6 +3957,10 @@
         }
         if (k === 'Enter' && pickCur) { e.preventDefault(); var t = pickCur; setPick(false); startElement(t); return; }
       }
+      /* Esc leaves highlight mode once nothing else is open: a comment box and the panel close first. */
+      if (k === 'Escape' && highlighting && !pop && !drawer.classList.contains('open') && !editable(e.target)) {
+        e.preventDefault(); setHighlight(false); return;
+      }
       if (k === 'Escape' && !editable(e.target)) {
         closePop(); addBtn.hidden = true;
         if (drawer.classList.contains('open')) openDrawer(false);
@@ -3958,6 +3969,116 @@
         openDrawer(false);
       }
     });
+
+    /* ---------- Highlight mode ---------- */
+    /* Highlight in the bar works as a PDF reader's highlighter: while it is on, a drag with a pen or a mouse over the
+       page selects whole words, drawn in the comment colour as it goes, and the release opens the comment box on them
+       through the same path as a text selection. A finger still scrolls, and its long press still selects; a pen's
+       touch has its default prevented, so iOS neither scrolls nor starts its own selection or callout. A pen's tap
+       opens the highlight or follows the link under it, as a click does. Controls (question cards, buttons, boxes)
+       keep their own behaviour. The mode stays on for the next passage until the button, the command or Esc. */
+    var highlighting = false, hlDrag = null, hlBtn = $('bn-hl');
+    var hlLive = ui(el('div', 'bn-hl-live'));
+    hlLive.hidden = true; /* hidden between drags, or a triple click's selection runs on into it */
+    document.body.appendChild(hlLive);
+    var HL_SKIP = 'input, textarea, select, button, label, summary, [contenteditable], [data-bn-ui]';
+    var HL_WORD = /[\p{L}\p{N}_'\u2019]/u;
+    function setHighlight(on) {
+      highlighting = !!on;
+      if (highlighting && picking) setPick(false);
+      document.body.classList.toggle('bn-highlighting', highlighting);
+      hlBtn.setAttribute('aria-pressed', highlighting ? 'true' : 'false');
+      hlEnd();
+      if (highlighting) addBtn.hidden = true;
+    }
+    function hlEnd() { hlDrag = null; hlLive.textContent = ''; hlLive.hidden = true; }
+    /* The text position under a point, or null off the page's own text. */
+    function caretAt(x, y) {
+      var n = null, o = 0;
+      if (document.caretPositionFromPoint) {
+        var p = document.caretPositionFromPoint(x, y);
+        if (p) { n = p.offsetNode; o = p.offset; }
+      } else if (document.caretRangeFromPoint) {
+        var r = document.caretRangeFromPoint(x, y);
+        if (r) { n = r.startContainer; o = r.startOffset; }
+      }
+      if (!n || n.nodeType !== 3 || !main.contains(n)) return null;
+      var u = n.parentElement.closest('[data-bn-ui]'); /* struck-through deleted words, badges */
+      return (u && main.contains(u)) ? null : { node: n, offset: o };
+    }
+    function inOrder(a, b) {
+      var r = document.createRange();
+      r.setStart(a.node, a.offset);
+      return r.comparePoint(b.node, b.offset) >= 0;
+    }
+    /* Both ends widen to the whole word they fall in, and leave the spaces at the edges out. */
+    function hlRange(a, b) {
+      if (!a || !b) return null;
+      if (!inOrder(a, b)) { var t = a; a = b; b = t; }
+      var s = a.node.nodeValue, i = a.offset, f = b.node.nodeValue, j = b.offset;
+      if (i < s.length && HL_WORD.test(s[i])) while (i > 0 && HL_WORD.test(s[i - 1])) i--;
+      if (j > 0 && HL_WORD.test(f[j - 1])) while (j < f.length && HL_WORD.test(f[j])) j++;
+      if (a.node === b.node) { while (i < j && /\s/.test(s[i])) i++; while (j > i && /\s/.test(f[j - 1])) j--; }
+      var r = document.createRange();
+      try { r.setStart(a.node, i); r.setEnd(b.node, j); } catch (x) { return null; }
+      return r.collapsed ? null : r;
+    }
+    function drawLive(r) {
+      hlLive.textContent = '';
+      hlLive.hidden = !r;
+      if (!r) return;
+      [].forEach.call(r.getClientRects(), function (b) {
+        if (!b.width || !b.height) return;
+        var d = el('div');
+        d.style.left = b.left + 'px'; d.style.top = b.top + 'px';
+        d.style.width = b.width + 'px'; d.style.height = b.height + 'px';
+        hlLive.appendChild(d);
+      });
+    }
+    function hlStarts(t) {
+      if (!highlighting || !t || t.nodeType !== 1 || !main.contains(t)) return false;
+      var s = t.closest(HL_SKIP); /* the layout around main is chrome too: only a control inside main counts */
+      return !s || !main.contains(s);
+    }
+    hlBtn.addEventListener('click', function () { setHighlight(!highlighting); });
+    document.addEventListener('pointerdown', function (e) {
+      if (!e.isPrimary || (e.pointerType !== 'pen' && e.pointerType !== 'mouse') || e.button !== 0 || !hlStarts(e.target)) return;
+      e.preventDefault(); /* a mouse makes no selection of its own; the comment box keeps the focus until replaced */
+      var a = caretAt(e.clientX, e.clientY);
+      hlDrag = { id: e.pointerId, kind: e.pointerType, a: a, b: a, x: e.clientX, y: e.clientY, moved: false, target: e.target };
+    }, true);
+    document.addEventListener('pointermove', function (e) {
+      var d = hlDrag;
+      if (!d || e.pointerId !== d.id) return;
+      e.preventDefault();
+      if (!d.moved && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) return;
+      d.moved = true;
+      var b = caretAt(e.clientX, e.clientY);
+      if (b) { d.b = b; if (!d.a) d.a = b; }
+      drawLive(hlRange(d.a, d.b));
+    }, true);
+    document.addEventListener('pointerup', function (e) {
+      var d = hlDrag;
+      if (!d || e.pointerId !== d.id) return;
+      hlEnd();
+      if (!d.moved) {
+        /* a mouse's click goes on as usual; a pen's touch was held back, so its tap clicks here */
+        var t = d.kind === 'pen' && d.target.closest('mark.anno, a[href]');
+        if (t) t.click();
+        return;
+      }
+      var r = hlRange(d.a, d.b);
+      if (r && norm(plain(r)).length >= 2) startText(r);
+    }, true);
+    document.addEventListener('pointercancel', function (e) { if (hlDrag && e.pointerId === hlDrag.id) hlEnd(); }, true);
+    /* A pen: the drag its pointerdown just started (browsers send it before touchstart), or Safari's stylus touch. */
+    document.addEventListener('touchstart', function (e) {
+      var t = e.changedTouches[0];
+      if (!highlighting || e.touches.length !== 1 || !t) return;
+      if ((hlDrag && hlDrag.kind === 'pen') || (t.touchType === 'stylus' && hlStarts(e.target))) e.preventDefault();
+    }, { capture: true, passive: false });
+    document.addEventListener('touchmove', function (e) { if (hlDrag && hlDrag.kind === 'pen') e.preventDefault(); },
+                              { capture: true, passive: false });
 
     /* The recommended option: its first "(recommended)", the change view's deleted words aside, goes into a marker in
        the accent colour (the text stays as written, so the revision hash does not change); data-recommended on an
@@ -4666,6 +4787,8 @@
       resolve: resolve,
       pick: setPick,
       picking: function () { return picking; },
+      highlight: setHighlight,
+      highlighting: function () { return highlighting; },
       editor: function () { return pop; },
       vim: function (on) { if (on !== undefined) setVim(on); return vimOn; },
       open: openDrawer,

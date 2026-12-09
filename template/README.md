@@ -207,6 +207,9 @@ Ways to comment:
 - Text: select any text, then press Add comment or Cmd+Shift+M.
   The quote is highlighted and numbered.
   On a touch screen, a long press selects text and Add comment appears under the selection.
+- Highlight: press Highlight in the top bar (Space i with Vim keys), then drag over text with a pen or the mouse; both ends widen to whole words, the passage shows in the comment colour as it is drawn, and the release opens the comment box on it.
+  A finger still scrolls and its long press still selects, and a pen's touch neither scrolls the page nor calls up the system's text menu.
+  A tap opens the highlight or follows the link under it, controls in question cards keep their own behaviour, and the mode stays on for the next passage until Highlight is pressed again or Esc, once no comment box or panel is open; Pick and Highlight turn each other off.
 - Element: press Pick in the top bar or Cmd+Shift+E, then click a paragraph, list item, table cell or row, table, heading, figure, image, code block, callout, card or key figure.
   The element under the cursor is outlined while hovering; the arrow keys widen to the enclosing element (a cell to its row, a row to its table) and back, Enter or a click opens the comment box, and Esc leaves pick mode.
   A commented element keeps a dashed outline and a numbered badge.
@@ -227,8 +230,8 @@ On a page opened from disk there is no server to keep the image, so a pasted ima
 
 The panel lists, top to bottom, the general notes, the comments in document order and the answers.
 Its header counts both, as in "Comments 2 · Answers 1".
-The panel button in the top bar carries only symbols: the comment count, and on a page with question cards a second counter, answered of total ("0/2").
-The top bar keeps what is used while reading (outline, title, search, change marks, Pick, the panel button); what is clicked once per round or rarely sits in the More menu (three dots) at its right end, at every width.
+The panel button in the top bar carries only symbols: the comment symbol, or on a page with question cards the question symbol and the answered count in its place ("0/2").
+The top bar keeps what is used while reading (outline, title, search, change marks, Pick, Highlight, the panel button); what is clicked once per round or rarely sits in the More menu (three dots) at its right end, at every width.
 The menu holds Send to agent (on a page the server serves), Export Markdown, Clear all, Earlier rounds (on a page the server serves, once it has a round), the light or dark switch and Vim keys; the app adds Download for offline and Open the page alone when it shows the page.
 The arrow keys, Home and End move through it, and Esc, Tab or a click outside close it.
 With the panel closed, the result of an item ("Copied to clipboard as Markdown.", "Nothing to export yet.") shows for three seconds in a small toast under the bar.

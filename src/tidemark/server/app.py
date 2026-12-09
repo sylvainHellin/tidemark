@@ -105,7 +105,7 @@ ROUND_CSP = ("sandbox allow-popups allow-popups-to-escape-sandbox; script-src 'n
              "form-action 'none'")
 FONT_EXT = {".woff", ".woff2", ".ttf", ".otf"}
 # an earlier round is read-only: no comment, send, export or clear control of report.js, should a browser run it
-ROUND_STYLE = ("#bn-send,#bn-pick,#bn-comments,#bn-chg,#bn-export,#bn-clear,.anno-add,.anno-drawer,.anno-pop"
+ROUND_STYLE = ("#bn-send,#bn-pick,#bn-hl,#bn-comments,#bn-chg,#bn-export,#bn-clear,.anno-add,.anno-drawer,.anno-pop"
                "{display:none!important}"
                ".tm-round-bar{position:sticky;top:0;z-index:2147483000;display:flex;flex-wrap:wrap;gap:.4rem 1rem;"
                "align-items:baseline;padding:.45rem 1rem;font:14px/1.4 system-ui,sans-serif;background:#fff4c2;"

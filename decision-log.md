@@ -1,5 +1,14 @@
 # Decision log
 
+## 2026-12-09 - Highlight in the page bar: a pen or mouse drag over text opens the comment box, and the panel button drops the comment count
+Why: on the iPad, commenting on text with the Pencil meant timing a long press, then hitting Add comment under the system's Copy and Find menu, and a missed press scrolled the page.
+Rule: Highlight sits after Pick; while it is on, a drag with a pen or a mouse selects whole words and its release opens the comment box through the same path as a text selection; a finger still scrolls and long-presses as before.
+Rule: the mode stays on until Highlight, Space i or Esc (once no comment box or panel is open); Pick and Highlight turn each other off.
+Rule: the panel button shows the comment symbol, or on a page with question cards the question symbol and the answered count, never the number of comments.
+Rejected: a finger drag that highlights (the iPad would lose its one-finger scroll).
+Source: Sylvain, "a highlight mode, that would then automatically open the comment component, would be useful", 2026-12-09.
+Status: accepted
+
 ## 2026-12-09 - All pages is a command on every served page, Space h with Vim keys, and the app's palette finds it by "home"
 Why: Sylvain could reach the library's home only by clicking.
 Rule: the page command `home` keeps the app's name, All pages; in the app it moves the app to `#/`, on a page opened alone from the server it opens the server's root, and a page from disk does not offer it.

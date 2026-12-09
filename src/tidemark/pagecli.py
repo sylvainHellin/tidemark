@@ -67,7 +67,7 @@ NOTOC_TAGS = {"figure", "details"}
 CHROME_IDS = frozenset({
     "top", "bn-toc", "bn-toc-btn", "bn-toc-list", "bn-lightbox", "bn-doc-title", "bn-search", "bn-q", "bn-count",
     "bn-prev", "bn-next", "bn-filter", "bn-chg", "bn-chg-tog", "bn-chg-n", "bn-chg-prev", "bn-chg-next",
-    "bn-chg-read", "bn-pick", "bn-comments", "bn-comments-n", "bn-q-wrap", "bn-q-n", "bn-more-wrap", "bn-more",
+    "bn-chg-read", "bn-pick", "bn-hl", "bn-comments", "bn-q-wrap", "bn-q-n", "bn-more-wrap", "bn-more",
     "bn-menu", "bn-send", "bn-export", "bn-clear", "bn-theme", "bn-vim", "bn-menu-app"})
 # report.js keeps its used ids in a plain object, so a name Object.prototype has counts as used ("Constructor"
 # becomes constructor-2); only the all-lowercase ones can be slugs, the rest are listed to match it exactly.

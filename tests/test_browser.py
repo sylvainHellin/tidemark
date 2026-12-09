@@ -963,6 +963,123 @@ class QuestionCards(Browser):
         self.assertIn("> Does the ruling extend to U?\n", self.export())
 
 
+class HighlightMode(Browser):
+    """Highlight in the bar: a drag with a pen or a mouse selects whole words and opens the comment box at once; a
+    finger still scrolls, and the mode stays on until it is pressed again or Esc."""
+
+    BODY = "<p id='a'>Alpha bravo charlie delta echo foxtrot.</p><p id='b'>Golf hotel india.</p>"
+
+    def point(self, needle: str, i: int) -> tuple[float, float]:
+        """Middle of character i of needle in the first text node that holds it."""
+        return self.page.evaluate("""([needle, i]) => {
+            const w = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT); let n;
+            while ((n = w.nextNode()) && n.nodeValue.indexOf(needle) === -1) {}
+            const k = n.nodeValue.indexOf(needle) + i, r = document.createRange();
+            r.setStart(n, k); r.setEnd(n, k + 1);
+            const b = r.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2];
+        }""", [needle, i])
+
+    def mouse_drag(self, a: tuple[float, float], b: tuple[float, float]) -> None:
+        m = self.page.mouse
+        m.move(*a); m.down(); m.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); m.move(*b); m.up()
+
+    def pointer_drag(self, kind: str, a: tuple[float, float], b: tuple[float, float]) -> dict:
+        """A drag by a pen or a finger as pointer and touch events; says which events had their default prevented."""
+        return self.page.evaluate("""([kind, a, b]) => {
+            const out = {}, at = p => document.elementFromPoint(p[0], p[1]);
+            const ptr = (type, p) => { const e = new PointerEvent(type, { pointerType: kind, pointerId: 7, isPrimary: true,
+                clientX: p[0], clientY: p[1], button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1,
+                bubbles: true, cancelable: true, composed: true });
+              at(p).dispatchEvent(e); out[type] = e.defaultPrevented; };
+            const touch = (type, p) => { let e;
+              try { const t = new Touch({ identifier: 7, target: at(p), clientX: p[0], clientY: p[1] });
+                    e = new TouchEvent(type, { touches: type === 'touchend' ? [] : [t], changedTouches: [t], bubbles: true, cancelable: true }); }
+              catch (x) { return; }
+              at(p).dispatchEvent(e); out[type] = e.defaultPrevented; };
+            ptr('pointerdown', a); touch('touchstart', a);
+            const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            ptr('pointermove', m); touch('touchmove', m); ptr('pointermove', b);
+            ptr('pointerup', b); touch('touchend', b);
+            return out;
+        }""", [kind, a, b])
+
+    def quote(self) -> str:
+        return self.page.locator(".anno-pop .quote").text_content()
+
+    def test_a_mouse_drag_selects_whole_words_and_opens_the_comment_box(self):
+        self.open(self.write(sections(self.BODY), "hl-mouse"))
+        self.page.evaluate("bn.review.vim(false)")
+        self.page.click("#bn-hl")
+        self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "true")
+        self.mouse_drag(self.point("bravo", 2), self.point("delta", 1))
+        self.page.wait_for_selector(".anno-pop textarea")
+        self.assertEqual(self.quote(), "bravo charlie delta", "both ends widen to the whole word")
+        self.assertTrue(self.page.evaluate("document.activeElement === document.querySelector('.anno-pop textarea')"))
+        self.page.keyboard.type("note one")
+        self.page.keyboard.press("Control+Enter")
+        self.assertEqual(self.page.evaluate("bn.review.comments().map(c => [c.quote, c.body])"),
+                         [["bravo charlie delta", "note one"]])
+        self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "true", "the mode stays on for the next passage")
+
+        self.mouse_drag(self.point("india", 3), self.point("Golf", 1))
+        self.page.wait_for_selector(".anno-pop textarea")
+        self.assertEqual(self.quote(), "Golf hotel india", "a drag backwards gives the same words in reading order")
+        self.page.keyboard.press("Escape")
+        self.assertFalse(self.page.locator(".anno-pop").count())
+        self.page.keyboard.press("Escape")
+        self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "false", "Esc with nothing open leaves the mode")
+        self.mouse_drag(self.point("echo", 1), self.point("foxtrot", 2))
+        self.page.wait_for_timeout(100)
+        self.assertFalse(self.page.locator(".anno-pop").count(), "without the mode a drag only selects")
+
+    def test_a_pen_drag_highlights_and_a_finger_drag_scrolls(self):
+        self.open(self.write(sections(self.BODY), "hl-pen"))
+        self.page.evaluate("bn.review.highlight(true)")
+        finger = self.pointer_drag("touch", self.point("Alpha", 1), self.point("charlie", 1))
+        self.assertIn("touchstart", finger, "the browser builds touch events")
+        self.assertFalse(finger["touchstart"] or finger["touchmove"], "a finger keeps its scroll")
+        self.assertFalse(self.page.locator(".anno-pop").count())
+        pen = self.pointer_drag("pen", self.point("Alpha", 1), self.point("charlie", 1))
+        self.assertTrue(pen["touchstart"] and pen["touchmove"], "a pen's touch does not scroll the page")
+        self.page.wait_for_selector(".anno-pop textarea")
+        self.assertEqual(self.quote(), "Alpha bravo charlie")
+
+    def test_a_tap_opens_a_comment_instead_of_starting_one(self):
+        self.open(self.write(sections(self.BODY), "hl-tap"))
+        self.page.evaluate("""() => { const t = document.getElementById('a').firstChild, r = document.createRange();
+          r.setStart(t, 6); r.setEnd(t, 11); bn.review.addForRange(r, 'kept'); bn.review.vim(false); }""")
+        self.page.evaluate("bn.review.highlight(true)")
+        p = self.point("bravo", 2)
+        self.pointer_drag("pen", p, p)
+        self.page.wait_for_selector(".anno-pop textarea")
+        self.assertEqual(self.page.input_value(".anno-pop textarea"), "kept", "a tap on a highlight opens its comment")
+        self.page.keyboard.press("Escape")
+        p = self.point("echo", 1)
+        self.pointer_drag("pen", p, p)
+        self.page.wait_for_timeout(100)
+        self.assertFalse(self.page.locator(".anno-pop").count(), "a tap on plain text starts nothing")
+
+    def test_highlight_and_pick_exclude_each_other(self):
+        self.open(self.write(sections(self.BODY), "hl-pick"))
+        self.page.click("#bn-hl")
+        self.page.click("#bn-pick")
+        self.assertTrue(self.page.evaluate("bn.review.picking()"))
+        self.assertFalse(self.page.evaluate("bn.review.highlighting()"))
+        self.page.click("#bn-hl")
+        self.assertFalse(self.page.evaluate("bn.review.picking()"))
+        self.assertTrue(self.page.evaluate("bn.review.highlighting()"))
+
+    def test_the_panel_button_shows_the_answered_count_alone(self):
+        self.open(self.write(sections(self.BODY), "hl-bar-plain"))
+        btn = self.page.locator("#bn-comments")
+        self.assertEqual(btn.inner_text().strip(), "", "no comment count in the bar")
+        self.assertTrue(btn.locator("svg.i").first.is_visible(), "the comment symbol opens the panel on a page without questions")
+        self.open(self.write(sections(self.BODY + QuestionCards.SINGLE), "hl-bar-q"))
+        btn = self.page.locator("#bn-comments")
+        self.assertEqual(btn.inner_text().strip(), "0/1")
+        self.assertEqual(btn.locator("svg.i:visible").count(), 1, "the question symbol alone")
+
+
 class ItemState(Browser):
     """An element with data-item-id gets Read (folds it to its title line) and Archive (hides it, with Undo); the state
     is kept under the item id, so it survives a revision of the page."""

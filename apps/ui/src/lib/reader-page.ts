@@ -288,7 +288,7 @@ function wire(d: Document, w: Window, hooks: PageHooks) {
   const busy = () => {
     const b = d.body
     if (!b) return true
-    if (b.classList.contains('bn-picking') || b.classList.contains('bn-toc-open')) return true
+    if (b.classList.contains('bn-picking') || b.classList.contains('bn-highlighting') || b.classList.contains('bn-toc-open')) return true
     const lb = d.getElementById('bn-lightbox')
     if (lb && !lb.hidden) return true
     return !!d.querySelector('.anno-pop, .anno-drawer.open, .bn-modal, .bn-app-st-menu:not([hidden])')

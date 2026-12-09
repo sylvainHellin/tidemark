@@ -132,7 +132,7 @@ plus a "Jobs" tab.
 19. Every page, a lesson included, in an iframe of the page reader; a new url replaces the iframe location (no extra history entries). The lesson reader (`ReaderView.tsx`, its app bar and review bar) was merged into it on 2026-11-25. **M**
 20. `reader.css` injected into the page (media-gated to phone widths); prose tables become one card per row in a narrow text column, done by the template (`report.js` + `report.css`) since 2026-11-28. **M**
 21. ~~"Opened" ping~~: removed with the one list; nothing showed it. **W+M**
-22. One bar, the page's own: Back, title, search, Pick, comments, status, More menu. **W+M**
+22. One bar, the page's own: Back, title, search, Pick, Highlight, comments, status, More menu. **W+M**
 23. Status Open / Done / Archived from the status button (`PATCH api/items/<id>`); Sent shows while an agent has the page (Send to agent sets it, a change of the page file opens it again). **W+M**
 24. Project chips with unlink, "+ project" picker (search, keyboard, toggle). **W**
 25. Edit topic / title / summary (PATCH): dialog on desktop, sheet on phone; tags have their own editor (70). **W**
