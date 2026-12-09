@@ -113,6 +113,32 @@ class RoundHistory(unittest.TestCase):
         self.assertEqual(len(list((self.store() / "pages").iterdir())), 1)
         self.assertEqual(self.req("GET", f"/api/rounds/{ts.RID}/3/export")[1], MD2)
 
+    def test_sends_at_the_same_time_each_keep_their_round(self):
+        import threading
+        self.listen(ts.S_NEW, where="t1")
+        ids = [f"send-{i:04d}" for i in range(1, 13)]
+        results: dict[str, tuple] = {}
+
+        def go(sid: str) -> None:
+            results[sid] = self.send(sid, markdown=f"# Comments\n\nFrom {sid}.\n")
+
+        threads = [threading.Thread(target=go, args=(sid,)) for sid in ids]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        self.assertEqual(sorted(results), ids)
+        self.assertTrue(all(status == 200 for status, _ in results.values()), results)
+        body = self.rounds()
+        self.assertEqual(body["count"], len(ids))
+        self.assertEqual(sorted(r["n"] for r in body["rounds"]), list(range(1, len(ids) + 1)))
+        self.assertEqual(sorted(s for r in body["rounds"] for s in r["sends"]), ids)
+        for r in body["rounds"]:  # each round's export is the one its own send carried
+            self.assertEqual(self.req("GET", f"/api/rounds/{ts.RID}/{r['n']}/export")[1],
+                             f"# Comments\n\nFrom {r['sends'][0]}.\n")
+        stored = json.loads((self.store() / "rounds.json").read_text())
+        self.assertEqual(len(stored["rounds"]), len(ids))
+
     def test_a_round_keeps_the_page_as_it_was_when_sent(self):
         # an edit while the route is looked up (here a slow Paseo status) is not what the reader sent
         self.paseo_agent(ts.S_NEW)
