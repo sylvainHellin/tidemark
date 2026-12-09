@@ -131,6 +131,7 @@ Then set `base_url = "https://<machine>.<tailnet>.ts.net:8443"` in the config; H
 For an address of your own, such as `https://tidemark.example.com`, point a DNS record at the machine's tailnet IP and put a reverse proxy there that gets its certificate by a DNS-01 challenge, Caddy with your DNS provider's module for instance; `base_url` is then that address.
 The proxy has to pass `text/event-stream` responses through unbuffered, as Caddy's `reverse_proxy` does by default, or pages stop following their files.
 An old address can stay alive as a redirect: `tailscale serve` on the old port to a loopback site of the proxy that answers `redir https://tidemark.example.com{uri} 308`.
+The app's offline worker on the old address checks `/sw.js` for updates and cannot follow a redirect, so that path answers 200 (no-store) with a worker that deletes the caches, unregisters itself and calls `navigate()` on each open window to the same path on the new address.
 On an iPhone, open that URL in Safari and use Share, Add to Home Screen.
 
 An open page follows its file: `GET /api/pages/events?url=<page url>` is a Server-Sent Events stream that sends `change` with the file's new revision (the `X-Tidemark-Revision` header the page answers with) within about a second of a write, and `gone` when the file is deleted or moved.
