@@ -1,5 +1,18 @@
 # Decision log
 
+## 2026-12-09 - The top bar is chosen per client: a Customize bar dialog, screen-dependent defaults, overflow into the More menu; change marks start off
+Why: on the iPad the bar overflowed and pushed the More button off the screen, so its commands were out of reach; Sylvain rarely uses the change marks and never the change arrows or Mark as read, and his iPad, iPhone and Mac need different bars.
+Rule: the outline button and the title sit at the left and the More button at the right end; every other action (Search, Changes, Pick, Highlight, Comments panel, General notes, Send to agent, Export Markdown, Download Markdown, Clear all, Previous change, Next change, Mark as read, Dark mode, Vim keys) sits either on the bar or in the More menu, in one order, and an action the page does not offer is in neither.
+Rule: Customize bar, the last item of the More menu and the command `bar.customize`, opens a centred dialog with one row per action: its icon and name, an "On the bar" checkbox, Up and Down buttons, Reset to default and Done; changes apply at once.
+Rule: localStorage `bn-bar` holds the order and the actions on the bar for the browser; unknown ids are dropped and new actions join the end of the menu.
+Rule: without a stored choice, a phone (short side under 600 px) gets Highlight and the Comments panel on the bar, a tablet (under 1100 px wide or a touch screen) Search, Changes, Highlight and the Comments panel, a desktop Search, Changes, Pick, Highlight and the Comments panel.
+Rule: while the chosen actions do not fit, the last ones move into the More menu and the title shortens to a minimum, measured again on every resize, so the More button stays on screen at every width.
+Rule: the change marks start off, with the count still on the Changes action; the toggle and `d` are remembered for every page in localStorage `bn-chg-on`, and `[` and `]` show the marks without storing that choice.
+Rule: the app's own bar and menu items (Back, the status, Tags and projects, Text size, Copy link and the rest) stay where the app puts them and are not in the dialog.
+Rejected: a fixed bar with the change arrows (it overflows on the iPad and holds buttons Sylvain never uses); syncing the bar settings through the server (each device needs its own bar).
+Source: chat with Sylvain, 2026-12-09.
+Status: accepted
+
 ## 2026-12-09 - The panel holds only questions and comments; general notes open in a centred dialog; commands live in the More menu
 Why: on the iPad, a swipe over the panel's head, notes or buttons scrolled the page behind it, and the panel mixed reading the answers with export and agent commands.
 Rule: the whole panel is one scroll container with its title row sticky at the top; it contains its own scrolling, also when its lists are shorter than the panel, and a gesture outside it still scrolls the page.

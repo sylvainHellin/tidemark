@@ -239,9 +239,8 @@ Below it come two sections, Questions (only on a page with question cards, its h
 Each section header is a button that folds and unfolds its list; both start open, and the browser remembers which are folded for every page (localStorage `bn-panel-sections`).
 The whole panel scrolls as one, with its head staying at the top, and a scroll or swipe over it never scrolls the page behind it, even when its lists are short; the page still scrolls under a gesture outside it.
 The panel button in the top bar ("Questions and comments", `c`) carries only symbols: the comment symbol, or on a page with question cards the question symbol and the answered count in its place ("0/2").
-The top bar keeps what is used while reading (outline, title, search, change marks, Pick, Highlight, the panel button); every command for the round sits in the More menu (three dots) at its right end, at every width.
-The menu holds General notes, Send to agent (on a page the server serves), Export Markdown, Download Markdown, Restore cleared round (while there is a cleared round to restore), Clear all, Earlier rounds (on a page the server serves, once it has a round), the light or dark switch and Vim keys; the app adds Download for offline and Open the page alone when it shows the page.
-The arrow keys, Home and End move through it, and Esc, Tab or a click outside close it.
+The top bar holds the outline button and the title at its left, the More menu (three dots) at its right end at every width, and between them the actions this browser puts on the bar (see The top bar below); every other action sits in the More menu.
+The arrow keys, Home and End move through the menu, and Esc, Tab or a click outside close it.
 The result of an item ("Copied to clipboard as Markdown.", "Nothing to export yet.") shows for three seconds in a small toast under the bar (under the send status line when one shows), beside the panel when the panel is open.
 Cards and export headings name the section only when it is a heading other than the h1, so a comment near the page title carries no section label.
 The Questions section has one card per question that carries a choice, a text or a comment: the question number, its section, the question text, the chosen options (with the reader's own under Other) and the comments on single options.
@@ -263,6 +262,32 @@ The cap and the order rely on the browser's Web Locks API (`navigator.locks`, in
 Clear all opens an in-page dialog, "Clear all comments?", that lists what it deletes: the number of comments, the number of saved answers (every question with a choice, a text or a comment, including questions no longer on the page) and the general notes, each only when present.
 Cancel has the focus, and Esc or a click on the backdrop also cancels; the red Clear all button deletes.
 Tab stays inside the dialog, page shortcuts are off while it is open, and it never prints.
+
+### The top bar
+
+The actions are Search, Changes (the change marks toggle with the count of changes), Pick, Highlight, Comments panel, General notes, Send to agent, Export Markdown, Download Markdown, Clear all, Previous change, Next change, Mark as read, Dark mode and Vim keys.
+Each one sits either on the bar as an icon button or in the More menu, both in one order.
+An action the page does not offer is in neither place: Send to agent on a page opened from disk, and Changes, Previous change, Next change and Mark as read on a page without changes since the last read.
+With Search off the bar, `/` and the palette still search, and the Search item of the menu opens the search field over the bar.
+While the actions on the bar do not fit, the last ones in the order move into the More menu, and the title shortens down to a minimum width; the bar measures itself again on every resize and orientation change, so the More button never leaves the screen.
+
+Customize bar..., the last item of the More menu, and the palette command `bar.customize` open a centred dialog with one row per action.
+A row shows the action's icon and name, an "On the bar" checkbox, and Up and Down buttons that move it in the order.
+Every change applies at once, and Reset to default goes back to the defaults for the screen.
+Tab moves through the rows, Space ticks a box, and Done, Esc or a click on the backdrop close the dialog and give the focus back; on a touch screen every control is at least 40 px.
+The browser keeps the choice for every page in localStorage `bn-bar` (the order and the actions on the bar), so an iPad, a phone and a desktop each keep their own.
+A stored id the page no longer knows is dropped, and an action added later joins the end of the menu.
+
+Without a stored choice, the defaults follow the screen:
+
+- A phone (the screen's short side under 600 px) has Highlight and the Comments panel on the bar.
+- A tablet (a screen under 1100 px wide, or a touch screen) has Search, Changes, Highlight and the Comments panel.
+- A desktop has Search, Changes, Pick, Highlight and the Comments panel.
+
+The More menu lists the actions left off the bar in the same order: Search, Changes and Pick when the screen leaves them off, then General notes, Send to agent, Export Markdown, Download Markdown and Clear all.
+Restore cleared round (while there is a cleared round to restore) and Earlier rounds (on a page the server serves, once it has a round) follow Clear all wherever it sits, then come Previous change, Next change, Mark as read, Dark mode and Vim keys.
+When the app shows the page, it puts Back before the outline button and its status before the More button, and adds its own menu items after Vim keys (Tags and projects, Text size, Hide the bar, Copy link, Download for offline, Open the page alone); none of them is in the dialog.
+Customize bar... is the last item.
 
 ### Shortcuts
 
@@ -286,7 +311,8 @@ Every page command sits in one command list in `report.js`, with an id, a name, 
 The keys above run through that list and the `?` dialog is built from it in the list's order (a command's `order`; `]` and `[` share one row, Ctrl+S has its own through `keyHelp`, and the Alt+click row for the section chevrons sits before `] [`), so a new key shows up there without a second edit.
 `window.bn.commands` exposes the list read-only: `bn.commands.find(c => c.id === 'changes.read').run()` marks the page read.
 `when()` is true exactly when the page offers the action, its button shown, enabled and not behind a dialog or the figure viewer, and `run()` does what that button or key does, nothing while `when()` is false; Close and Save send Esc and Cmd+Enter to the focused element, so they take the same path as the keys.
-Commands without a key: `toc` (contents), `top`, `search.next`, `search.prev`, `search.filter`, `theme`, `home`, `changes.read`, `send`, `send.again` (start a new agent), `download`, `clear`, `restore` (the cleared round) and `vim`.
+Commands without a key: `toc` (contents), `top`, `search.next`, `search.prev`, `search.filter`, `theme`, `home`, `changes.read`, `send`, `send.again` (start a new agent), `download`, `clear`, `restore` (the cleared round), `vim` and `bar.customize`.
+The palette and the `?` dialog list every command wherever its action sits, on the bar or in the More menu.
 `home`, named All pages as the app's list of every page is, goes to the library's home on a page the server serves: in the app it moves the app to its list (`#/`), on a page opened alone it opens the server's root; a page opened from disk does not offer it, and its `?` dialog leaves out Space `h`.
 The command comes with the page template (`report.js`), so a served HTML page that does not load it has no `home` command; in the app the reader's Back link still leads back.
 
@@ -362,7 +388,10 @@ The browser keeps the text of the version the reader last read, and a revised pa
 - Inside a changed block, added words are highlighted in green and removed words sit inline, struck through in red.
   A changed or new block gets a bar in the left gutter, accent for changed and green for new; removed blocks show as a red minus chip where they were, and clicking it shows their text.
 - The outline shows a change count per section, and when the reference was marked read (not a first-visit reference) and something changed, sections without any change collapse on load; folds the reader set on this exact version win.
-- The top bar group appears only when there are changes: the diff button with the count shows or hides every mark for a clean view (`d`), the arrows step through the changes (`]` and `[`, hidden below 720 px), and the double check marks the version as read.
+- The marks start off: a revised page opens clean, and the Changes action shows the count of changes while there are any.
+  Changes (or `d`) shows or hides every mark, and the browser remembers that choice for every page (localStorage `bn-chg-on`), so once the marks are on, pages open with them on.
+  Previous change and Next change (`[` and `]`) step through the changes and show the marks without changing that choice, and Mark as read marks the version as read; the three sit in the More menu by default (see The top bar), and the keys and the palette run them wherever they sit.
+- While the marks are off, the outline shows no change counts and no section collapses for being unchanged.
 - A version counts as read on a successful export or on Mark as read; both store the current text as the new baseline and remove the marks.
 - The first visit stores the page as baseline and marks nothing.
 - Struck-through words are display only: search, comment quotes, selectors and the export ignore them, and the page revision is hashed before they are added.
