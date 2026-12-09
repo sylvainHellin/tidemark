@@ -6,6 +6,10 @@
                                  review layer (report.js) gets review-sync.js and its stored review state in
                                  its head, so comments follow the reader between devices (review_boot), and
                                  agent-send.js with its page id for the Send to agent button
+  GET  /p/<id>                   permanent link: a 302 (no-store, query kept) to the current URL of the page whose
+                                 data-doc-id is <id>, or of the tutor lesson whose slug it is; 404 page for an unknown
+                                 or malformed id (read from the path as sent: no %, /, or leading dot), 409 page
+                                 naming every page that shares it. A page whose file is gone forces a rescan first
   GET  /_template/<path>         the repo template (report.css, report.js, themes, fonts, favicons); folders the
                                  config lists in template_aliases, and /lessons/_assets/, map to it too
   GET  /favicon.ico, /favicon.png, /apple-touch-icon.png   the template's icons
@@ -57,6 +61,7 @@ The agent job runner is off (jobs.TUIOS) until it drives hc instead of tuios.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import mimetypes
 import re
@@ -72,11 +77,12 @@ from .. import REPO, TEMPLATE_DIR
 from ..config import Config, ConfigError
 from . import agents, jobs, library
 from .theme import app_theme_css
-from .reports import ASSET_EXT, PAGE_EXT, PASTED_DIR, Index, Site, hidden, page_kind, pasted_ext, review_id
+from .reports import (ASSET_EXT, INPLACE_PREFIX, PAGE_EXT, PASTED_DIR, Index, Site, hidden, page_id_ok, page_kind,
+                      pasted_ext, review_id)
 
 UI = REPO / "apps" / "ui" / "dist"  # one Vite build (base './') served at / and at /app/
 ROOT_ICONS = {"/favicon.ico", "/favicon.png", "/apple-touch-icon.png"}  # from the template, for every page
-RESERVED = {"api", "app", "assets", "lessons", "_template", "healthz", "index.json", "index.html", "sw.js"}
+RESERVED = {"api", "app", "assets", "lessons", "p", "_template", "healthz", "index.json", "index.html", "sw.js"}
 SW = "sw.js"  # the service worker, served at the app root only (a copy under /app/ would get a narrower scope)
 IMMUTABLE = "public, max-age=31536000, immutable"  # Vite's content-hashed files under assets/
 REVIEW_JS = "/_template/review-sync.js"
@@ -367,6 +373,52 @@ class Handler(BaseHTTPRequestHandler):
         except jobs.JobError as e:
             return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
 
+    def _message(self, status: HTTPStatus, title: str, body: str, links: list[str] = ()):
+        """A short HTML page that says why there is nothing here (body: HTML, already escaped); links go into Link
+        headers too, for a client that reads only the head (tidemark url)."""
+        page = (f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+                f'<title>{html.escape(title)}</title><body style="font:15px/1.5 system-ui,sans-serif;max-width:40rem;'
+                f'margin:4rem auto;padding:0 1.25rem"><h1 style="font-size:1.2rem">{html.escape(title)}</h1>{body}</body>\n')
+        data = page.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        for u in links:
+            self.send_header("Link", f'<{u}>; rel="alternate"')
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _permalink(self, raw: str, query: str):
+        """GET /p/<id>: a 302 to the current URL of the page whose data-doc-id is id (or the tutor lesson whose slug
+        it is), its query string kept. The id is read from the path as sent, so an encoded or dotted id is refused."""
+        pid = raw[len("/p/"):]
+        if not page_id_ok(pid):
+            return self._message(HTTPStatus.NOT_FOUND, "Not a page id",
+                                 "<p>A permanent link is <code>/p/&lt;data-doc-id&gt;</code>, with letters, digits, "
+                                 "<code>. _ ~ -</code> only.</p>")
+        urls = self.index.permalink(pid)
+        if not pid.startswith(INPLACE_PREFIX) and library.page_file(pid) is not None:
+            urls.append(f"/lessons/{pid}/")  # a tutor lesson, by its slug
+        if not urls:
+            return self._message(HTTPStatus.NOT_FOUND, "No such page",
+                                 f"<p>No page served here has the data-doc-id <code>{html.escape(pid)}</code>. "
+                                 "It may have been deleted, or given another id.</p>")
+        if len(urls) > 1:
+            items = "".join(f'<li><a href="../{html.escape(u.lstrip("/"))}">{html.escape(unquote(u))}</a></li>'
+                            for u in urls)
+            return self._message(HTTPStatus.CONFLICT, "Several pages share this id",
+                                 f"<p>The data-doc-id <code>{html.escape(pid)}</code> is used by {len(urls)} pages, so "
+                                 f"this link cannot choose; give each page its own data-doc-id.</p><ul>{items}</ul>",
+                                 urls)
+        self.send_response(HTTPStatus.FOUND)
+        # relative to /p/, so the link also works behind a path prefix
+        self.send_header("Location", "../" + urls[0].lstrip("/") + (f"?{query}" if query else ""))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _ui(self, rel: str):
         """A file of the built app; rel '' is its index.html (always revalidated, it names the hashed assets)."""
         index = UI / "index.html"
@@ -405,6 +457,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---- routes ----
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/p" or url.path.startswith("/p/"):
+            return self._permalink(url.path, url.query)
         p = unquote(url.path)
         if p == "/api/items":
             items = library.list_items()

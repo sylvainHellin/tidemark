@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -20,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 from tidemark import cli, config, lessons
 from tidemark.server import app, jobs, library, reports
@@ -779,6 +780,118 @@ class ServerRoutes(unittest.TestCase):
         moved = self.items()["/documents/area/reports/ided.html"]
         self.assertEqual((moved["id"], moved["status"], moved["tags"]), (item["id"], "done", ["budget", "q4 plan"]))
         self.assertEqual(self.stored()["moving"]["status"], "done")
+
+    # ---- permanent links: /p/<data-doc-id> ----
+    def raw(self, path: str, method: str = "GET") -> tuple[int, dict, bytes]:
+        """One request sent as written (no redirect followed, no path normalised): status, headers, body."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        try:
+            conn.request(method, path)
+            r = conn.getresponse()
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
+        finally:
+            conn.close()
+
+    def landing(self, path: str) -> str:
+        """Where a 302 from path sends the browser, as a server path with its query."""
+        status, headers, _ = self.raw(path)
+        self.assertEqual(status, 302, path)
+        full = urljoin(self.base + path, headers["location"])
+        self.assertTrue(full.startswith(self.base + "/"), full)
+        return full[len(self.base):]
+
+    def test_permalink_redirects_to_the_page_uncached(self):
+        self.write_page("area/perm.html", REVIEW_PAGE.format(id="perm-one"))
+        for method in ("GET", "HEAD"):
+            status, headers, _ = self.raw("/p/perm-one", method)
+            self.assertEqual(status, 302, method)
+            self.assertEqual(headers["cache-control"], "no-store")
+        self.assertEqual(self.landing("/p/perm-one"), "/documents/area/perm.html")
+        # relative, so it also works behind a path prefix
+        self.assertFalse(self.raw("/p/perm-one")[1]["location"].startswith(("/", "http")))
+        self.assertEqual(self.get("/p/perm-one")[0], 200)  # followed, the page itself
+
+    def test_permalink_keeps_the_query_string(self):
+        self.write_page("area/perm.html", REVIEW_PAGE.format(id="perm-q"))
+        self.assertEqual(self.landing("/p/perm-q?round=2&x=a%20b"), "/documents/area/perm.html?round=2&x=a%20b")
+
+    def test_permalink_follows_a_move_without_waiting_for_a_rescan(self):
+        self.write_page("area/perm.html", REVIEW_PAGE.format(id="perm-move"))
+        self.assertEqual(self.landing("/p/perm-move"), "/documents/area/perm.html")
+        (self.home / "docs" / "area" / "perm.html").rename(self.home / "docs" / "area" / "reports" / "moved.html")
+        self.index.last_miss_scan = time.time()  # a rescan for some other miss just ran
+        self.assertEqual(self.landing("/p/perm-move"), "/documents/area/reports/moved.html")
+        # into another root
+        (self.home / "docs" / "area" / "reports" / "moved.html").rename(self.home / "code-sync" / "org" / "far.html")
+        self.assertEqual(self.landing("/p/perm-move"), "/code/org/far.html")
+
+    def test_permalink_sees_a_page_just_written(self):
+        (self.home / "docs" / "area" / "fresh.html").write_text(REVIEW_PAGE.format(id="perm-new"))  # no scan
+        self.assertEqual(self.landing("/p/perm-new"), "/documents/area/fresh.html")
+
+    def test_permalink_of_a_shared_id_names_both_pages(self):
+        self.write_page("area/twin-a.html", REVIEW_PAGE.format(id="twin"))
+        self.write_page("area/reports/twin-b.html", REVIEW_PAGE.format(id="twin"))
+        status, headers, body = self.raw("/p/twin")
+        self.assertEqual(status, 409)
+        self.assertNotIn("location", headers)
+        self.assertIn("/documents/area/twin-a.html", body.decode())
+        self.assertIn("/documents/area/reports/twin-b.html", body.decode())
+
+    def test_permalink_unknown_id(self):
+        status, headers, body = self.raw("/p/no-such-page")
+        self.assertEqual(status, 404)
+        self.assertNotIn("location", headers)
+        self.assertIn("no-such-page", body.decode())
+        self.assertIn("text/html", headers["content-type"])
+
+    def test_permalink_ignores_pages_without_their_own_id(self):
+        self.write_page("area/skeleton.html", REVIEW_PAGE.format(id="report-slug"))
+        self.assertEqual(self.raw("/p/report-slug")[0], 404)
+        # a page without data-doc-id is keyed by its URL, which is no page id
+        self.assertEqual(self.raw("/p/" + quote("/documents/area/plain.html", safe=""))[0], 404)
+
+    def test_permalink_refuses_encoded_and_traversal_ids(self):
+        self.write_page("area/perm.html", REVIEW_PAGE.format(id="perm-safe"))
+        for path in ("/p/..%2F_data", "/p/..%2f_data", "/p/%2e%2e", "/p/../lessons/_data", "/p/..", "/p/.hidden",
+                     "/p/perm%2Dsafe", "/p/perm-safe/", "/p/perm-safe/x", "/p/", "/p", "/p/a%20b", "/p%2Fperm-safe"):
+            status, headers, body = self.raw(path)
+            self.assertIn(status, (400, 404), path)
+            self.assertNotIn("location", headers, path)
+            self.assertNotIn(b"items", body, path)
+
+    def test_permalink_of_lessons(self):
+        # a page with the lesson tag under a root, by its data-doc-id
+        self.assertEqual(self.landing("/p/2026-03-04_how-it-works"), INPLACE_URL)
+        # a tutor lesson, by its slug
+        self.assertEqual(self.landing(f"/p/{SLUG}"), f"/lessons/{SLUG}/")
+
+    def url_cli(self, *argv: str) -> tuple[str, str]:
+        """tidemark url with the test's config pointed at this server; its stdout and stderr."""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(config, "load", return_value=dataclasses.replace(self.cfg, base_url=self.base)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            cli.main(["url", *argv])
+        return out.getvalue(), err.getvalue()
+
+    def test_url_prints_the_permanent_link_that_survives_a_move(self):
+        self.write_page("area/perm.html", REVIEW_PAGE.format(id="perm-cli"))
+        page = self.home / "docs" / "area" / "perm.html"
+        self.assertEqual(self.url_cli(str(page))[0], f"{self.base}/p/perm-cli\n")
+        self.assertEqual(self.url_cli("--direct", str(page))[0], f"{self.base}/documents/area/perm.html\n")
+        moved = self.home / "docs" / "area" / "reports" / "perm.html"
+        page.rename(moved)
+        self.assertEqual(self.url_cli(str(moved))[0], f"{self.base}/p/perm-cli\n")
+        self.assertEqual(self.landing("/p/perm-cli"), "/documents/area/reports/perm.html")
+
+    def test_url_falls_back_to_the_path_link(self):
+        plain = self.home / "docs" / "area" / "plain.html"  # no data-doc-id
+        self.assertEqual(self.url_cli(str(plain)), (f"{self.base}/documents/area/plain.html\n", ""))
+        self.write_page("area/twin-a.html", REVIEW_PAGE.format(id="twin"))
+        self.write_page("area/reports/twin-b.html", REVIEW_PAGE.format(id="twin"))
+        out, err = self.url_cli(str(self.home / "docs" / "area" / "twin-a.html"))
+        self.assertEqual(out, f"{self.base}/documents/area/twin-a.html\n")
+        self.assertIn("/documents/area/reports/twin-b.html", err)
 
     def test_sent_goes_back_to_open_when_the_page_changes(self):
         self.write_page("area/ided.html", REVIEW_PAGE.format(id="sent-one"))

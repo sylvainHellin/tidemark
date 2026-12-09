@@ -15,6 +15,7 @@ unreachable, the file itself opens and its comments stay in that browser.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import platform
@@ -28,7 +29,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 from .config import Config
 from .page import add_session, current_session, page_sessions, report_page
@@ -443,6 +444,67 @@ def page_url(cfg: Config, path: Path) -> str:
     raise ValueError(f"{real} is outside the served roots ({roots}), so it has no link")
 
 
+def page_id(real: Path) -> str | None:
+    """The page's own data-doc-id as written (entities decoded), or None."""
+    from .server.reports import DOC_ID_RE
+    try:
+        m = DOC_ID_RE.search(real.read_text(encoding="utf-8", errors="replace")[:20000])
+    except OSError:
+        return None
+    return html.unescape(m.group(1)) if m else None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # the 302 surfaces as an HTTPError, its Location unread
+
+
+def fetch_permalink(cfg: Config, doc_id: str) -> tuple[int, str]:
+    """The server's answer to HEAD /p/<id>, not followed: (status, Location); for a 409, the pages that share the
+    id (its Link headers) in place of the Location. OSError when the server cannot be reached."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    req = urllib.request.Request(f"{cfg.base_url}/p/{doc_id}", method="HEAD")
+    try:
+        with opener.open(req, timeout=4) as r:
+            return r.status, ""
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            return e.code, ", ".join(re.findall(r"<([^>]*)>", ", ".join(e.headers.get_all("Link") or [])))
+        return e.code, e.headers.get("Location", "")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise OSError(str(getattr(e, "reason", e))) from e
+
+
+def permalink(cfg: Config, real: Path, fetch=None) -> tuple[str | None, list[str]]:
+    """The permanent link /p/<data-doc-id> of a page when it has its own id and the server sends that link to this
+    very file, else None; and notes for the user on why it falls back."""
+    from .server.reports import page_id_ok
+    doc_id = page_id(real)
+    if not page_id_ok(doc_id):
+        return None, []
+    fetch = fetch or fetch_permalink
+    link = f"{cfg.base_url}/p/{doc_id}"
+    try:
+        status, loc = fetch(cfg, doc_id)
+    except OSError as e:
+        return None, [f"the server at {cfg.base_url} is unreachable ({e}), so this is the path link"]
+    direct = page_url(cfg, real)
+    if status == 302:
+        target = urlsplit(urljoin(link, loc))._replace(query="", fragment="").geturl()
+        if target == direct:
+            return link, []
+        return None, [f"the server sends {link} to {urlsplit(target).path}, not to this page, so this is the path "
+                      "link; give the page its own data-doc-id"]
+    if status == 404:
+        return None, [f"the server does not know the data-doc-id {doc_id} yet, so this is the path link"]
+    if status == 409:
+        path = urlsplit(direct).path
+        others = ", ".join(u for u in (s.strip() for s in loc.split(",")) if u and u != path)
+        return None, [f"the data-doc-id {doc_id} is also used by another page{f' ({others})' if others else ''}, "
+                      "so this is the path link; give each page its own data-doc-id"]
+    return None, [f"the server answers {status} for {link}, so this is the path link"]
+
+
 def cmd_url(cfg: Config, args) -> None:
     real = Path(args.path).expanduser().absolute().resolve()
     if not real.is_file():
@@ -453,6 +515,10 @@ def cmd_url(cfg: Config, args) -> None:
         die(str(e))
     if real.suffix.lower() not in PAGE_SUFFIXES:
         print("tidemark: warning: the server serves only pages and the files they link", file=sys.stderr)
+    elif not getattr(args, "direct", False):
+        link, notes = permalink(cfg, real)
+        warn(notes)
+        url = link or url
     warn(template_notes(real))
     print(url)
 

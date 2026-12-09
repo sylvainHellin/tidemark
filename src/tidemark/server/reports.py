@@ -60,6 +60,10 @@ META_RE = re.compile(r"<meta\b[^>]*>", re.I)
 ATTR_RE = re.compile(r"""([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
 DOC_ID_RE = re.compile(r"""<html\b[^>]*?\bdata-doc-id\s*=\s*["']([^"']*)["']""", re.I)
 INPLACE_PREFIX = "page-"
+PLACEHOLDER_ID = "report-slug"  # the data-doc-id of template/report.html, which no page keeps as its own
+# A data-doc-id that /p/<id> answers for, matched on the path as sent: no percent sign, slash or leading dot, so an
+# id never becomes a path. A page whose id has other characters keeps its path link only.
+PAGE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,199}")
 # A home folder in a file:// link: macOS /Users/<name>, Linux /home/<name>.
 HOME_RE = re.compile(r"^/(?:Users|home)/[^/]+/")
 # file:// URLs inside a page, up to the end of the attribute value (query and fragment excluded).
@@ -133,7 +137,12 @@ def inplace_slug(url: str) -> str:
 
 def review_key(doc_id: str | None, url: str) -> str:
     """What a page's review is stored under: its data-doc-id (the template's placeholder does not count), else its URL."""
-    return doc_id if doc_id and doc_id != "report-slug" else url
+    return doc_id if doc_id and doc_id != PLACEHOLDER_ID else url
+
+
+def page_id_ok(doc_id: str | None) -> bool:
+    """Whether a data-doc-id can stand in a permanent link /p/<id>."""
+    return bool(doc_id) and doc_id != PLACEHOLDER_ID and PAGE_ID_RE.fullmatch(doc_id) is not None
 
 
 def review_id(key: str) -> str:
@@ -420,6 +429,25 @@ class Index:
             if attempt or not self._rescan_on_miss():
                 return None
         return None
+
+    def permalink(self, doc_id: str) -> list[str]:
+        """The URLs of the listed pages whose data-doc-id is doc_id (a marked page included), for /p/<id>.
+        A page the index holds but whose file is gone (moved or renamed) forces a rescan at once, since a stale
+        answer would send the reader to a 404; an id the index does not know rescans as any miss does."""
+        if not page_id_ok(doc_id):
+            return []
+
+        def look() -> list[tuple[str, Path]]:
+            with self.lock:
+                return [(e["url"], e["file"]) for e in self.entries if e["key"] == doc_id]
+
+        found = look()
+        if any(not Path(f).is_file() for _, f in found):
+            self.scan()
+            found = look()
+        elif not found and self._rescan_on_miss():
+            found = look()
+        return sorted(u for u, _ in found)
 
     def snapshot(self) -> dict:
         """The unmarked pages (/index.json); GET /api/items lists every page."""

@@ -5,14 +5,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from tidemark import config, report
+from tidemark import cli, config, report
 
 BASE = "https://server.example:15443"
 
@@ -100,6 +102,84 @@ class ServedUrl(unittest.TestCase):
         req = json.loads(next(queue.glob("*.json")).read_text())
         self.assertEqual(req["url"], BASE + "/documents/area/my%20page.html")
         self.assertEqual(req["mac_path"], "/Users/me/Documents/area/my page.html")
+
+
+class Permalink(unittest.TestCase):
+    """`tidemark url` prints /p/<data-doc-id> when the server sends that link to this very page, else the path link."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self._tmp.name).resolve()
+        docs = self.home / "docs"
+        (docs / "area").mkdir(parents=True)
+        self.page = docs / "area" / "my page.html"
+        self.direct = BASE + "/documents/area/my%20page.html"
+        self.cfg = config.Config(path=self.home / "config.toml", exists=False, roots={"documents": docs}, base_url=BASE)
+        self.asked: list[str] = []
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, doc_id: str | None):
+        attr = f' data-doc-id="{doc_id}"' if doc_id is not None else ""
+        self.page.write_text(f'<!DOCTYPE html>\n<html lang="en"{attr}>\n<head><title>T</title></head></html>')
+
+    def fetch(self, answer):
+        """The server's answer to /p/<id>: (status, Location) or an exception (unreachable)."""
+        def f(cfg, doc_id):
+            self.asked.append(doc_id)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return f
+
+    def link(self, answer):
+        return report.permalink(self.cfg, self.page, fetch=self.fetch(answer))
+
+    def test_known_id_gives_the_permanent_link(self):
+        self.write("budget-2026")
+        self.assertEqual(self.link((302, "../documents/area/my%20page.html")), (BASE + "/p/budget-2026", []))
+        self.assertEqual(self.asked, ["budget-2026"])
+        # an absolute Location and a kept query string say the same
+        self.assertEqual(self.link((302, "/documents/area/my%20page.html"))[0], BASE + "/p/budget-2026")
+
+    def test_no_own_id_asks_nothing(self):
+        for doc_id in (None, "", "report-slug", "has space", "a/b", "../x", "%41"):
+            self.write(doc_id)
+            self.assertEqual(self.link((302, "../documents/area/my%20page.html")), (None, []), doc_id)
+        self.assertEqual(self.asked, [])
+
+    def test_server_answers_that_fall_back(self):
+        self.write("budget-2026")
+        for answer, says in (((404, ""), "does not know"),
+                             ((409, ""), "other page"),
+                             ((302, "../documents/area/other.html"), "/documents/area/other.html"),
+                             (OSError("refused"), "unreachable")):
+            url, notes = self.link(answer)
+            self.assertIsNone(url, answer)
+            self.assertEqual(len(notes), 1, answer)
+            self.assertIn(says, notes[0], answer)
+
+    def url(self, *argv: str) -> str:
+        out = io.StringIO()
+        args = cli.build_parser().parse_args(["url", *argv])
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            report.cmd_url(self.cfg, args)
+        return out.getvalue()
+
+    def test_cmd_url_prints_the_permanent_link_unless_direct(self):
+        self.write("budget-2026")
+        with mock.patch.object(report, "fetch_permalink", self.fetch((302, "../documents/area/my%20page.html"))):
+            self.assertEqual(self.url(str(self.page)), BASE + "/p/budget-2026\n")
+            self.assertEqual(self.url("--direct", str(self.page)), self.direct + "\n")
+        self.assertEqual(self.asked, ["budget-2026"])
+
+    def test_open_keeps_the_path_link(self):
+        self.write("budget-2026")
+        sha = hashlib.sha256(self.page.read_bytes()).hexdigest()
+        url, _ = report.served_url(self.cfg, self.page, fetch=lambda cfg, path: {"sha256": sha, "shared": []},
+                                   wait=0, sleep=lambda s: None)
+        self.assertEqual(url, self.direct)
 
 
 class TemplateScript(unittest.TestCase):
