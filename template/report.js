@@ -1734,8 +1734,9 @@
     /* All pages: the library's home, the app's name for its list of every page. A page the server serves (it put
        review-sync.js in) goes there; shown in the app's reader (a frame of the same origin) it moves the app to its
        list (#/), opened alone it opens the server's root. A page from disk has no server and does not offer it. */
+    function served() { return /^https?:$/.test(location.protocol) && !!window.TutorSync; }
     command({ id: 'home', leader: 'h', name: 'All pages', help: 'Go home to the library: the list of all pages',
-              when: function () { return /^https?:$/.test(location.protocol) && !!window.TutorSync; },
+              when: served, offered: served,
               run: function () {
                 var app = null;
                 try { if (window.parent !== window && window.parent.location.href) app = window.parent; } catch (err) { app = null; }
@@ -3446,7 +3447,8 @@
       if (vimKeys()) {
         /* Leader keys, in their own list so the rows above stay the commands' keys; a hint shows them after Space. */
         var ld = el('dl', 'bn-keys-lead');
-        commands.forEach(function (c) { if (c.leader) row(leaderHtml(c.leader), c.help || c.name, ld); });
+        /* every leader, also one the page's state disables now, but not one the page never offers (offered(), as home from disk) */
+        commands.forEach(function (c) { if (c.leader && (!c.offered || c.offered())) row(leaderHtml(c.leader), c.help || c.name, ld); });
         body.push('With Vim keys, Space and a key run a command while no text box has focus:', ld);
         /* The page cursor's motions (setupCursor) */
         var mv = el('dl', 'bn-keys-lead');

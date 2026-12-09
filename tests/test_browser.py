@@ -3529,16 +3529,18 @@ class GoHome(InApp):
         self.page.wait_for_url(self.base + "/")
         self.page.get_by_role("link", name="Page").first.wait_for()
 
-    def test_the_app_palette_finds_all_pages_by_home(self):
-        self.page.goto(self.base + "/#/jobs")
-        self.page.wait_for_load_state()
-        self.page.keyboard.press("Control+K")
-        palette = self.page.get_by_role("dialog", name="Commands")
-        expect(palette).to_be_visible()
-        self.page.keyboard.type("home")
-        expect(palette.get_by_role("option", name="All pages", exact=True)).to_have_count(1)
-        self.page.keyboard.press("Enter")
-        self.page.wait_for_url(self.base + "/#/")
+    def test_the_app_palette_finds_all_pages_by_home_and_library(self):
+        for query in ("home", "library"):
+            with self.subTest(query=query):
+                self.page.goto(self.base + "/#/jobs")
+                self.page.wait_for_load_state()
+                self.page.keyboard.press("Control+K")
+                palette = self.page.get_by_role("dialog", name="Commands")
+                expect(palette).to_be_visible()
+                self.page.keyboard.type(query)
+                expect(palette.get_by_role("option", name="All pages", exact=True)).to_have_count(1)
+                self.page.keyboard.press("Enter")
+                self.page.wait_for_url(self.base + "/#/")
 
 
 class HomeFromDisk(Browser):
@@ -3549,6 +3551,19 @@ class HomeFromDisk(Browser):
         self.assertFalse(self.page.evaluate("(c => !!c && c.when())(bn.commands.find(c => c.id === 'home'))"))
         self.page.keyboard.press("Control+K")
         self.assertNotIn("All pages", self.page.evaluate(GoHome.NAMES))
+
+    def test_the_shortcuts_dialog_on_a_page_from_disk_lists_no_space_h(self):
+        self.open(self.write("<p>Alpha.</p>", "home-disk-keys"))
+        self.page.evaluate("bn.review.vim(true)")
+        self.page.locator("main p").click()
+        self.page.wait_for_timeout(400)  # past the click's tap timer
+        self.page.keyboard.press(" ")
+        self.page.keyboard.press("?")
+        self.page.wait_for_selector(".bn-keys-lead dt")
+        rows = self.page.evaluate("""() => [...document.querySelectorAll('.bn-keys-lead dt')]
+          .map(dt => dt.textContent.replace(/\\s+/g, ' ').trim())""")
+        self.assertIn("Space t", rows, "the dialog lists the leader keys")
+        self.assertNotIn("Space h", rows)
 
 
 class AppCursor(InApp):

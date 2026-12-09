@@ -276,7 +276,8 @@ The keys above run through that list and the `?` dialog is built from it in the 
 `window.bn.commands` exposes the list read-only: `bn.commands.find(c => c.id === 'changes.read').run()` marks the page read.
 `when()` is true exactly when the page offers the action, its button shown, enabled and not behind a dialog or the figure viewer, and `run()` does what that button or key does, nothing while `when()` is false; Close and Save send Esc and Cmd+Enter to the focused element, so they take the same path as the keys.
 Commands without a key: `toc` (contents), `top`, `search.next`, `search.prev`, `search.filter`, `theme`, `home`, `changes.read`, `send`, `send.again` (start a new agent), `download`, `clear`, `restore` (the cleared round) and `vim`.
-`home`, named All pages as the app's list of every page is, goes to the library's home on a page the server serves: in the app it moves the app to its list (`#/`), on a page opened alone it opens the server's root; a page opened from disk does not offer it.
+`home`, named All pages as the app's list of every page is, goes to the library's home on a page the server serves: in the app it moves the app to its list (`#/`), on a page opened alone it opens the server's root; a page opened from disk does not offer it, and its `?` dialog leaves out Space `h`.
+The command comes with the page template (`report.js`), so a served HTML page that does not load it has no `home` command; in the app the reader's Back link still leads back.
 
 Cmd+K (Ctrl+K outside macOS) opens the command palette on every page, also from a text box; with Vim keys on, `:` opens it too while no text box has focus.
 It does not open over a dialog or the figure viewer, and keys an input method is composing with stay with the input method.
