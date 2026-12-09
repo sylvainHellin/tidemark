@@ -213,8 +213,44 @@
     return !!document.querySelector('.anno-pop') || !!(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
   }
 
+  /* Live reload: the server streams the revision of the page's file (GET <api>pages/events?url=, events hello,
+     change and gone with data {rev}); a revision other than the one this copy shows fetches the page again
+     (no-store) and hands its HTML to window.bn.liveUpdate, which report.js defines to update the page in place.
+     Without that hook it logs once and leaves the page alone; it never reloads, since the reader may be typing.
+     EventSource reconnects by itself after a server restart, and the reconnect's hello catches up a change missed. */
+  function live(api, o) {
+    if (!o || !o.url || typeof window.EventSource !== 'function' || location.protocol === 'file:') return;
+    var rev = o.rev, want = null, busy = false, told = false;
+    function update() {
+      var hook = window.bn && window.bn.liveUpdate;
+      if (typeof hook !== 'function') {
+        if (!told) { told = true; console.info('tidemark: live reload: the page changed on disk; reload to see it (no bn.liveUpdate here)'); }
+        return;
+      }
+      if (busy || !want || want === rev) return;
+      busy = true;
+      var target = want;
+      fetch(String(location.href).split('#')[0], { cache: 'no-store', credentials: 'same-origin' })
+        .then(function (r) { if (!r.ok) throw new Error('live reload ' + r.status); return r.text(); })
+        .then(function (html) { rev = target; hook.call(window.bn, html); })
+        .catch(function () {})
+        .then(function () { busy = false; if (want !== target) update(); });
+    }
+    function on(e) {
+      var d;
+      try { d = JSON.parse(e.data); } catch (x) { return; }
+      if (!d || !d.rev || d.rev === rev) return; // gone: nothing to show until the file comes back
+      want = d.rev;
+      update();
+    }
+    var es = new window.EventSource(api + 'pages/events?url=' + encodeURIComponent(o.url));
+    es.addEventListener('hello', on);
+    es.addEventListener('change', on);
+  }
+
   function page(o) {
     var k = pageKey(), api = o.api || '/api/', path = o.path;
+    live(api, o.live);
     if (o.shared && o.shared.length) {
       console.warn('tidemark: comments on this page stay on this device: its data-doc-id "' + k +
         '" is also used by ' + o.shared.join(', ') + '; give each page its own id');

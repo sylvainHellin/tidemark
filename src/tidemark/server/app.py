@@ -75,7 +75,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .. import REPO, TEMPLATE_DIR
 from ..config import Config, ConfigError
-from . import agents, jobs, library
+from . import agents, jobs, library, live
 from .theme import app_theme_css
 from .reports import (ASSET_EXT, INPLACE_PREFIX, PAGE_EXT, PASTED_DIR, Index, Site, hidden, page_id_ok, page_kind,
                       pasted_ext, review_id)
@@ -208,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         return True
 
-    def _send(self, body: bytes, ctype: str, cache: str = "no-cache"):
+    def _send(self, body: bytes, ctype: str, cache: str = "no-cache", headers: dict | None = None):
         etag = '"%s"' % hashlib.sha1(body).hexdigest()[:20]
         if self._not_modified(etag, cache):
             return
@@ -218,6 +218,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -250,7 +252,10 @@ class Handler(BaseHTTPRequestHandler):
         return self._file(real, real.parent)
 
     def _page(self, real: Path, rewrite: bool):
-        """An HTML page with its review boot (and, under a root, its file:// links rewritten)."""
+        """An HTML page with its review boot (and, under a root, its file:// links rewritten). Its file's revision
+        (live.revision, taken before the read) goes into X-Tidemark-Revision and the boot's live part, which
+        review-sync.js compares with the events of /api/pages/events."""
+        rev = live.revision(real) or ""
         try:
             text = real.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -259,8 +264,20 @@ class Handler(BaseHTTPRequestHandler):
             text = self.site.rewrite(text)
         boot = self.review_boot(real, text)
         if boot is not None:
+            boot["live"] = {"url": urlsplit(self.path).path, "rev": rev}
             text = inject_boot(text, boot, boot.pop("send", None))
-        return self._send(text.encode("utf-8"), "text/html; charset=utf-8")
+        return self._send(text.encode("utf-8"), "text/html; charset=utf-8", headers={"X-Tidemark-Revision": rev})
+
+    def _watch_path(self, url: str) -> Path | None:
+        """The file /api/pages/events watches for a page URL: a lesson's file, or the page's path under its root as
+        requested (not resolved, so a symlink retargeted counts as a change); None for anything the server would
+        not serve as a page."""
+        if url.startswith("/lessons/"):
+            return self._page_real(unquote(url))
+        if self.index.page_file(url) is None:
+            return None
+        name, _, rest = unquote(url).lstrip("/").partition("/")
+        return self.site.roots[name] / rest
 
     def _lesson_slug(self, real: Path) -> str | None:
         """The slug of a tutor lesson's page (<lessons>/<slug>/index.html), else None."""
@@ -486,6 +503,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(self.index.snapshot()["pages"])
         if p == "/api/pages/status":
             return self._page_status(parse_qs(url.query).get("url", [""])[0])
+        if p == "/api/pages/events":
+            path = self._watch_path(parse_qs(url.query).get("url", [""])[0])
+            if path is None:
+                return self._json({"error": "no such page"}, HTTPStatus.NOT_FOUND)
+            return live.stream(self, path)
         if p.startswith("/api/reviews/"):
             return self._review(p[len("/api/reviews/"):].strip("/"))
         if p.startswith("/_template/"):
