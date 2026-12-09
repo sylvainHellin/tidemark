@@ -16,12 +16,14 @@ its rounds stay with that URL and a move starts a new history.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
 import re
 import threading
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 
 from . import library
@@ -134,3 +136,166 @@ def export(rid: str, n: str | int, data_dir: Path | None = None) -> str | None:
     """The export round n sent; None when there is no such round."""
     found = _round(rid, n, data_dir)
     return _export(found[0], found[1]["n"]) if found else None
+
+
+# ---- the text of a page, what a search finds, and a text diff (the browser's change marks are report.js's) ----
+
+_BLOCK_TAGS = {"address", "article", "aside", "blockquote", "br", "caption", "dd", "details", "div", "dl", "dt",
+               "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header",
+               "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "td", "th", "tr", "ul"}
+_SKIP_TAGS = {"script", "style", "template", "noscript", "svg", "head", "title", "textarea"}
+_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+
+class _Text(HTMLParser):
+    """Lines of a page's visible text, one per block, from its <main> when it has one; data-bn-ui elements (the
+    template's controls) and scripts, styles and the head left out."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.lines: dict[str, list[str]] = {"main": [], "all": []}
+        self.cur = {"main": "", "all": ""}
+        self.skip = 0  # depth inside a skipped element
+        self.stack: list[tuple[str, bool]] = []  # open elements: (tag, skips)
+        self.in_main = 0
+        self.saw_main = False
+
+    def _break(self):
+        for k in self.cur:
+            if self.cur[k].strip():
+                self.lines[k].append(" ".join(self.cur[k].split()))
+            self.cur[k] = ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _BLOCK_TAGS:
+            self._break()
+        if tag in _VOID:
+            return
+        skips = tag in _SKIP_TAGS or any(k == "data-bn-ui" for k, _ in attrs)
+        self.stack.append((tag, skips))
+        self.skip += skips
+        if tag == "main":
+            self.in_main += 1
+            self.saw_main = True
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in _BLOCK_TAGS:
+            self._break()
+
+    def handle_endtag(self, tag):
+        if not any(t == tag for t, _ in self.stack):
+            return
+        while self.stack:
+            t, skips = self.stack.pop()
+            self.skip -= skips
+            if t == "main":
+                self.in_main -= 1
+            if t == tag:
+                break
+        if tag in _BLOCK_TAGS:
+            self._break()
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        self.cur["all"] += data
+        if self.in_main:
+            self.cur["main"] += data
+
+    def result(self) -> list[str]:
+        self._break()
+        return self.lines["main"] if self.saw_main else self.lines["all"]
+
+
+def page_text(data: bytes | str) -> list[str]:
+    """A page's visible text, one line per block (paragraph, list item, cell, heading), whitespace collapsed."""
+    p = _Text()
+    p.feed(data.decode("utf-8", errors="replace") if isinstance(data, bytes) else data)
+    p.close()
+    return p.result()
+
+
+def _snippet(text: str, at: int, length: int, around: int = 50) -> str:
+    start, end = max(0, at - around), min(len(text), at + length + around)
+    return ("\u2026" if start else "") + text[start:end].strip() + ("\u2026" if end < len(text) else "")
+
+
+def words_of(q: str) -> list[str]:
+    return [w.casefold() for w in q.split()]
+
+
+def find(words: list[str], page: str, md: str) -> list[dict] | None:
+    """Where the words are in a round (page: its text, md: its export): a hit {in, snippet} for the page and one for
+    the export when each holds a word; None unless every word is in one or the other. Case is left aside."""
+    texts = {"page": page, "export": " ".join(md.split())}
+    folded = {k: v.casefold() for k, v in texts.items()}
+    if not words or not all(any(w in f for f in folded.values()) for w in words):
+        return None
+    hits = []
+    for k, f in folded.items():
+        at = [(f.find(w), w) for w in words if w in f]
+        if at:
+            i, w = min(at)
+            hits.append({"in": k, "snippet": _snippet(texts[k], i, len(w))})
+    return hits
+
+
+def search(rid: str, q: str, data_dir: Path | None = None) -> list[dict]:
+    """The rounds of a page whose page text or export holds every word of q, newest first, each with its "hits".
+    ValueError: not a page id."""
+    words = words_of(q)
+    d = _dir(rid, data_dir)
+    out = []
+    for rnd in list_rounds(rid, data_dir)[::-1]:
+        try:
+            page = " ".join(page_text((d / "pages" / f"{rnd['sha256']}.html").read_bytes()))
+        except OSError:
+            page = ""
+        hits = find(words, page, _export(d, rnd["n"]) or "")
+        if hits:
+            out.append({**rnd, "hits": hits})
+    return out
+
+
+_TOKEN = re.compile(r"\s+|\w+|[^\w\s]")
+
+
+def _words(old: str, new: str) -> str:
+    a, b = _TOKEN.findall(old), _TOKEN.findall(new)
+    out = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            out.append("".join(a[i1:i2]))
+            continue
+        if i2 > i1:
+            out.append("[-" + "".join(a[i1:i2]) + "-]")
+        if j2 > j1:
+            out.append("{+" + "".join(b[j1:j2]) + "+}")
+    return "".join(out)
+
+
+def _alike(a: str, b: str) -> bool:
+    return difflib.SequenceMatcher(None, a.casefold().split(), b.casefold().split(), autojunk=False).ratio() >= 0.4
+
+
+def text_diff(old: list[str], new: list[str]) -> list[str]:
+    """What changed between two pages' text lines: "- line" removed, "+ line" added, and "~ line" for a line that
+    changed, its removed words in [-...-] and added ones in {+...+} (a new line pairs with the next old line of the
+    same stretch that shares enough words with it, as report.js pairs blocks); stretches apart by a blank line."""
+    out: list[str] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        if out:
+            out.append("")
+        k = i1
+        for line in new[j1:j2]:
+            hit = next((x for x in range(k, i2) if _alike(old[x], line)), None)
+            if hit is None:
+                out.append("+ " + line)
+                continue
+            out += ["- " + o for o in old[k:hit]]
+            out.append("~ " + _words(old[hit], line))
+            k = hit + 1
+        out += ["- " + o for o in old[k:i2]]
+    return out

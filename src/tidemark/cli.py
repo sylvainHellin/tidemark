@@ -6,6 +6,7 @@
   tidemark url <path> [--direct]                            print the permanent link of a page, else its path link
   tidemark items <path> [--state S] [--json]                print the ids of a page's archived (or read) items
   tidemark rounds <path> [--json]                           list a page's rounds (each Send to agent), newest first
+  tidemark rounds <path> --diff N[..M] | --grep WORD...     what changed between two rounds; the rounds holding words
   tidemark page outline <path> [--depth N] [--find TEXT]    list a page's sections, question cards and items
   tidemark page get <path> <address>                        print one part's hash and exact source
   tidemark page check <path>                                check ids, tags in <main> and question cards
@@ -64,7 +65,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=report.cmd_items)
     p = sub.add_parser("rounds", help="list what each Send to agent sent of a page, newest first, with view links")
     p.add_argument("path")
-    p.add_argument("--json", action="store_true", help="print the rounds as JSON instead")
+    p.add_argument("--json", action="store_true", help="print the rounds (or the --grep hits) as JSON instead")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--diff", metavar="N[..M]",
+                   help="print what changed in the page text from round N to round M (M: a round, or live or "
+                        "nothing for the page file now); N alone: from the round before N to N")
+    g.add_argument("--grep", nargs="+", metavar="WORD",
+                   help="list the rounds whose page or export holds every word (case left aside), with a snippet")
     p.set_defaults(fn=report.cmd_rounds)
     p = sub.add_parser("drain", help="Mac only: open the requests queued by another machine")
     p.set_defaults(fn=report.cmd_drain)

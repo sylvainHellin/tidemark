@@ -657,9 +657,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "no such page"}, HTTPStatus.NOT_FOUND)
             return live.stream(self, unquote(page_url), locate)
         if p == "/api/rounds":
-            rid = parse_qs(url.query).get("page", [""])[0]
+            qs = parse_qs(url.query)
+            rid, q = qs.get("page", [""])[0], " ".join(qs.get("q", [""])[0].split())
             try:
                 found = rounds.list_rounds(rid)
+                if q:  # the rounds whose page or export holds every word, each with where
+                    return self._json({"page": rid, "count": len(found), "q": q, "rounds": rounds.search(rid, q)})
             except ValueError as e:
                 return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
             return self._json({"page": rid, "count": len(found), "rounds": found[::-1]})

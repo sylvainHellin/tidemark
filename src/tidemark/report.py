@@ -575,11 +575,8 @@ def cmd_items(cfg: Config, args) -> None:
 # ------------------------------------------------------------------------- rounds
 
 
-def page_rounds(cfg: Config, real: Path) -> tuple[str, list[dict]]:
-    """A page's server link and its rounds, newest first (server/rounds.py: what each Send to agent sent): from the
-    server, else from the data folder on this machine. A page without a data-doc-id of its own keeps them under its
-    URL, as Send to agent keys it. ValueError: a page the server does not serve."""
-    from .server import rounds
+def _rounds_page(cfg: Config, real: Path) -> tuple[str, str]:
+    """A page's server link and the id its rounds are kept under. ValueError: a page the server does not serve."""
     from .server.reports import review_id, review_key
     lessons = cfg.lessons_dir.expanduser().resolve() if cfg.lessons_dir else None
     if lessons is not None and real.name == "index.html" and real.parent.parent == lessons:
@@ -587,18 +584,77 @@ def page_rounds(cfg: Config, real: Path) -> tuple[str, list[dict]]:
     else:
         url = page_url(cfg, real)
         key = review_key(page_id(real), url[len(cfg.base_url):])
-    rid = review_id(key)
+    return url, review_id(key)
+
+
+def _from_server(cfg: Config, path: str, local, what: str):
+    """GET <base_url><path> (local(None) turns its body into the answer; local(data folder) answers from this
+    machine's copy of the server's data when the server is unreachable); a 404 answers None."""
     try:
-        with urllib.request.urlopen(f"{cfg.base_url}/api/rounds?page={rid}", timeout=4) as r:
-            found = json.loads(r.read())["rounds"]
+        with urllib.request.urlopen(f"{cfg.base_url}{path}", timeout=4) as r:
+            return local(None, r.read())
     except urllib.error.HTTPError as e:
-        die(f"the server refused the page's rounds ({e.code}: {e.read().decode(errors='replace')[:200]})")
+        if e.code == 404:
+            return None
+        die(f"the server refused {what} ({e.code}: {e.read().decode(errors='replace')[:200]})")
     except (urllib.error.URLError, OSError) as e:
         data = cfg.lessons_dir / "_data" if cfg.lessons_dir else None
         if data is None or not data.is_dir():
             die(f"the server at {cfg.base_url} is unreachable ({e}) and this machine holds no copy of its data")
-        found = rounds.list_rounds(rid, data)[::-1]
-    return url, found
+        return local(data, None)
+
+
+def page_rounds(cfg: Config, real: Path) -> tuple[str, list[dict]]:
+    """A page's server link and its rounds, newest first (server/rounds.py: what each Send to agent sent): from the
+    server, else from the data folder on this machine. A page without a data-doc-id of its own keeps them under its
+    URL, as Send to agent keys it. ValueError: a page the server does not serve."""
+    from .server import rounds
+    url, rid = _rounds_page(cfg, real)
+    found = _from_server(cfg, f"/api/rounds?page={rid}", lambda data, body: json.loads(body)["rounds"]
+                         if data is None else rounds.list_rounds(rid, data)[::-1], "the page's rounds")
+    return url, found or []
+
+
+def _round_text(cfg: Config, real: Path, rid: str, spec: str, found: dict) -> tuple[str, list[str]]:
+    """The heading and the text lines of one side of a --diff: round <spec>, or the page file now ("live")."""
+    from .server import rounds
+    if spec == "live":
+        return f"live page, {real}", rounds.page_text(real.read_bytes())
+    rnd = found.get(int(spec)) if rounds.ROUND_RE.match(spec) else None
+    data = rnd and _from_server(cfg, f"/api/rounds/{rid}/{spec}", lambda d, body: body if d is None else
+                                (rounds.get(rid, spec, d) or (None, None, None))[2], f"round {spec}")
+    if data is None:
+        die(f"the page has no round {spec}" + (f" (its rounds: 1 to {max(found)})" if found else ""))
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(rnd["at"]))
+    return f"round {spec}, {when}", rounds.page_text(data)
+
+
+def rounds_diff(cfg: Config, real: Path, spec: str) -> list[str]:
+    """`tidemark rounds --diff`: N..M, N.. or N..live (round N against the page file now), N (N-1..N)."""
+    from .server import rounds
+    url, rid = _rounds_page(cfg, real)
+    found = {r["n"]: r for r in page_rounds(cfg, real)[1]}
+    parts = spec.split("..")
+    if len(parts) > 2 or not all(p == "" or p == "live" or rounds.ROUND_RE.match(p) for p in parts) \
+            or parts[0] in ("", "live"):
+        die(f"--diff takes N, N..M or N..live (N, M: round numbers), not {spec!r}")
+    if len(parts) == 1:
+        if parts[0] == "1":
+            die("round 1 has no round before it: compare it with another (--diff 1..M) or the live page (1..live)")
+        parts = [str(int(parts[0]) - 1), parts[0]]
+    old = _round_text(cfg, real, rid, parts[0], found)
+    new = _round_text(cfg, real, rid, parts[1] or "live", found)
+    return [f"--- {old[0]}", f"+++ {new[0]}"] + (rounds.text_diff(old[1], new[1]) or ["(no change in the page text)"])
+
+
+def rounds_grep(cfg: Config, real: Path, words: list[str]) -> list[dict]:
+    """`tidemark rounds --grep`: the rounds whose page or export holds every word, newest first, with their hits."""
+    from .server import rounds
+    url, rid = _rounds_page(cfg, real)
+    q = " ".join(" ".join(words).split())
+    found = _from_server(cfg, f"/api/rounds?page={rid}&q={quote(q)}", lambda data, body: json.loads(body)["rounds"]
+                         if data is None else rounds.search(rid, q, data), "the search") or []
+    return [{**r, "view": f"{url}?round={r['n']}"} for r in found]
 
 
 def cmd_rounds(cfg: Config, args) -> None:
@@ -606,6 +662,19 @@ def cmd_rounds(cfg: Config, args) -> None:
     if not real.is_file():
         die(f"{real} is not a file")
     try:
+        if args.diff is not None:
+            print("\n".join(rounds_diff(cfg, real, args.diff)))
+            return
+        if args.grep:
+            hits = rounds_grep(cfg, real, args.grep)
+            if args.json:
+                print(json.dumps(hits, indent=2, ensure_ascii=False))
+                return
+            for r in hits:
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["at"]))
+                for h in r["hits"]:
+                    print(f"{r['n']}  {when}  {h['in']}  {h['snippet']}")
+            return
         url, found = page_rounds(cfg, real)
     except ValueError as e:
         die(str(e))
