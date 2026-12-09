@@ -76,9 +76,10 @@ test('the rows link each round read-only and its export, the latest first and ma
   const b = browser()
   b.win.Rounds.page({ api: '/x/api/', page: PAGE })
   const at = new Date(2026, 11, 9, 8, 5).getTime() / 1000
+  // a round is one Send (server/rounds.py), so its row carries only its time, even for an older list with two sends
   const rows = b.win.Rounds.rows([R(3, at, ['s3', 's4']), R(1, at - 3600, ['s1'])])
   assert.deepEqual(JSON.parse(JSON.stringify(rows)), [
-    { n: 3, href: '?round=3', label: 'Round 3 (latest)', meta: '2026-12-09 08:05, sent 2 times',
+    { n: 3, href: '?round=3', label: 'Round 3 (latest)', meta: '2026-12-09 08:05',
       exportHref: `/x/api/rounds/${PAGE}/3/export` },
     { n: 1, href: '?round=1', label: 'Round 1', meta: '2026-12-09 07:05', exportHref: `/x/api/rounds/${PAGE}/1/export` },
   ])

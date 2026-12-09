@@ -20,12 +20,11 @@
   }
   function rows(list) {
     return (list || []).map(function (r, i) {
-      var sends = (r.sends || []).length;
       return {
         n: r.n,
         href: '?round=' + r.n,
         label: 'Round ' + r.n + (i === 0 ? ' (latest)' : ''),
-        meta: when(r.at) + (sends > 1 ? ', sent ' + sends + ' times' : ''),
+        meta: when(r.at),
         exportHref: boot ? boot.api + 'rounds/' + boot.page + '/' + r.n + '/export' : '',
       };
     });
