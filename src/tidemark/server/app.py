@@ -874,7 +874,7 @@ def build(cfg: Config, host: str | None = None, port: int | None = None) -> tupl
     port = cfg.port if port is None else port
     library.configure(cfg.lessons_dir, cfg.vault)
     jobs.configure(library.DATA, f"http://{host}:{port}")
-    agents.configure(library.DATA, cfg.pages_dir, cfg.paseo, cfg.amp, cfg.new_agent)
+    agents.configure(library.DATA, cfg.paseo, cfg.amp, cfg.new_agent)
     index = _scanned_index(cfg)
     site = index.site
     library.attach_pages(index)  # items.json is written by a PATCH only; lesson.json is read as it is

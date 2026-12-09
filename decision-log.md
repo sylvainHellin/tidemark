@@ -29,6 +29,8 @@ Rule: a Paseo agent is live only when Paseo has loaded it (`paseo inspect` repor
 Rule: the page marks its review sent only once the export went out (a live queue took it, an agent started on it, or No's copy succeeded), with the review as the export carried it; a confirm, a failed send or a blocked copy marks nothing.
 Rule: on `confirm` the page asks once per send, "No live session holds this page. Start a new one?"; No is the default, chosen also by Enter, Esc and a click on the backdrop, and copies the export to the clipboard with a short notice; Yes posts the export with `"new": true`, which starts an agent of `[harness] new_agent`, an Amp thread by default.
 Rule: the `held` case (a pi without the extension may have the session open) folds into `confirm`, since nothing resumes on its own any more and such a pi is the session the copy serves; records stored before this entry as `none` or `held` read as `confirm`.
+Rule: after a copy the browser refused (Esc is no user activation in Safari and Firefox), the status line keeps a Copy button that copies the same export on a click.
+Rule: the resume config is gone; a config that still sets `pages_dir` or `[harness.paseo] import` loads, and those keys are ignored.
 Rejected: resuming with the held and fresh-file guards (they cannot see an agent in another harness or on another machine); a Resume anyway button (it brings back the same collision by one click); Yes as the default (the expected answer is No, to paste into the session already open).
 Supersedes: the resume rule of the 2026-11-22 entry.
 Source: Sylvain's request in chat, 2026-12-09.

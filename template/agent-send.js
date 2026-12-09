@@ -10,8 +10,11 @@
                                   mark Export uses with it, and the dialog asking whether to start a new agent.
                                   sent(snap) runs only once the export went out: a live queue took it, a delivery
                                   started, or a copy succeeded; never for confirm, failed or a copy that failed.
-       .view({btn, line, again})  one place showing the send: the button, its status line and the second button
-                                  (Start a new agent); every view shows the same state
+       .view({btn, line, again, copy?})  one place showing the send: the button, its status line, the second button
+                                  (Start a new agent) and the line's Copy button; every view shows the same state
+       .copyAgain()               Copy, shown after any copy that failed (No's copy or the offline one): Esc is not
+                                  user activation in Safari and Firefox, a click on Copy is; the line keeps its
+                                  "use Download .md" until a copy succeeds
        .send()                    POST /api/send {page, id, markdown}; answers at once with a route, then
                                   GET /api/sends?page= every POLL_MS while the send is not final, paused while the
                                   tab is hidden; the line says how long a send not final has waited
@@ -93,6 +96,8 @@
     if (!available()) return null;
     var api = boot.api, pg = boot.page, KEY = 'bn-send:' + pg;
     var views = [], cur = null, text = '', offer = '', timer = null, misses = 0;
+    // a copy that failed: {md, snap, done (the line once a copy succeeds), out (a copy is out)}; Copy retries it
+    var blocked = null;
     // claimed: the server cancels only a pending send, so a new click would deliver the export twice
     // copying: No's clipboard write is out, and its answer finishes this send, not a newer one
     function busy() { return !!cur && (cur.phase === 'posting' || cur.phase === 'copying' || (cur.phase === 'waiting' && cur.state === 'claimed')); }
@@ -125,8 +130,12 @@
           v.again.disabled = b;
           if (offer) v.again.textContent = 'Start a new agent';
         }
+        if (v.copy) {
+          v.copy.hidden = !blocked;
+          v.copy.disabled = b || !!(blocked && blocked.out);
+        }
       });
-      if (h.change) h.change({ text: text, busy: b, final: !!cur && cur.phase === 'final', offerNew: !!offer, offer: offer });
+      if (h.change) h.change({ text: text, busy: b, final: !!cur && cur.phase === 'final', offerNew: !!offer, offer: offer, copy: !!blocked });
     }
     function set(phase, t, o, st) {
       cur.phase = phase;
@@ -160,11 +169,29 @@
       if (busy() || !h.exportable()) return;
       var md = h.markdown(), s = snap();
       var mine = cur = { id: null, isNew: false, phase: 'copying', asked: true };
+      blocked = null;
       set('copying', 'Copying the export', '');
       h.copy(md, function (ok) {
         if (cur !== mine) return;
         if (ok) h.sent(s);
+        else blocked = { md: md, snap: s, done: 'Export copied: paste it into your session' };
         set('final', ok ? 'Export copied: paste it into your session' : 'Copy blocked: use Download .md', '');
+      });
+    }
+    /* Copy on the line after a copy failed: the click is user activation, which the Esc that chose No is not in
+       Safari and Firefox. The export is the one that failed, with the review it carried. */
+    function copyAgain() {
+      var mine = blocked;
+      if (!mine || mine.out || busy()) return;
+      mine.out = true;
+      render();
+      h.copy(mine.md, function (ok) {
+        if (blocked !== mine) return; // a newer send or copy since
+        mine.out = false;
+        if (!ok) return render();
+        blocked = null;
+        h.sent(mine.snap);
+        set(cur.phase, mine.done, '', cur.state);
       });
     }
     function schedule(ms) {
@@ -189,14 +216,18 @@
         .catch(function () { if (cur && cur.id === id && cur.phase === 'waiting') schedule(POLL_MS); });
     }
     function offline(md, s) {
+      var mine = cur;
       h.copy(md, function (ok) {
+        if (cur !== mine) return;
         if (ok) h.sent(s);
+        else blocked = { md: md, snap: s, done: 'Offline: export copied' };
         set('offline', ok ? 'Offline: export copied' : 'Offline: copy blocked, use Download .md');
       });
     }
     function post(id, isNew) {
       var md = h.markdown(), s = snap(), body = { page: pg, id: id, markdown: md };
       cur = { id: id, isNew: !!isNew, phase: 'posting', posted: true, snap: s };
+      blocked = null;
       misses = 0;
       set('posting', isNew ? 'Starting a new agent' : 'Sending');
       if (isNew) body['new'] = true;
@@ -214,6 +245,7 @@
       if (busy()) return;
       if (!h.exportable()) {
         cur = { id: null, isNew: false, phase: 'final' };
+        blocked = null;
         return set('final', 'Nothing to send yet');
       }
       var retry = cur && cur.id && (cur.phase === 'offline' || cur.phase === 'retry');
@@ -244,6 +276,7 @@
       send: send,
       startNew: startNew,
       copyExport: copyExport,
+      copyAgain: copyAgain,
       again: again,
       state: function () { return { id: cur && cur.id, phase: cur ? cur.phase : 'idle', text: text, busy: busy(), offerNew: !!offer, offer: offer }; }
     };

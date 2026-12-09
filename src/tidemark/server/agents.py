@@ -85,7 +85,6 @@ DROP_ENV = ("PASEO_AGENT_ID", "PASEO_AGENT_CWD", "AMP_CURRENT_THREAD_ID")
 DATA = library.DATA
 AGENTS = DATA / "agents"
 SENDS = DATA / "sends"
-PAGES_DIR = Path.home() / "pages"
 COMMANDS: dict[str, list[str]] = {}  # [harness.paseo]
 AMP_COMMANDS: dict[str, list[str]] = default_amp()  # [harness.amp]
 NEW_AGENT = "amp"  # [harness] new_agent: the harness Start a new agent starts
@@ -103,14 +102,13 @@ class SendError(ValueError):
     """A request the server refuses (400)."""
 
 
-def configure(data_dir: Path, pages_dir: Path, commands: dict[str, list[str]] | None = None,
+def configure(data_dir: Path, commands: dict[str, list[str]] | None = None,
               amp: dict[str, list[str]] | None = None, new_agent: str = "amp") -> None:
-    global DATA, AGENTS, SENDS, PAGES_DIR, COMMANDS, AMP_COMMANDS, NEW_AGENT, STARTED, _generation
+    global DATA, AGENTS, SENDS, COMMANDS, AMP_COMMANDS, NEW_AGENT, STARTED, _generation
     _generation += 1
     DATA = Path(data_dir)
     AGENTS = DATA / "agents"
     SENDS = DATA / "sends"
-    PAGES_DIR = Path(pages_dir)
     COMMANDS = {**default_paseo(), **(commands or {})}
     AMP_COMMANDS = {**default_amp(), **(amp or {})}
     NEW_AGENT = new_agent

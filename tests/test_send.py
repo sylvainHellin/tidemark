@@ -221,7 +221,6 @@ class SendToAgent(unittest.TestCase):
         self.work = home / "work"
         self.work.mkdir()
         self.cfg = config.Config(path=home / "config.toml", exists=False, roots={"documents": docs}, lessons_dir=lessons)
-        self.cfg.pages_dir = home / "pages"
         self.start()
 
     def start(self):
@@ -622,7 +621,7 @@ class SendToAgent(unittest.TestCase):
         with mock.patch.multiple(agents, PASEO_RECHECK_S=0.05, create=True):
             self.paseo_agent(S_NEW, status="running")
             self.send()
-            agents.configure(library.DATA, self.cfg.pages_dir)  # what a restart does: no watcher survives it
+            agents.configure(library.DATA)  # what a restart does: no watcher survives it
             (self.state / f"status-{AGENT}").write_text("idle")
             time.sleep(0.3)
             self.assertEqual(self.record()["state"], "pending")

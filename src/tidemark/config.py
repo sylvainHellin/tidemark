@@ -18,26 +18,26 @@ from . import THEMES_DIR
 FIGURE_BACKENDS = ("texfig", "matplotlib", "none")
 KNOWN_KEYS = {
     "host", "port", "base_url", "roots", "lessons_dir", "theme", "lesson_theme", "app_theme",
-    "vim_default", "figure_backend", "texfig_dir", "vault", "remote_open", "template_aliases", "pages_dir",
-    "harness",
+    "vim_default", "figure_backend", "texfig_dir", "vault", "remote_open", "template_aliases", "harness",
 }
+# Keys an older config may still hold, accepted and ignored: Send to agent no longer resumes a session in Paseo, so
+# neither the folder of its Paseo workspace nor the command that imported a session into it has a use.
+LEGACY_KEYS = {"pages_dir"}
+LEGACY_PASEO_KEYS = {"import"}
 REMOTE_OPEN_KEYS = {"queue", "mac_home", "log", "synced"}
 
 # Send to agent drives the Paseo CLI through these command lines: split like a shell would (shlex), then each
 # {placeholder} is filled inside its own argument, and the list runs with no shell. Placeholders per command:
-#   import   {session_file} (a pi session file the server found), {pages_dir}, {page} (the review id)
 #   send     {agent} (a Paseo agent id), {prompt_file} (the export, saved by the server)
 #   new      {cwd} (the page's folder), {page}, {prompt} (one line naming the page and the export file)
 #   inspect  {agent}
 # Every value is a validated UUID, a hex review id or a path the server chose; nothing comes from page HTML.
 PASEO_COMMANDS = {
-    "import": "paseo import --provider pi --cwd {pages_dir} --label tidemark.page={page} --json {session_file}",
     "send": "paseo send --no-wait --prompt-file {prompt_file} {agent}",
     "new": "paseo run --background --json --provider pi --cwd {cwd} --label tidemark.page={page} {prompt}",
     "inspect": "paseo inspect --json {agent}",
 }
 PASEO_PLACEHOLDERS = {
-    "import": {"session_file", "pages_dir", "page"},
     "send": {"agent", "prompt_file"},
     "new": {"cwd", "page", "prompt"},
     "inspect": {"agent"},
@@ -111,7 +111,6 @@ class Config:
     vault: Path | None = None
     template_aliases: list[Path] = field(default_factory=list)  # old template folders the server maps to template/
     remote_open: RemoteOpen = field(default_factory=RemoteOpen)
-    pages_dir: Path = field(default_factory=lambda: Path.home() / "pages")  # Paseo workspace of resumed sessions
     paseo: dict[str, list[str]] = field(default_factory=default_paseo)  # Send to agent's Paseo command lines
     amp: dict[str, list[str]] = field(default_factory=default_amp)  # Send to agent's Amp command lines
     new_agent: str = "amp"  # the harness Start a new agent starts
@@ -173,7 +172,7 @@ def load(path: Path | None = None) -> Config:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as e:
             raise ConfigError(f"{path}: {e}") from e
-    unknown = set(data) - KNOWN_KEYS
+    unknown = set(data) - KNOWN_KEYS - LEGACY_KEYS
     if unknown:
         raise ConfigError(f"{path}: unknown keys {', '.join(sorted(unknown))}")
 
@@ -227,7 +226,6 @@ def load(path: Path | None = None) -> Config:
         synced=[(Path(k).expanduser(), Path(v)) for k, v in synced.items()],
     )
 
-    cfg.pages_dir = _path(data, "pages_dir") or Path.home() / "pages"
     harness = data.get("harness", {})
     if not isinstance(harness, dict) or set(harness) - {"new_agent", "paseo", "amp"}:
         raise ConfigError(f"{path}: harness must be a table with only new_agent, [harness.paseo] and [harness.amp]")
@@ -239,10 +237,13 @@ def load(path: Path | None = None) -> Config:
         table = harness.get(name, {})
         if not isinstance(table, dict):
             raise ConfigError(f"{path}: harness.{name} must be a table")
-        unknown = set(table) - set(placeholders)
+        legacy = LEGACY_PASEO_KEYS if name == "paseo" else set()
+        unknown = set(table) - set(placeholders) - legacy
         if unknown:
             raise ConfigError(f"{path}: unknown keys in harness.{name}: {', '.join(sorted(unknown))}")
         for k, v in table.items():
+            if k in legacy:
+                continue
             if not isinstance(v, str):
                 raise ConfigError(f"{path}: harness.{name}.{k} must be a command line string")
             commands[k] = command_template(v, placeholders[k], f"{path}: harness.{name}.{k}")
@@ -266,7 +267,6 @@ def describe(cfg: Config) -> str:
         f"texfig_dir = {str(cfg.texfig_dir) if cfg.texfig_dir else ''!r}",
         f"vault = {str(cfg.vault) if cfg.vault else ''!r}",
         f"template_aliases = {[str(p) for p in cfg.template_aliases]!r}",
-        f"pages_dir = {str(cfg.pages_dir)!r}",
         "[roots]",
         *(f"{k} = {str(v)!r}" for k, v in cfg.roots.items()),
         "[remote_open]",

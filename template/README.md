@@ -174,7 +174,7 @@ Item headings stay out of the outline and fold only with Read.
 
 Send to agent shows only on a page `tidemark serve` serves, in a tab of its own and in the app's page reader.
 The server adds `agent-send.js` and the page's id to the page's head; a page opened as a file, or one whose `data-doc-id` another page also uses, has no Send button.
-It also needs a target: an agent session in the page's `tidemark-session` line, or a server that can start a new agent (Paseo on its `PATH`).
+It also needs a target: an agent session in the page's `tidemark-session` line, or a server that can start a new agent (the command of its `[harness] new_agent` on its `PATH`, Amp by default).
 It is an item of the top bar's More menu, after General notes.
 
 A click posts the export Export Markdown builds to `POST /api/send` with the page's id and a send id made in the browser, and answers at once; the server's routes are in the main README, "Send to agent".
@@ -186,6 +186,7 @@ The buttons wait while the post is out and while an agent or the server has clai
 While no agent has taken the send yet, a click makes a new send, which replaces the waiting one.
 When no live agent holds the page's sessions, the server starts nothing, and the page asks once for that send in a dialog, No live session holds this page, "Start a new one?".
 No, the focused default that Enter, Esc and a click on the backdrop also choose, copies the export to the clipboard to paste into the session the reader works in, and the line reads Export copied: paste it into your session (Copy blocked: use Download .md when the browser refuses).
+After a refused copy the line keeps a Copy button, since a click lets the browser copy where Esc may not.
 While the clipboard write is out, the line reads Copying the export and the buttons wait.
 The page records its review as sent, as Export does, only once the export went out: a live agent queued it, an agent started on it, or No copied it.
 The review it records is the one the export carried, even when the reader changed it meanwhile.

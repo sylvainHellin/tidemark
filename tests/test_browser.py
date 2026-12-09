@@ -1374,7 +1374,7 @@ class Commands(Browser):
         self.send_page("commands-again", answer)
         self.page.evaluate("bn.review.setNotes('a note')")
         self.cmd("send")
-        self.page.wait_for_selector(".bn-send-st .anno-btn", state="visible")
+        self.page.wait_for_selector(".bn-send-st .anno-btn:text-is('Start a new agent')", state="visible")
         self.assertTrue(self.cmd("send.again", "when"), "the status line offers Start a new agent")
         self.page.click(".bn-send-st .x")
         self.assertFalse(self.cmd("send.again", "when"), "the line is hidden and the panel closed: no Start button")
@@ -1391,7 +1391,7 @@ class Commands(Browser):
         self.page.evaluate("bn.review.setNotes('a note')")
         self.page.evaluate("navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }")
         self.cmd("send")
-        self.page.wait_for_selector(".bn-send-st .anno-btn", state="visible")
+        self.page.wait_for_selector(".bn-send-st .anno-btn:text-is('Start a new agent')", state="visible")
         for panel in (False, True):
             self.page.evaluate(f"bn.review.open({'true' if panel else 'false'})")
             self.page.wait_for_timeout(300)
@@ -1472,6 +1472,34 @@ class Commands(Browser):
         self.page.mouse.click(3, 3)
         self.page.wait_for_function("window.copied")
         self.assertTrue(self.page.evaluate(sent), "a copy that went through marks the review sent")
+
+    def test_after_a_blocked_copy_copy_on_the_line_copies_the_export(self):
+        self.send_page("send-confirm-copy", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='{"route": "confirm", "state": null}'))
+        self.page.evaluate("bn.review.setNotes('a note')")
+        self.page.evaluate("document.execCommand = () => false")
+        copy = ".bn-send-st button:text-is('Copy')"
+        dlg = ".bn-modal [role=alertdialog]"
+        for width in (1200, 390):  # desktop and phone
+            self.page.set_viewport_size({"width": width, "height": 800})
+            # No by Esc, which Safari and Firefox do not count as user activation: the clipboard refuses
+            self.page.evaluate("""window.copied = null; Object.defineProperty(navigator, 'clipboard', {configurable: true,
+                value: {writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError'))}})""")
+            self.cmd("send")
+            self.page.wait_for_selector(dlg, state="visible")
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_selector(copy, state="visible")
+            self.assertEqual(self.page.text_content(".bn-send-st .txt"), "Copy blocked: use Download .md")
+            box = self.page.locator(copy).bounding_box()
+            self.assertTrue(0 <= box["x"] and box["x"] + box["width"] <= width, f"Copy fits {width} px: {box}")
+            # a click is user activation: the clipboard takes it
+            self.page.evaluate("""Object.defineProperty(navigator, 'clipboard', {configurable: true, value:
+                {writeText: t => { window.copied = t; return Promise.resolve(); }}})""")
+            self.page.click(copy)
+            self.page.wait_for_function("window.copied")
+            self.assertIn("a note", self.page.evaluate("window.copied"))
+            self.assertEqual(self.page.text_content(".bn-send-st .txt"), "Export copied: paste it into your session")
+            self.assertFalse(self.page.is_visible(copy), "Copy goes once the copy went through")
 
     def test_filter_waits_for_a_query_and_a_dialog_covers_the_bar(self):
         self.revised("commands-filter")

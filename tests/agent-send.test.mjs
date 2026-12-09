@@ -11,7 +11,8 @@ const SRC = readFileSync(new URL('../template/agent-send.js', import.meta.url), 
 const PAGE = 'r0123456789abcdef'
 
 // copy: 'ok' copies at once, 'fail' is a blocked clipboard, 'defer' leaves done(ok) in copyDone for the test to call
-function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = false, copy = 'ok' } = {}) {
+function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = false, copy: mode = 'ok' } = {}) {
+  let copy = mode // a test may change it, as a click on Copy gets the clipboard Esc did not
   const store = new Map()
   const listeners = {}
   const calls = []
@@ -64,12 +65,14 @@ function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = fals
     btn: { disabled: false, hidden: true },
     line: { textContent: '', hidden: true },
     again: { disabled: false, hidden: true },
+    copy: { disabled: false, hidden: true },
   })
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)) }
   return {
     win, calls, answers, copied, store, view, settle, listeners, asks, marked, copyDone,
     sentMarks: () => marked.length,
     edit: () => { round++ }, // the reader changes the review after an export was built
+    copyMode: (m) => { copy = m },
     controller: () => win.AgentSend.controller(hooks),
     // run the timers due now (the 3 s poll), as the browser would after the delay
     tick: async () => {
@@ -645,4 +648,75 @@ test('while No copies, Send stays busy; the copy marks the review it carried, an
   await b.settle()
   assert.equal(v.line.textContent, 'Copy blocked: use Download .md')
   assert.equal(b.sentMarks(), 1)
+})
+
+test('after a copy that failed, Copy on the line copies the same export and marks the review it carried', async () => {
+  const b = browser({ ask: true, copy: 'fail' })
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const c = b.controller()
+  const v = b.view()
+  c.view(v)
+  assert.equal(v.copy.hidden, true) // no Copy before a copy failed
+  b.answers.post.push(confirmed())
+  c.send()
+  await b.settle()
+  b.asks[0](false) // No by Esc: no user activation, so the clipboard refuses
+  await b.settle()
+  assert.equal(v.line.textContent, 'Copy blocked: use Download .md')
+  assert.equal(v.copy.hidden, false)
+  assert.equal(v.copy.disabled, false)
+  c.copyAgain() // still refused: the line and Copy stay
+  await b.settle()
+  assert.equal(v.line.textContent, 'Copy blocked: use Download .md')
+  assert.equal(v.copy.hidden, false)
+  assert.equal(b.sentMarks(), 0)
+  b.edit()
+  b.copyMode('defer')
+  c.copyAgain() // a click on Copy is user activation
+  assert.equal(v.copy.disabled, true) // while the copy is out
+  c.copyAgain()
+  assert.equal(b.copyDone.length, 1) // one copy at a time
+  b.copyDone[0](true)
+  await b.settle()
+  assert.deepEqual(b.copied, ['# Comments on Page\n\n## Comment 1\n\nfix it\n'])
+  assert.deepEqual(b.marked, [{ round: 0 }]) // the review the failed export carried
+  assert.equal(v.line.textContent, 'Export copied: paste it into your session')
+  assert.equal(v.copy.hidden, true)
+  assert.equal(b.calls.length, 1) // Copy posts nothing
+})
+
+test('offline with a blocked clipboard offers Copy; Copy keeps the send id for the retry; a new send hides it', async () => {
+  const b = browser({ copy: 'fail' })
+  b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
+  const c = b.controller()
+  const v = b.view()
+  c.view(v)
+  b.answers.post.push('offline')
+  c.send()
+  await b.settle()
+  assert.equal(v.line.textContent, 'Offline: copy blocked, use Download .md')
+  assert.equal(v.copy.hidden, false)
+  b.copyMode('ok')
+  c.copyAgain()
+  await b.settle()
+  assert.equal(v.line.textContent, 'Offline: export copied')
+  assert.equal(v.copy.hidden, true)
+  assert.equal(b.sentMarks(), 1)
+  const id = b.calls[0].body.id
+  b.answers.post.push({ status: 200, body: rec({ id }) })
+  c.send()
+  await b.settle()
+  assert.equal(b.calls[1].body.id, id) // still a retry of the same send
+  b.copyMode('fail')
+  b.answers.post.push('offline')
+  c.send() // offline again, copy blocked: Copy shows; then a send that reaches the server hides it
+  await b.settle()
+  b.answers.post.push({ status: 200, body: rec() })
+  assert.equal(v.copy.hidden, false)
+  c.send()
+  await b.settle()
+  assert.equal(v.copy.hidden, true)
+  c.copyAgain() // nothing left to copy
+  await b.settle()
+  assert.equal(v.line.textContent, 'Queued in herdr t17')
 })

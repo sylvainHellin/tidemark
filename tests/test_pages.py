@@ -98,19 +98,29 @@ class ConfigDefaults(TempHome):
                 config.load()
 
     def test_send_to_agent_commands(self):
-        self.cfg_file.write_text('pages_dir = "~/p"\n[harness.paseo]\n'
+        self.cfg_file.write_text('[harness.paseo]\n'
                                  'send = "~/bin/paseo send --prompt-file \'{prompt_file}\' --host \'a b\' {agent}"\n')
         cfg = config.load()
-        self.assertEqual(cfg.pages_dir, Path.home() / "p")
         self.assertEqual(cfg.paseo["send"], [str(Path.home() / "bin/paseo"), "send", "--prompt-file", "{prompt_file}",
                                              "--host", "a b", "{agent}"])
-        self.assertEqual(cfg.paseo["import"][:2], ["paseo", "import"])  # the others keep their defaults
-        self.assertEqual(config.load(self.tmp / "none.toml").pages_dir, Path.home() / "pages")
+        self.assertEqual(cfg.paseo["inspect"][:2], ["paseo", "inspect"])  # the others keep their defaults
+        self.assertEqual(set(cfg.paseo), {"send", "new", "inspect"})  # nothing resumes a session: no import
         for text in ('[harness.paseo]\nsend = "paseo send {prompt}"', '[harness.paseo]\nopen = "x"',
                      '[harness.codex]\nsend = "x"', '[harness.paseo]\nsend = ""', '[harness.paseo]\nsend = "a \'b"'):
             self.cfg_file.write_text(text)
             with self.assertRaises(config.ConfigError, msg=text):
                 config.load()
+
+    def test_the_resume_keys_of_an_older_config_are_accepted_and_ignored(self):
+        self.cfg_file.write_text('pages_dir = "~/p"\n[harness.paseo]\n'
+                                 'import = "paseo import --cwd {pages_dir} --json {session_file}"\n'
+                                 'send = "paseo send --prompt-file {prompt_file} {agent}"\n')
+        cfg = config.load()
+        self.assertFalse(hasattr(cfg, "pages_dir"))
+        self.assertNotIn("import", cfg.paseo)
+        self.assertEqual(cfg.paseo["send"], ["paseo", "send", "--prompt-file", "{prompt_file}", "{agent}"])
+        self.assertNotIn("pages_dir", config.describe(cfg))
+        self.assertNotIn("import", config.describe(cfg))
 
     def test_a_new_agent_starts_in_amp_unless_the_config_names_paseo(self):
         cfg = config.load(self.tmp / "none.toml")

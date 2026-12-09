@@ -4006,7 +4006,7 @@
         onClose: function (yes) { sendGone = null; done(!!yes); }
       });
     }
-    var sendBox = null, sendBoxText = null, sendBoxNew = null, sendGone = null, sendHide = 0;
+    var sendBox = null, sendBoxText = null, sendBoxNew = null, sendBoxCopy = null, sendGone = null, sendHide = 0;
     function sendChanged(s) {
       if (!sendBox) return;
       if (s.text !== sendGone) sendGone = null;
@@ -4024,17 +4024,22 @@
       sendBoxText = el('span', 'txt');
       sendBoxNew = el('button', 'anno-btn', 'Start a new agent');
       sendBoxNew.type = 'button';
+      // after a copy that failed: a click here is user activation, which the Esc that chose No is not everywhere
+      sendBoxCopy = el('button', 'anno-btn', 'Copy');
+      sendBoxCopy.type = 'button';
+      sendBoxCopy.hidden = true;
       var sendX = el('button', 'bn-btn x');
       sendX.type = 'button';
       sendX.setAttribute('aria-label', 'Hide this line');
       sendX.title = 'Hide this line';
       sendX.innerHTML = ICON.close;
       sendX.addEventListener('click', function () { sendGone = sendBoxText.textContent; sendBox.hidden = true; });
-      sendBox.appendChild(sendBoxText); sendBox.appendChild(sendBoxNew); sendBox.appendChild(sendX);
+      sendBox.appendChild(sendBoxText); sendBox.appendChild(sendBoxCopy); sendBox.appendChild(sendBoxNew); sendBox.appendChild(sendX);
       notices.insertBefore(sendBox, toast);
-      sender.view({ btn: $('bn-send'), line: sendBoxText, again: sendBoxNew });
+      sender.view({ btn: $('bn-send'), line: sendBoxText, again: sendBoxNew, copy: sendBoxCopy });
       $('bn-send').addEventListener('click', function () { sendGone = null; sender.send(); });
       sendBoxNew.addEventListener('click', function () { sendGone = null; sender.again(); });
+      sendBoxCopy.addEventListener('click', function () { sendGone = null; sender.copyAgain(); });
     }
     function download() {
       var url = URL.createObjectURL(new Blob([markdown()], { type: 'text/markdown;charset=utf-8' }));
