@@ -1,4 +1,5 @@
-/* The app's command palette: Cmd+K (Ctrl+K off the Mac) while no page is open; a page's own palette takes Cmd+K in the
+/* The app's command palette: Cmd+K (Ctrl+K off the Mac), or : with Vim keys outside a text box (lib/list-keys.ts),
+   while no page is open; a page's own palette takes Cmd+K in the
    reader (views/PageView.tsx). It lists the commands the mounted views offer as it opens (lib/commands.ts), recent ones
    first (localStorage tl-palette-recent; pages are not remembered), and once something is typed the library's pages by title, topic, area and
    path. Enter closes the palette, gives the focus back and runs the command as the views offer it now, so one their
@@ -8,6 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Command, defaultFilter } from 'cmdk'
 import { viewCommands, type Cmd } from '@/lib/commands'
+import { BLOCKING, typingIn, vimKeys } from '@/lib/list-keys'
 import { itemHash, navigate } from '@/lib/router'
 import { useStore } from '@/lib/store'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -57,14 +59,18 @@ export function AppPalette({ off }: { off: boolean }) {
   useEffect(() => {
     if (off) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
-      if (e.key.toLowerCase() !== 'k' && e.code !== 'KeyK') return
+      if (e.isComposing) return
+      const colon = e.key === ':' && !e.metaKey && !e.ctrlKey && !e.altKey && !openRef.current && !typingIn(e.target) && vimKeys()
+      if (!colon) {
+        if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+        if (e.key.toLowerCase() !== 'k' && e.code !== 'KeyK') return
+      }
       if (openRef.current) {
         e.preventDefault()
         setOpen(false)
         return
       }
-      if (document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"],[data-slot="select-content"]')) return
+      if (document.querySelector(BLOCKING)) return
       e.preventDefault()
       prev.current = document.activeElement as HTMLElement | null
       ran.current = false

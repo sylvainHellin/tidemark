@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { IconTip, Kbd, ProjectDot, STATUS_LABEL, StatusBadge, StatusMark } from './bits'
+import { focusRow, vimKeys } from '@/lib/list-keys'
 
 /** The colour a page is drawn in: the filtered project if it has it, else its first project. */
 export function itemColor(l: Item, prefer?: string): string {
@@ -101,6 +102,8 @@ export function SearchField({ className, compact }: { className?: string; compac
             setQ('')
             e.currentTarget.blur()
           }
+          // with Vim keys, Enter goes to the first match (lib/list-keys.ts)
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && vimKeys() && focusRow(0)) e.preventDefault()
         }}
         placeholder="Search pages"
         aria-label="Search pages"

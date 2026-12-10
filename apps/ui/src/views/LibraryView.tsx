@@ -17,6 +17,7 @@ import { toast } from 'sonner'
 import { SETTABLE, STATUSES, registryUrl, type Item, type Status } from '@/lib/api'
 import { areaBelow, inArea } from '@/lib/areas'
 import { useCommands } from '@/lib/commands'
+import { useListKeys } from '@/lib/list-keys'
 import { addMonths, MONTHS, plural, WDAYS, ymKey } from '@/lib/format'
 import { copyText, useIsDesktop } from '@/lib/hooks'
 import { hereUrl, itemHash, projectHash } from '@/lib/router'
@@ -480,7 +481,7 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
           title={can ? i.path : 'Other pages share its data-doc-id: open it to see which'}
           className={cn(rowClass, 'cursor-pointer select-none', on && 'bg-primary/[0.06] hover:bg-primary/[0.08]', !can && 'cursor-not-allowed opacity-55')}
         >
-          <Checkbox checked={on} disabled={!can} onCheckedChange={() => picking.toggle(i.id)} aria-label={`Select ${i.title}`} className="translate-y-[3px]" />
+          <Checkbox data-list-row checked={on} disabled={!can} onCheckedChange={() => picking.toggle(i.id)} aria-label={`Select ${i.title}`} className="translate-y-[3px]" />
           {mark}
           {content}
         </label>
@@ -505,7 +506,7 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
         </span>
       ) : null}
       <div
-        className={cn(rowClass, 'relative bg-background', !swipe.dx && 'transition-[transform,background-color] duration-200')}
+        className={cn(rowClass, 'relative bg-background has-[a:focus-visible]:bg-primary/[0.07]', !swipe.dx && 'transition-[transform,background-color] duration-200')}
         {...swipe.handlers}
         style={{ ...swipe.handlers.style, transform: swipe.dx ? `translateX(${swipe.dx}px)` : undefined }}
       >
@@ -513,7 +514,8 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
         <a
           href={itemHash(i)}
           title={i.path}
-          className="flex min-w-0 flex-1 items-baseline gap-3 outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-ring/50"
+          data-list-row
+          className="flex min-w-0 scroll-mt-[calc(var(--header-h)+var(--safe-top)+2.5rem)] scroll-mb-4 flex-1 items-baseline gap-3 outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring/50"
         >
           {content}
         </a>
@@ -698,6 +700,9 @@ export function ListView({ scope }: { scope: ListScope }) {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [picking])
+
+  // Vim keys: j, k, gg and G move a cursor over the rows (lib/list-keys.ts)
+  useListKeys(loaded && !month)
 
   // the palette's commands for the tabs, the view switch, the search box, the Tags menu and Select
   useCommands(() => {

@@ -4245,6 +4245,132 @@ class GoHome(InApp):
                 self.page.wait_for_url(self.base + "/#/")
 
 
+def _extra_page(doc_id: str, title: str) -> str:
+    return (f'<!DOCTYPE html><html lang="en" data-doc-id="{doc_id}"><head><meta charset="utf-8"><title>{title}</title>'
+            '<link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js"></script>'
+            f'</head><body><main><h1>{title}</h1><p>Text.</p></main></body></html>')
+
+
+class AppListVim(InApp):
+    """With Vim keys on, the app's lists move a row cursor: j and k step through the rows, gg and G jump to the first and
+    last, Enter opens the row's page, Enter in the search box goes to the first match, and : opens the palette.
+    The setting is the pages' own (localStorage bn-vim); with it off the keys do nothing."""
+
+    DOC_ID = "list-vim"
+    EXTRA = {"alpha.html": _extra_page("list-alpha", "Alpha"), "beta.html": _extra_page("list-beta", "Beta"),
+             "gamma.html": _extra_page("list-gamma", "Gamma")}
+    ROWS = "main a[href^='#/r/']"
+    FOCUSED = "() => (document.activeElement && document.activeElement.textContent || '').trim()"
+
+    def setUp(self):
+        super().setUp()
+        # distinct change times, so the list's order is fixed: Gamma newest, then Beta, Alpha, Page
+        for n, name in enumerate(("page.html", "alpha.html", "beta.html", "gamma.html")):
+            t = time.time() - 3600 * (4 - n)
+            os.utime(self.dir / "docs" / name, (t, t))
+
+    def open_list(self, vim: bool | None = None):
+        self.page.goto(self.base + "/#/")
+        if vim is not None:
+            self.page.evaluate("v => localStorage.setItem('bn-vim', JSON.stringify(v))", vim)
+            self.page.reload()
+        self.page.locator(self.ROWS).nth(3).wait_for()
+        return [t.strip() for t in self.page.locator(self.ROWS).all_inner_texts()]
+
+    def focused_title(self):
+        return self.page.evaluate("""() => { const a = document.activeElement && document.activeElement.closest("a[href^='#/r/']");
+          return a ? a.querySelector('span span').textContent.trim() : null }""")
+
+    def test_j_k_gg_and_G_move_through_the_rows(self):
+        titles = [t.splitlines()[0] for t in self.open_list()]
+        self.assertEqual(titles[:4], ["Gamma", "Beta", "Alpha", "Page"])
+        kb = self.page.keyboard
+        kb.press("j")
+        self.assertEqual(self.focused_title(), "Gamma", "the first j goes to the first row")
+        kb.press("j")
+        kb.press("j")
+        self.assertEqual(self.focused_title(), "Alpha")
+        kb.press("k")
+        self.assertEqual(self.focused_title(), "Beta")
+        kb.press("G")
+        self.assertEqual(self.focused_title(), "Page")
+        kb.press("j")
+        self.assertEqual(self.focused_title(), "Page", "j on the last row stays there")
+        kb.press("g")
+        kb.press("g")
+        self.assertEqual(self.focused_title(), "Gamma")
+        kb.press("k")
+        self.assertEqual(self.focused_title(), "Gamma", "k on the first row stays there")
+        self.assertEqual(self.page.url, self.base + "/#/", "no key opened a page")
+
+    def test_enter_opens_the_row_under_the_cursor(self):
+        self.open_list()
+        kb = self.page.keyboard
+        kb.press("j")
+        kb.press("j")
+        kb.press("Enter")
+        self.page.wait_for_url(re.compile(r".*#/r/documents%2Fbeta\.html$"))
+
+    def test_the_keys_do_nothing_with_vim_keys_off(self):
+        self.open_list(vim=False)
+        self.page.keyboard.press("j")
+        self.page.keyboard.press("G")
+        self.assertIsNone(self.focused_title())
+
+    def test_search_box_keeps_its_letters_and_enter_goes_to_the_first_match(self):
+        self.open_list()
+        kb = self.page.keyboard
+        kb.press("/")
+        kb.type("jkG a")
+        self.assertEqual(self.page.locator("input[data-slot='search']").input_value(), "jkG a")
+        self.page.locator("input[data-slot='search']").fill("alpha")
+        expect(self.page.locator(self.ROWS)).to_have_count(1)
+        kb.press("Enter")
+        self.assertEqual(self.focused_title(), "Alpha")
+        kb.press("Enter")
+        self.page.wait_for_url(re.compile(r".*#/r/documents%2Falpha\.html$"))
+
+    def test_colon_opens_the_palette(self):
+        self.open_list()
+        self.page.keyboard.press(":")
+        expect(self.page.get_by_role("dialog", name="Commands")).to_be_visible()
+
+    def test_the_keys_wait_while_a_menu_is_open(self):
+        self.open_list()
+        self.page.get_by_role("button", name=re.compile("^Status")).first.click()
+        expect(self.page.get_by_role("menu")).to_be_visible()
+        self.page.keyboard.press("G")
+        self.assertIsNone(self.focused_title())
+
+
+class HomeByName(InApp):
+    """The command that goes home is found by "homepage" and "go home", in the page's palette and the app's."""
+
+    DOC_ID = "home-by-name"
+
+    def test_the_page_palette_finds_all_pages_by_homepage(self):
+        self.open_app()
+        inner = self.page.frames[1]
+        for query in ("homepage", "go home"):
+            with self.subTest(query=query):
+                self.page.evaluate("document.activeElement && document.activeElement.blur()")
+                self.page.keyboard.press("Control+K")
+                self.page.keyboard.type(query)
+                self.assertEqual(inner.evaluate(GoHome.NAMES)[:1], ["All pages"])
+                self.page.keyboard.press("Escape")
+
+    def test_the_app_palette_finds_all_pages_by_homepage(self):
+        for query in ("homepage", "go home"):
+            with self.subTest(query=query):
+                self.page.goto(self.base + "/#/jobs")
+                self.page.wait_for_load_state()
+                self.page.keyboard.press("Control+K")
+                palette = self.page.get_by_role("dialog", name="Commands")
+                self.page.keyboard.type(query)
+                expect(palette.get_by_role("option", name="All pages", exact=True)).to_have_count(1)
+                self.page.keyboard.press("Escape")
+
+
 class HomeFromDisk(Browser):
     """A page opened from disk has no server, so no home to go to."""
 

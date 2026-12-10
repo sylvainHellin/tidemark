@@ -2049,7 +2049,7 @@
        review-sync.js in) goes there; shown in the app's reader (a frame of the same origin) it moves the app to its
        list (#/), opened alone it opens the server's root. A page from disk has no server and does not offer it. */
     function served() { return /^https?:$/.test(location.protocol) && !!window.TutorSync; }
-    command({ id: 'home', leader: 'h', name: 'All pages', help: 'Go home to the library: the list of all pages',
+    command({ id: 'home', leader: 'h', name: 'All pages', help: 'Go home: back to the homepage, the list of all pages',
               when: served, offered: served,
               run: function () {
                 var app = null;

@@ -135,7 +135,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
       here ? [] : [{ id, name, keywords, run: () => navigate(hash) }]
     const open = groupOf(areas.area)
     return [
-      ...go('app.all', 'All pages', '#/', route.name === 'home', ['home', 'library']),
+      ...go('app.all', 'All pages', '#/', route.name === 'home', ['home', 'homepage', 'go home', 'back home', 'library']),
       ...go('app.new', 'New lesson', '#/new', sec === 'new'),
       ...go('app.jobs', 'Jobs', '#/jobs', sec === 'jobs'),
       ...ids.flatMap((id) => go(`app.project.${id}`, `Project: ${id}`, projectHash(id), route.name === 'project' && route.id === id)),
