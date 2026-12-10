@@ -1476,8 +1476,9 @@ class BarConfig(Browser):
             status=200, content_type="application/json", body='{"route": "none", "state": "none"}'))
         p.write_text(html("<p>Alpha one.</p><p>Beta two.</p>"))
         self.open(p)
-        # The baseline to compare to, put back before each load when missing: under load the next load can start
-        # before the first page's localStorage write reaches the browser, and would store the revision as a first read.
+        # The baseline to compare to, put back before the next load when missing: headless Chromium can drop a
+        # localStorage write made just before the tab navigates away, even after the page saw it, and the next load
+        # would then store the revision as a first read.
         key = f"bn-read:{doc_id}"
         self.page.wait_for_function(f"localStorage.getItem('{key}') !== null")
         base = self.page.evaluate(f"localStorage.getItem('{key}')")
@@ -1488,6 +1489,26 @@ class BarConfig(Browser):
         self.open(p)
         self.page.wait_for_selector("#bn-chg:not([hidden])", state="attached")
         return p
+
+    def carry(self) -> None:
+        """The same browser later: a new context whose tab starts with this page's localStorage. Headless Chromium
+        under load can lose a localStorage write before a reload or another tab sees it, even after the writing page
+        read it back, so the stored settings move over explicitly (once per tab, later writes then stand)."""
+        stored, size = self.page.evaluate("JSON.stringify(Object.assign({}, localStorage))"), self.page.viewport_size
+        self.ctx.close()
+        self.ctx = self.browser.new_context(viewport=size)
+        self.ctx.add_init_script(f"if (!sessionStorage.getItem('bn-test-seeded')) {{"
+                                 f" const s = JSON.parse({json.dumps(stored)});"
+                                 f" for (const k in s) localStorage.setItem(k, s[k]);"
+                                 f" sessionStorage.setItem('bn-test-seeded', '1'); }}")
+        self.page = self.ctx.new_page()
+
+    def reopen(self, p: Path) -> None:
+        """Loads the page again, in the same browser later (carry)."""
+        self.carry()
+        self.page.route("http://tidemark.test/api/**", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='{"route": "none", "state": "none"}'))
+        self.open(p)
 
     def app_items(self) -> None:
         """What the library app puts in the bar: Back first, a separator and its status button before More."""
@@ -1534,7 +1555,7 @@ class BarConfig(Browser):
         self.assertNotIn("search", self.state()["menu"], "a wider window takes items back into the bar")
 
     def test_customize_dialog_moves_and_orders_items_and_remembers_them(self):
-        self.full_page("bar-dialog")
+        p = self.full_page("bar-dialog")
         self.assertIn("vim", self.state()["menu"])
         self.page.click("#bn-more")
         self.page.click("#bn-customize")
@@ -1553,8 +1574,7 @@ class BarConfig(Browser):
         self.page.keyboard.press("Escape")
         self.assertEqual(self.page.get_by_role("dialog").count(), 0, "Esc closes the dialog")
         self.assertEqual(self.page.evaluate("document.activeElement.id"), "bn-more", "focus goes back to More")
-        self.page.reload()
-        self.page.wait_for_selector(".bn-bar")
+        self.reopen(p)
         s = self.state()
         self.assertIn("vim", s["bar"], "the choice survives a reload")
         self.assertEqual(s["order"], order)
@@ -1610,20 +1630,95 @@ class BarConfig(Browser):
         self.assertEqual(self.page.locator("main .bn-chg-mod").count(), 0, "Mark as read from the menu")
 
     def test_change_marks_start_off_and_the_toggle_carries_to_other_pages(self):
-        self.full_page("bar-marks-a", "a")
+        a = self.full_page("bar-marks-a", "a")
         self.assertFalse(self.page.evaluate("bnChanges.state().on"), "marks are off on a first load")
         self.assertTrue(self.page.evaluate("document.body.classList.contains('bn-diff-off')"))
         self.assertEqual(self.page.get_attribute("#bn-chg-tog", "aria-pressed"), "false")
         self.assertEqual(self.page.text_content("#bn-chg-n"), "2", "the toggle still counts the changes")
         self.page.click("#bn-chg-tog")
         self.assertTrue(self.page.evaluate("bnChanges.state().on"))
+        self.assertEqual(self.page.evaluate("localStorage.getItem('bn-chg-on')"), "1", "the choice is stored")
+        self.reopen(a)
+        self.assertTrue(self.page.evaluate("bnChanges.state().on"), "the same page opens with the marks on again")
+        self.carry()
         self.full_page("bar-marks-b", "b")
         self.assertTrue(self.page.evaluate("bnChanges.state().on"), "turned on once, pages open with marks on")
         self.page.keyboard.press(" ")
         self.page.keyboard.press("d")
         self.assertFalse(self.page.evaluate("bnChanges.state().on"))
+        self.assertEqual(self.page.evaluate("localStorage.getItem('bn-chg-on')"), "0", "the choice is stored")
+        self.carry()
         self.full_page("bar-marks-c", "c")
         self.assertFalse(self.page.evaluate("bnChanges.state().on"), "turned off again, the next page opens without")
+
+    def test_change_steps_are_absent_on_a_page_without_changes(self):
+        steps = ["changes", "changes.prev", "changes.next", "changes.read"]
+        self.use(1180, 820, {"order": self.ALL, "bar": ["search", *steps]})
+        p = self.write("<p>Alpha one.</p>", "bar-nochange")
+        for visit in ("no baseline", "nothing changed"):
+            with self.subTest(visit=visit):
+                self.open(p)
+                self.page.wait_for_timeout(100)
+                s = self.state()
+                for i in steps:
+                    self.assertNotIn(i, s["order"], f"{i} is not offered")
+                    self.assertFalse(self.page.locator(f'.bn-bar-in [data-bar-item="{i}"]').is_visible(), f"{i} bar")
+                self.page.click("#bn-more")
+                for i in steps:
+                    self.assertFalse(self.page.locator(f'#bn-menu [data-menu-item="{i}"]').is_visible(), f"{i} menu")
+                self.page.keyboard.press("Escape")
+                self.page.keyboard.press("Control+K")
+                names = self.page.evaluate(
+                    "[...document.querySelectorAll('.bn-pal-opt .bn-pal-name')].map(n => n.textContent)")
+                self.assertIn("Comments panel", names)
+                for n in ("Previous change", "Next change", "Mark as read"):
+                    self.assertNotIn(n, names, f"the palette does not offer {n}")
+                self.page.keyboard.press("Escape")
+
+    def test_stored_ids_that_name_object_properties_are_ignored(self):
+        self.use(1180, 820, {"order": ["constructor", "toString", "search"], "bar": ["constructor", "search"]})
+        self.open(self.write("<p>Alpha one.</p>", "bar-proto"))
+        self.assertEqual(self.page.evaluate("typeof (window.bn && window.bn.bar)"), "object", "the page set up")
+        s = self.state()
+        self.assertEqual(s["bar"], ["search"])
+        self.assertNotIn("constructor", s["order"] + s["menu"])
+        self.assertTrue(self.page.locator('.bn-bar-in [data-bar-item="search"]').is_visible())
+
+    def frames(self, n: int = 2) -> None:
+        self.page.evaluate(f"""() => new Promise(r => {{ let n = {n};
+          const f = () => (--n ? requestAnimationFrame(f) : r()); requestAnimationFrame(f); }})""")
+
+    def test_a_wider_panel_count_moves_the_last_items_into_the_menu_without_a_resize(self):
+        self.use(1180, 820, {"order": self.ALL, "bar": self.ALL})
+        self.full_page("bar-grow")
+        self.page.wait_for_timeout(100)
+        self.assertEqual(self.fits()["out"], [])
+        before = self.state()["bar"]
+        self.assertIn("panel", before)
+        # The title has shrunk to leave only less than one item's width to spare: the count grows by more than that.
+        self.page.evaluate("""() => {
+          const doc = document.querySelector('.bn-doc'), n = document.getElementById('bn-q-n');
+          const spare = doc.getBoundingClientRect().width - parseFloat(getComputedStyle(doc).minWidth);
+          document.getElementById('bn-q-wrap').hidden = false;
+          n.textContent = '9/12';
+          n.style.display = 'inline-block';
+          n.style.minWidth = (n.getBoundingClientRect().width + spare + 12) + 'px';
+          n.textContent = '10/12';
+        }""")
+        self.frames(2)
+        f = self.fits()
+        self.assertTrue(f["more"], "the More button is inside the viewport")
+        self.assertEqual(f["out"], [], "no bar child sticks out of the bar")
+        after = self.state()["bar"]
+        self.assertLess(len(after), len(before), "the last item moved into the menu")
+        self.assertIn("panel", after)
+        # Settled: no item moves back and forth in the frames after
+        self.page.evaluate("""() => { window.__moves = 0;
+          new MutationObserver(r => { window.__moves += r.length; }).observe(document.querySelector('.bn-bar-in'),
+            { attributes: true, attributeFilter: ['class'], subtree: true }); }""")
+        self.frames(10)
+        self.assertEqual(self.page.evaluate("window.__moves"), 0, "the layout does not oscillate")
+        self.assertEqual(self.state()["bar"], after)
 
     def test_every_command_is_listed_wherever_its_button_sits(self):
         self.full_page("bar-commands")

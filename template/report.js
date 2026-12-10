@@ -604,9 +604,9 @@
       '<span class="bn-chg" id="bn-chg" hidden>' +
       '<button class="bn-btn bn-chg-tog" id="bn-chg-tog" type="button" aria-pressed="false" title="Show or hide the changes since you last read this page (d)">' + ICON.diff + '<span class="n" id="bn-chg-n"></span></button>' +
       '</span>' +
-      '<button class="bn-btn bn-chg-step" id="bn-chg-prev" type="button" title="Previous change ([)" aria-label="Previous change">' + ICON.up + '</button>' +
-      '<button class="bn-btn bn-chg-step" id="bn-chg-next" type="button" title="Next change (])" aria-label="Next change">' + ICON.down + '</button>' +
-      '<button class="bn-btn bn-chg-read" id="bn-chg-read" type="button" title="Mark this version as read: the marks go away and the next revision is compared against this one" aria-label="Mark as read">' + ICON.read + '</button>' +
+      '<button class="bn-btn bn-chg-step" id="bn-chg-prev" type="button" hidden title="Previous change ([)" aria-label="Previous change">' + ICON.up + '</button>' +
+      '<button class="bn-btn bn-chg-step" id="bn-chg-next" type="button" hidden title="Next change (])" aria-label="Next change">' + ICON.down + '</button>' +
+      '<button class="bn-btn bn-chg-read" id="bn-chg-read" type="button" hidden title="Mark this version as read: the marks go away and the next revision is compared against this one" aria-label="Mark as read">' + ICON.read + '</button>' +
       '<button class="bn-btn bn-pick" id="bn-pick" type="button" aria-pressed="false" title="Comment on an element (Cmd+Shift+E)">' + ICON.pick + '<span class="lbl">Pick</span></button>' +
       '<button class="bn-btn bn-hl" id="bn-hl" type="button" aria-pressed="false" title="Highlight: drag over text with the pen or the mouse to comment on it; a finger still scrolls">' + ICON.highlight + '<span class="lbl">Highlight</span></button>' +
       /* The panel button: the comment symbol, or on a page with question cards the answered count in its place. */
@@ -678,7 +678,7 @@
   }
   function setupBar() {
     var KEY = 'bn-bar', inner = document.querySelector('.bn-bar-in'), acts = $('bn-acts'), menu = $('bn-menu');
-    var app = $('bn-menu-app'), moreWrap = $('bn-more-wrap'), byId = {};
+    var app = $('bn-menu-app'), moreWrap = $('bn-more-wrap'), byId = Object.create(null);
     BAR_ITEMS.forEach(function (it) {
       byId[it.id] = it;
       var own = $(it.bar || it.menu), act = $(it.act || it.bar || it.menu), twin;
@@ -805,12 +805,14 @@
       queued = true;
       requestAnimationFrame(function () { queued = false; layout(); });
     }
-    /* Measured again when the bar changes size (window, orientation) or the app adds to it */
+    /* Measured again when the bar changes size (window, orientation), an action changes width (a count, a label) or
+       the app adds to the bar. Each layout starts from the full wanted set, so the result is the same every time. */
     if (window.ResizeObserver) {
       var ro = new ResizeObserver(schedule), watch = function () {
         [].forEach.call(inner.children, function (c) { if (c !== acts && !c.classList.contains('bn-doc')) ro.observe(c); });
       };
       ro.observe(inner);
+      BAR_ITEMS.forEach(function (it) { ro.observe(it.barForm); });
       watch();
       new MutationObserver(function () { watch(); schedule(); }).observe(inner, { childList: true });
     }
@@ -1261,6 +1263,7 @@
     function render() {
       body.classList.toggle('bn-diff-off', !on && stops.length > 0);
       group.hidden = !stops.length;
+      ['bn-chg-prev', 'bn-chg-next', 'bn-chg-read'].forEach(function (id) { $(id).hidden = !stops.length; });
       tog.setAttribute('aria-pressed', on ? 'true' : 'false');
       cnt.textContent = (on && cur >= 0 ? (cur + 1) + '/' : '') + stops.length;
       tog.setAttribute('aria-label', (on ? 'Hide' : 'Show') + ' ' + stops.length + (stops.length === 1 ? ' change' : ' changes') + ' since your last read');
