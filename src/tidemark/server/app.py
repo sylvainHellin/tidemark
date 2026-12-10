@@ -545,8 +545,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _permalink(self, raw: str, query: str):
-        """GET /p/<id>: a 302 to the current URL of the page whose data-doc-id is id (or the tutor lesson whose slug
-        it is), its query string kept. The id is read from the path as sent, so an encoded or dotted id is refused."""
+        """GET /p/<id>: a 302 to the page whose data-doc-id is id (or the tutor lesson whose slug it is), opened in the
+        app's reader (#/r/<url>) under the app's bar, as a link from the list opens it; with a query string (?round=N,
+        ?theme=) to the page itself, which reads it. The id is read from the path as sent, so an encoded or dotted id
+        is refused."""
         pid = raw[len("/p/"):]
         if not page_id_ok(pid):
             return self._message(HTTPStatus.NOT_FOUND, "Not a page id",
@@ -567,8 +569,11 @@ class Handler(BaseHTTPRequestHandler):
                                  f"this link cannot choose; give each page its own data-doc-id.</p><ul>{items}</ul>",
                                  urls)
         self.send_response(HTTPStatus.FOUND)
-        # relative to /p/, so the link also works behind a path prefix
-        self.send_header("Location", "../" + urls[0].lstrip("/") + (f"?{query}" if query else ""))
+        # relative to /p/, so the link also works behind a path prefix; the hash is the app's pageHash, the
+        # (already encoded) server path encoded once more as encodeURIComponent does
+        rel = urls[0].lstrip("/")
+        where = f"{rel}?{query}" if query else "#/r/" + quote(rel, safe="!*'()")
+        self.send_header("Location", "../" + where)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", "0")
         self.end_headers()

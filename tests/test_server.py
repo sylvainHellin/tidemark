@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, unquote, urljoin
 
 from tidemark import cli, config, lessons
 from tidemark.server import app, jobs, library, reports
@@ -793,11 +793,14 @@ class ServerRoutes(unittest.TestCase):
             conn.close()
 
     def landing(self, path: str) -> str:
-        """Where a 302 from path sends the browser, as a server path with its query."""
+        """Which page a 302 from path opens, as a server path with its query: the page the app's reader shows
+        (/#/r/<encoded path>), or the page itself."""
         status, headers, _ = self.raw(path)
         self.assertEqual(status, 302, path)
         full = urljoin(self.base + path, headers["location"])
         self.assertTrue(full.startswith(self.base + "/"), full)
+        if full.startswith(self.base + "/#/r/"):
+            return "/" + unquote(full[len(self.base + "/#/r/"):])
         return full[len(self.base):]
 
     def test_permalink_redirects_to_the_page_uncached(self):
@@ -809,7 +812,18 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(self.landing("/p/perm-one"), "/documents/area/perm.html")
         # relative, so it also works behind a path prefix
         self.assertFalse(self.raw("/p/perm-one")[1]["location"].startswith(("/", "http")))
-        self.assertEqual(self.get("/p/perm-one")[0], 200)  # followed, the page itself
+        self.assertEqual(self.get("/p/perm-one")[0], 200)  # followed, the app
+
+    def test_permalink_opens_the_page_in_the_app(self):
+        # the app's reader frames the page under its own bar (All pages, status), as a link from the list does;
+        # the hash is the app's pageHash: the server path without its slash, encoded once more
+        self.write_page("area/perm.html", REVIEW_PAGE.format(id="perm-app"))
+        self.assertEqual(self.raw("/p/perm-app")[1]["location"], "../#/r/documents%2Farea%2Fperm.html")
+        self.write_page("area/my page.html", REVIEW_PAGE.format(id="perm-space"))
+        self.assertEqual(self.raw("/p/perm-space")[1]["location"], "../#/r/documents%2Farea%2Fmy%2520page.html")
+        self.assertEqual(self.raw(f"/p/{SLUG}")[1]["location"], f"../#/r/lessons%2F{SLUG}%2F")
+        # a query (?round=N, ?theme=) still goes to the page itself, which reads it
+        self.assertEqual(self.raw("/p/perm-app?round=2")[1]["location"], "../documents/area/perm.html?round=2")
 
     def test_permalink_keeps_the_query_string(self):
         self.write_page("area/perm.html", REVIEW_PAGE.format(id="perm-q"))

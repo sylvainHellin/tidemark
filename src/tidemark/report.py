@@ -29,7 +29,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from .config import Config
 from .page import add_session, current_session, page_sessions, report_page
@@ -490,7 +490,10 @@ def permalink(cfg: Config, real: Path, fetch=None) -> tuple[str | None, list[str
         return None, [f"the server at {cfg.base_url} is unreachable ({e}), so this is the path link"]
     direct = page_url(cfg, real)
     if status == 302:
-        target = urlsplit(urljoin(link, loc))._replace(query="", fragment="").geturl()
+        parts = urlsplit(urljoin(link, loc))
+        if parts.fragment.startswith("/r/"):  # the app's reader, #/r/<the page's server path, encoded once more>
+            parts = parts._replace(path=parts.path.rstrip("/") + "/" + unquote(parts.fragment[len("/r/"):]))
+        target = parts._replace(query="", fragment="").geturl()
         if target == direct:
             return link, []
         return None, [f"the server sends {link} to {urlsplit(target).path}, not to this page, so this is the path "

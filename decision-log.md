@@ -1,5 +1,13 @@
 # Decision log
 
+## 2026-12-10 - A permanent link opens the page in the app's reader
+Why: the `/p/<id>` link agents send opened the bare page, without the app's bar (All pages, the status, Tags and projects), while the same page picked from the list showed it; Sylvain wants one view.
+Rule: `/p/<id>` answers a 302 to `../#/r/<url>`, the app's reader hash for the page (its server path encoded once more), so it shows the page as the list opens it.
+Rule: with a query string (`?round=N`, `?theme=`) it still goes to the page itself, which reads the query; the reader's Open the page alone stays the way to the bare page.
+Rule: `tidemark url` reads the page back out of that hash to check the link reaches this file.
+Source: Sylvain's question in the LOC Christmas card session, 2026-12-10.
+Status: accepted
+
 ## 2026-12-09 - The top bar is chosen per client: a Customize bar dialog, screen-dependent defaults, overflow into the More menu; change marks start off
 Why: on the iPad the bar overflowed and pushed the More button off the screen, so its commands were out of reach; Sylvain rarely uses the change marks and never the change arrows or Mark as read, and his iPad, iPhone and Mac need different bars.
 Rule: the outline button and the title sit at the left and the More button at the right end; every other action (Search, Changes, Pick, Highlight, Comments panel, General notes, Send to agent, Export Markdown, Download Markdown, Clear all, Previous change, Next change, Mark as read, Dark mode, Vim keys) sits either on the bar or in the More menu, in one order, and an action the page does not offer is in neither.

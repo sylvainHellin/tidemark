@@ -115,7 +115,8 @@ The server publishes the configured roots, the lessons and the library app (the 
 Under a root it serves pages and the files they link, never hidden folders (`.git`, `.agents`, dotfiles) or build folders (`node_modules`, `dist`, ...), with one exception: a repo's `.sync/`, where agents save the pages a person reads.
 A symlink is judged by the file it resolves to, so a link into a hidden folder or out of every root is refused, and a link to a servable page is listed once, under the target's own URL.
 
-`/p/<id>` is a page's permanent link: a 302, never cached and with its query string kept, to the current URL of the page whose `data-doc-id` is `<id>`, or of the tutor lesson whose slug it is.
+`/p/<id>` is a page's permanent link: a 302, never cached, to the page whose `data-doc-id` is `<id>`, or to the tutor lesson whose slug it is, opened in the app's reader (`/#/r/<url>`) under the app's bar, as a link from the list opens it.
+With a query string (`?round=N`, `?theme=`) it goes to the page itself, the query kept.
 Before it answers, the server compares the modification times of every folder and page under the roots with those of its last scan, and rescans when one changed, so a page just written, moved, renamed or given another id resolves at once.
 It also rereads the id in each page it found, and rescans when a page no longer carries it.
 An unknown id gets a 404 page; an id that two pages share gets a 409 page listing both, since the server cannot choose between them.

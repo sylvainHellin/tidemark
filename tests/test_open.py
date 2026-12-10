@@ -142,6 +142,12 @@ class Permalink(unittest.TestCase):
         self.assertEqual(self.asked, ["budget-2026"])
         # an absolute Location and a kept query string say the same
         self.assertEqual(self.link((302, "/documents/area/my%20page.html"))[0], BASE + "/p/budget-2026")
+        # the app's reader: the page's server path encoded once more in the hash
+        self.assertEqual(self.link((302, "../#/r/documents%2Farea%2Fmy%2520page.html"))[0], BASE + "/p/budget-2026")
+        # the reader showing another page is no link to this one
+        url, notes = self.link((302, "../#/r/documents%2Farea%2Fother.html"))
+        self.assertIsNone(url)
+        self.assertIn("/documents/area/other.html", notes[0])
 
     def test_no_own_id_asks_nothing(self):
         for doc_id in (None, "", "report-slug", "has space", "a/b", "../x", "%41"):
