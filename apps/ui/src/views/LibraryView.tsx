@@ -481,7 +481,7 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
           title={can ? i.path : 'Other pages share its data-doc-id: open it to see which'}
           className={cn(rowClass, 'cursor-pointer select-none', on && 'bg-primary/[0.06] hover:bg-primary/[0.08]', !can && 'cursor-not-allowed opacity-55')}
         >
-          <Checkbox data-list-row checked={on} disabled={!can} onCheckedChange={() => picking.toggle(i.id)} aria-label={`Select ${i.title}`} className="translate-y-[3px]" />
+          <Checkbox data-list-row className="translate-y-[3px] scroll-mt-[calc(var(--header-h)+var(--safe-top)+2.5rem)] scroll-mb-[calc(var(--tabbar-h)+var(--safe-bottom)+7rem)] desk:scroll-mb-28" checked={on} disabled={!can} onCheckedChange={() => picking.toggle(i.id)} aria-label={`Select ${i.title}`} />
           {mark}
           {content}
         </label>
@@ -515,7 +515,7 @@ function Row({ item: i, area, when, prefer, picking }: { item: Item; area: strin
           href={itemHash(i)}
           title={i.path}
           data-list-row
-          className="flex min-w-0 scroll-mt-[calc(var(--header-h)+var(--safe-top)+2.5rem)] scroll-mb-4 flex-1 items-baseline gap-3 outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring/50"
+          className="flex min-w-0 scroll-mt-[calc(var(--header-h)+var(--safe-top)+2.5rem)] scroll-mb-[calc(var(--tabbar-h)+var(--safe-bottom)+1rem)] flex-1 desk:scroll-mb-4 items-baseline gap-3 outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring/50"
         >
           {content}
         </a>

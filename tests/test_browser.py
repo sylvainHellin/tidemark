@@ -4297,6 +4297,7 @@ class AppListVim(InApp):
         kb.press("j")
         self.assertEqual(self.focused_title(), "Page", "j on the last row stays there")
         kb.press("g")
+        self.assertEqual(self.focused_title(), "Page", "a single g waits for the second")
         kb.press("g")
         self.assertEqual(self.focused_title(), "Gamma")
         kb.press("k")
@@ -4330,17 +4331,109 @@ class AppListVim(InApp):
         kb.press("Enter")
         self.page.wait_for_url(re.compile(r".*#/r/documents%2Falpha\.html$"))
 
+    def test_a_modified_enter_in_the_search_box_keeps_the_focus_there(self):
+        self.open_list()
+        search = self.page.locator("input[data-slot='search']")
+        search.fill("alpha")
+        expect(self.page.locator(self.ROWS)).to_have_count(1)
+        for chord in ("Control+Enter", "Shift+Enter", "Alt+Enter", "Meta+Enter"):
+            with self.subTest(chord=chord):
+                search.focus()
+                self.page.keyboard.press(chord)
+                expect(search).to_be_focused()
+
     def test_colon_opens_the_palette(self):
         self.open_list()
         self.page.keyboard.press(":")
         expect(self.page.get_by_role("dialog", name="Commands")).to_be_visible()
 
+    def test_colon_is_a_letter_in_the_search_box_and_in_the_palette(self):
+        self.open_list()
+        kb = self.page.keyboard
+        kb.press("/")
+        kb.type("a:")
+        self.assertEqual(self.page.locator("input[data-slot='search']").input_value(), "a:")
+        expect(self.page.get_by_role("dialog", name="Commands")).to_have_count(0)
+        kb.press("Escape")
+        self.page.evaluate("document.activeElement && document.activeElement.blur()")
+        kb.press(":")
+        palette = self.page.get_by_role("dialog", name="Commands")
+        expect(palette).to_be_visible()
+        kb.press(":")
+        expect(palette).to_be_visible()
+        self.assertEqual(palette.locator("input").input_value(), ":")
+
     def test_the_keys_wait_while_a_menu_is_open(self):
         self.open_list()
         self.page.get_by_role("button", name=re.compile("^Status")).first.click()
         expect(self.page.get_by_role("menu")).to_be_visible()
-        self.page.keyboard.press("G")
+        # the menu keeps the focus anyway, so ask the list's handler itself: it must leave the key alone
+        taken = self.page.evaluate("""() => { const e = new KeyboardEvent('keydown', {key: 'G', bubbles: true, cancelable: true});
+          document.body.dispatchEvent(e); return e.defaultPrevented }""")
+        self.assertFalse(taken)
+        expect(self.page.get_by_role("menu")).to_be_visible()
         self.assertIsNone(self.focused_title())
+
+
+class AppListVimSelect(InApp):
+    """In select mode the row cursor is on the rows' checkboxes and skips the pages that cannot be picked (their
+    data-doc-id shared), at the top of the list as anywhere else."""
+
+    DOC_ID = "list-vim-select"
+    EXTRA = {"alpha.html": _extra_page("list-sel-alpha", "Alpha"), "dup1.html": _extra_page("list-dup", "Dup one"),
+             "dup2.html": _extra_page("list-dup", "Dup two")}
+
+    def setUp(self):
+        super().setUp()
+        # Dup two newest, then Dup one, Alpha, Page
+        for n, name in enumerate(("page.html", "alpha.html", "dup1.html", "dup2.html")):
+            t = time.time() - 3600 * (4 - n)
+            os.utime(self.dir / "docs" / name, (t, t))
+
+    def cursor(self):
+        return self.page.evaluate("() => document.activeElement && document.activeElement.getAttribute('aria-label')")
+
+    def test_j_and_k_skip_the_rows_that_cannot_be_picked(self):
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main a[href^='#/r/']").nth(3).wait_for()
+        self.page.get_by_role("button", name="Select", exact=True).click()
+        expect(self.page.get_by_label("Select Alpha")).to_be_enabled()
+        kb = self.page.keyboard
+        kb.press("j")
+        self.assertEqual(self.cursor(), "Select Alpha", "the first j goes to the first row that can be picked")
+        kb.press("j")
+        self.assertEqual(self.cursor(), "Select Page")
+        kb.press("j")
+        self.assertEqual(self.cursor(), "Select Page", "j on the last row stays there")
+        kb.press("k")
+        kb.press("k")
+        self.assertEqual(self.cursor(), "Select Alpha", "k stops at the first row that can be picked")
+        kb.press("G")
+        self.assertEqual(self.cursor(), "Select Page")
+        kb.press("g")
+        kb.press("g")
+        self.assertEqual(self.cursor(), "Select Alpha")
+
+
+class AppListVimPhone(InApp):
+    """On a phone the row the cursor moves to stays clear of the tab bar at the bottom of the screen."""
+
+    DOC_ID = "list-vim-phone"
+    EXTRA = {f"p{n:02}.html": _extra_page(f"list-phone-{n}", f"Page {n:02}") for n in range(24)}
+
+    def test_the_cursor_row_stays_above_the_tab_bar(self):
+        self.page.set_viewport_size({"width": 393, "height": 852})
+        self.page.goto(self.base + "/#/")
+        self.page.evaluate("localStorage.setItem('bn-vim', 'true')")
+        self.page.reload()
+        self.page.locator("main a[href^='#/r/']").nth(20).wait_for()
+        bar = self.page.evaluate("""() => innerHeight - parseFloat(getComputedStyle(document.documentElement).fontSize)
+          * parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tabbar-h'))""")
+        for n in range(25):
+            self.page.keyboard.press("j")
+            self.page.wait_for_timeout(30)
+            bottom = self.page.evaluate("document.activeElement.getBoundingClientRect().bottom")
+            self.assertLessEqual(bottom, bar, f"row {n + 1} ends under the tab bar")
 
 
 class HomeByName(InApp):

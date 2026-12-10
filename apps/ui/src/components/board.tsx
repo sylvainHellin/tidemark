@@ -103,7 +103,8 @@ export function SearchField({ className, compact }: { className?: string; compac
             e.currentTarget.blur()
           }
           // with Vim keys, Enter goes to the first match (lib/list-keys.ts)
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && vimKeys() && focusRow(0)) e.preventDefault()
+          const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing
+          if (e.key === 'Enter' && plain && vimKeys() && focusRow(0)) e.preventDefault()
         }}
         placeholder="Search pages"
         aria-label="Search pages"

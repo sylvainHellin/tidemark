@@ -1,8 +1,9 @@
 /* Vim keys in the app's lists, with the pages' own Vim keys setting (report.js: localStorage bn-vim, on by default
    with a mouse, off on a touch screen, an explicit switch winning on any device). A row cursor is the focus on a row's
    link (its checkbox in select mode, [data-list-row]): j and k step through the rows, gg and G jump to the first and
-   the last, Enter opens the row's page (the link's own Enter). Enter in the search box goes to the first match, and :
-   opens the app's palette (components/palette.tsx). No key acts while a text box has focus or a menu or dialog is open. */
+   the last, Enter opens the row's page (the link's own Enter); a row that cannot take the focus (a disabled checkbox)
+   is skipped. In the search box a plain Enter goes to the first match, the one key that acts from a text box; : opens
+   the app's palette (components/palette.tsx). No other key acts while a text box has focus or a menu or dialog is open. */
 import { useEffect } from 'react'
 
 const KEY = 'bn-vim'
@@ -24,7 +25,7 @@ export const typingIn = (t: EventTarget | null) => {
   return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)
 }
 
-const rows = () => [...document.querySelectorAll<HTMLElement>('[data-list-row]')]
+const rows = () => [...document.querySelectorAll<HTMLElement>('[data-list-row]:not(:disabled):not([aria-disabled="true"])')]
 
 /** Put the row cursor on row n (of the rows shown now); false when there is none. */
 export function focusRow(n: number): boolean {
