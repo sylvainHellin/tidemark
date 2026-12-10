@@ -6,8 +6,9 @@
                                  review layer (report.js) gets review-sync.js and its stored review state in
                                  its head, so comments follow the reader between devices (review_boot), and
                                  agent-send.js with its page id for the Send to agent button
-  GET  /p/<id>                   permanent link: a 302 (no-store, query kept) to the current URL of the page whose
-                                 data-doc-id is <id>, or of the tutor lesson whose slug it is; 404 page for an unknown
+  GET  /p/<id>                   permanent link: a 302 (no-store) to the app's reader (/#/r/<url>) on the page whose
+                                 data-doc-id is <id>, or the tutor lesson whose slug it is, and with a query string to
+                                 the page itself, the query kept; 404 page for an unknown
                                  or malformed id (read from the path as sent: no %, /, or leading dot), 409 page
                                  naming every page that shares it. A page whose file is gone forces a rescan first
   GET  /_template/<path>         the repo template (report.css, report.js, themes, fonts, favicons); folders the
