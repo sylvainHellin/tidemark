@@ -63,6 +63,21 @@ export function restoreFrameScroll(f: HTMLIFrameElement | null): void {
     const i = keep.findIndex((e) => e.url === url)
     if (i >= 0) {
       const s = keep.splice(i, 1)[0].state as { y?: number; x?: number } | null
+      /* Some moments after the frame's load, the browser restores the scroll it kept for the frame of the reloaded
+         app (the top), smoothly as the page's CSS asks, which undid this in about half the reloads. Not for this
+         page then, until it is left: a reload of the page alone (review-sync.js) still gets its place back. */
+      w.history.scrollRestoration = 'manual'
+      w.addEventListener(
+        'pagehide',
+        () => {
+          try {
+            w.history.scrollRestoration = 'auto'
+          } catch {
+            /* the frame is gone */
+          }
+        },
+        { once: true },
+      )
       const own = w.bn?.scrollRestore
       if (typeof own === 'function') own(s)
       else w.scrollTo({ top: Number(s?.y) || 0, left: Number(s?.x) || 0, behavior: 'instant' })
