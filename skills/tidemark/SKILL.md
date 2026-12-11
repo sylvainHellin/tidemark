@@ -58,6 +58,7 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
   The export quotes the question line alone, so that line makes sense without the details.
 - Every choice card gets an Other option with a box for the reader's own answer; `data-other="false"` on the card leaves it out where an answer outside the list makes no sense.
   The reader can also add own options to the list, edit the text of any option and comment on any single option; the export reports them as `(own option)`, `Own options not chosen:`, `(edited from "...")`, `Edited options not chosen:` and `Comments on options:`, so read those lines when the answers come back.
+  A card left untouched has no section in the export; its header line `Not answered: ...` lists the cards still open.
 - A card about images, a table or a draft sits directly below them, never in a closing "Questions" section, so the reader answers without scrolling back to match labels to pictures.
 - `data-id` is a stable slug, kept across revisions while the question stays open.
 

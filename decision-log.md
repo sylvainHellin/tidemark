@@ -445,3 +445,10 @@ Rule: an image pasted into a comment or the notes is stored in `<page>.assets/` 
 Rejected: keeping the single keys c, d, n behind a separate page Vim mode; Cmd+P (takes printing) and Cmd+Shift+P (Firefox); a second Vim setting for the page; storing pasted images under /var/tmp.
 Source: comment export of `.sync/2026-12-03_keyboard-control.html`, Sylvain's answers of 2026-12-04.
 Status: accepted
+
+## 2026-12-11 - The export gives a typed own option as the answer and leaves untouched cards out
+Why: Sylvain's export read "No choice. Own options not chosen: ..." for an answer he had typed (on a multi card, clicking Other's box after typing unticks it), and listed every unanswered card as "No choice." or "No answer.", which costs the agent reading it lines for nothing.
+Rule: on a multi card Other's text always goes into the list chosen when the reader leaves the row (unless the press that left it unticked the option the text names); on a single card it goes in chosen while Other is still chosen.
+Rule: a card with nothing saved takes no section in the export; the header line `Not answered: ...` names every card without an answer, and a card with only comments, edits or unchosen own options shows those lines with no "No choice." line.
+Source: Sylvain's request in the tidemark session of 2026-12-11.
+Status: accepted

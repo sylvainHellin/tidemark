@@ -4218,6 +4218,8 @@
       if (sessions.length) out.push('Written in agent session' + (sessions.length > 1 ? 's' : '') + ': ' +
         sessions.map(function (s) { return '`' + s + '`'; }).join(', ') + '.');
       out.push(n + (n === 1 ? ' comment' : ' comments') + (nq ? ', ' + answeredCount() + ' of ' + nq + ' questions answered' : '') + '.');
+      var open = questions.filter(function (q) { return !isAnswered(answers[q.id]); });
+      if (open.length) out.push('Not answered: ' + open.map(function (q) { return '`' + q.id + '`'; }).join(', ') + '.');
       out.push('');
       if (notes.trim()) {
         out.push('## General notes', '', lines(notes), '');
@@ -4230,31 +4232,33 @@
         else if (anchors[c.id] && anchors[c.id].changed) out.push('', '(Element text changed since the comment.)');
         out.push('', lines(c.body), '');
       });
-      questions.forEach(function (q) {
-        var a = answers[q.id] || {};
+      /* A card with nothing saved takes no section: the header's Not answered line names it. */
+      questions.filter(function (q) { return hasContent(answers[q.id]); }).forEach(function (q) {
+        var a = answers[q.id];
         out.push('## Answer ' + q.id + (secLabel(q.section) ? ', ' + q.section : ''), '', '> ' + q.text, '');
-        if (q.type === 'text') out.push(a.text && a.text.trim() ? lines(a.text) : 'No answer.');
-        else if (!isAnswered(a)) out.push('No choice.');
+        if (q.type === 'text') { if (a.text && a.text.trim()) out.push(lines(a.text), ''); }
+        else if (!isAnswered(a)) { /* comments, edits or own options alone: the lines below say it all */ }
         else if (q.type === 'multi') {
           out.push('Selected:');
           (a.choice || []).forEach(function (v) { out.push('- ' + q.label(v, a)); });
           if (a.other && a.other.trim()) out.push('- Other: ' + norm(a.other));
         } else out.push('Selected: ' + (a.choice && a.choice.length ? q.label(a.choice[0], a) : 'Other: ' + norm(a.other)));
+        if (isAnswered(a) && q.type !== 'text') out.push('');
         if (q.type !== 'text') {
           var unchosen = (a.added || []).filter(function (v) { return !a.choice || a.choice.indexOf(v) === -1; });
-          if (unchosen.length) out.push('', 'Own options not chosen: ' + unchosen.join(', '));
+          if (unchosen.length) out.push('Own options not chosen: ' + unchosen.join(', '), '');
           var unedited = q.editedUnchosen(a);
-          if (unedited.length) out.push('', 'Edited options not chosen: ' + unedited.map(function (v) { return q.label(v, a); }).join(', '));
+          if (unedited.length) out.push('Edited options not chosen: ' + unedited.map(function (v) { return q.label(v, a); }).join(', '), '');
         }
-        if (q.type !== 'text' && a.note && a.note.trim()) out.push('', 'Note: ' + lines(a.note));
+        if (q.type !== 'text' && a.note && a.note.trim()) out.push('Note: ' + lines(a.note), '');
         var noted = q.type !== 'text' ? q.inOrder(optNoteKeys(a)) : [];
         var otherNote = a.otherNote ? norm(a.otherNote) : '';
         if (noted.length || otherNote) {
-          out.push('', 'Comments on options:');
+          out.push('Comments on options:');
           noted.forEach(function (v) { out.push('- ' + q.label(v, a) + ': ' + norm(a.optNotes[v])); });
           if (otherNote) out.push('- Other: ' + otherNote);
+          out.push('');
         }
-        out.push('');
       });
       return out.join('\n').replace(/\n+$/, '\n');
     }
@@ -5237,11 +5241,11 @@
         added.splice(added.indexOf(value), 1);
         delete rows[value]; delete labels[value];
       }
-      /* Other's text becomes an own option, chosen if Other was (a click on another option of a single card has
-         unchosen it), and a comment on Other goes with it. Text naming an option already there chooses it, unless the
+      /* Other's text becomes an own option, chosen on a multi card, and on a single card if Other still is (a click on
+         another option has unchosen it), since a click on Other's ticked box meant to tick it; a comment on Other goes with it. Text naming an option already there chooses it, unless the
          click that left the row ticked or unticked that option: its own toggle wins. */
       function commitOther(focus, pressToggled) {
-        var chosen = other.checked, v = addOwn(otherBox.value);
+        var chosen = other.checked || type === 'multi', v = addOwn(otherBox.value);
         if (!v) return;
         if (chosen && pressToggled !== rows[v].inp) rows[v].inp.checked = true;
         other.checked = false;

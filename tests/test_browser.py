@@ -310,6 +310,40 @@ class QuestionCards(Browser):
         self.assertIn("Selected: RQ with Redis", md)
         self.assertNotIn("Kafka", md, "a single choice drops the own option once another one is chosen")
 
+    def test_own_option_typed_stays_chosen_when_its_box_is_ticked(self):
+        """Typing ticks Other's checkbox; a reader who then clicks it, to tick it, unticks it. The text is still the
+        reader's answer, so leaving the row adds it chosen, as on a single card, and the export gives it as the answer."""
+        self.open(self.write(sections(self.MULTI), "q-own-tick"))
+        t = self.card("tools")
+        t.get_by_role("textbox", name="Your own option").fill("Kafka")
+        t.get_by_label("Other", exact=True).click()
+        t.locator(".q-text").click()
+        self.page.wait_for_timeout(100)
+        self.assertTrue(t.get_by_label("Kafka", exact=True).is_checked())
+        md = self.export()
+        self.assertIn("Selected:\n- Kafka (own option)", md)
+        self.assertNotIn("not chosen", md)
+
+    def test_export_leaves_out_questions_left_untouched(self):
+        """A card with nothing saved (no choice, text, comment or edit) takes no section in the export; the header names
+        the cards still unanswered, and a card with only a comment keeps its section without a "No choice" line."""
+        text = "<div class='question' data-id='why' data-type='text'><p class='q-text'>Why?</p></div>"
+        self.open(self.write(sections(self.SINGLE + self.MULTI + text), "q-export-open"))
+        self.card("queue").get_by_label("RQ with Redis").check()
+        md = self.export()
+        self.assertIn("## Answer queue", md)
+        self.assertNotIn("## Answer tools", md)
+        self.assertNotIn("## Answer why", md)
+        self.assertNotIn("No choice", md)
+        self.assertNotIn("No answer", md)
+        self.assertIn("1 of 3 questions answered.\nNot answered: `tools`, `why`.", md)
+        t = self.card("tools")
+        t.get_by_role("button", name="Comment on Gamma").click()
+        t.get_by_role("textbox", name="Comment on Gamma").fill("Only if it is free")
+        md = self.export()
+        self.assertIn("> Which tools?\n\nComments on options:\n- Gamma: Only if it is free", md)
+        self.assertIn("Not answered: `tools`, `why`.", md)
+
     def test_reader_adds_own_options_to_the_list(self):
         """Other's text goes into the list as an option of its own (on leaving the row, or Enter), chosen at once; the box
         clears for the next one. Own options stay on the card after another choice, survive a reload, and can be removed."""
@@ -596,7 +630,7 @@ class QuestionCards(Browser):
         md = self.export()
         self.assertIn("Selected: Postgres queue table (recommended) [postgres]\n\nComments on options:\n"
                       "- RQ with Redis: Needs a Redis we do not run", md)
-        self.assertIn("No choice.\n\nComments on options:\n- Gamma: Only if it is free", md)
+        self.assertIn("> Which tools?\n\nComments on options:\n- Gamma: Only if it is free", md)
         self.assertIn("Needs a Redis we do not run", self.page.text_content(".anno-answers"), "the answers panel lists it")
 
         self.open(p)
@@ -763,7 +797,7 @@ class QuestionCards(Browser):
         gamma = t.locator("input[value='Gamma']")
         gamma.uncheck()
         self.assertEqual(self.page.text_content("#bn-q-n"), "1/2", "an edit alone does not answer the card")
-        self.assertIn('No choice.\n\nEdited options not chosen: Gamma ray (edited from "Gamma")', self.export())
+        self.assertIn('> Which tools?\n\nEdited options not chosen: Gamma ray (edited from "Gamma")', self.export())
         self.assertEqual(t.get_by_label("Gamma ray", exact=True).count(), 1, "the checkbox is named by the shown text alone")
         t.get_by_text("Gamma ray").click()
         self.assertTrue(gamma.is_checked(), "a click on the edited text chooses the option again")
@@ -4457,7 +4491,8 @@ class PasteImage(Browser):
         self.assertEqual(order.index("q-input") + 1, order.index("anno-foot"), "the Vim line stays right under the box")
         self.assertEqual(self.page.query_selector_all(".question[data-id='when'] .anno-shots img"), [])
         md = self.page.evaluate("bn.review.markdown()")
-        part = md[md.index("## Answer name"):md.index("## Answer when")]
+        self.assertNotIn("## Answer when", md, "the next card, left unanswered, takes no section")
+        part = md[md.index("## Answer name"):]
         self.assertIn(f"![image]({shot})", part, "the image is exported under its own answer")
         self.assertIn("Blind name", part)
         # a reload shows the saved answer's thumbnail again
