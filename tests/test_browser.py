@@ -5666,6 +5666,35 @@ class AppOpenKeys(InApp):
         self.assertEqual(self.page.evaluate(self.APP_FOCUS), "BODY")
         self.assertFalse(inner.evaluate("document.hasFocus()"))
 
+    def test_a_page_chord_runs_right_after_open(self):
+        self.open_app()
+        inner = self.opened()
+        picking = "document.body.classList.contains('bn-picking')"
+        self.page.keyboard.press("ControlOrMeta+Shift+E")
+        self.assertTrue(inner.evaluate(picking), "Mod+Shift+E starts pick mode, once")
+        self.assertTrue(inner.evaluate("document.hasFocus()"), "the page has the focus for the next keys")
+        self.page.keyboard.press("ControlOrMeta+Shift+E")
+        self.assertFalse(inner.evaluate(picking), "the next press reaches the page itself")
+
+    def test_the_apps_keys_and_the_browsers_chords_stay_out_of_the_page(self):
+        self.open_app()
+        inner = self.opened()
+        inner.evaluate("addEventListener('keydown', e => { window.got = (window.got || []).concat(e.key) }, true)")
+        self.page.evaluate("addEventListener('keydown', e => { window.kept = (window.kept || []).concat([[e.key, e.defaultPrevented]]) })")
+        self.page.keyboard.press("Control+l")
+        self.assertEqual(self.page.evaluate("window.kept"), [["Control", False], ["l", False]], "a chord the page does not use stays the browser's")
+        self.assertEqual(self.page.evaluate(self.APP_FOCUS), "BODY")
+        self.page.keyboard.press("ControlOrMeta+K")
+        self.assertTrue(inner.evaluate("bn.palette.isOpen()"), "Cmd+K opens the page's palette")
+        self.page.keyboard.press("Escape")
+        self.assertFalse(inner.evaluate("bn.palette.isOpen()"))
+        self.assertEqual(self.page.evaluate(self.APP_FOCUS), "BODY")
+        self.page.keyboard.press("Escape")
+        self.assertTrue(inner.evaluate("document.documentElement.classList.contains('tl-focus')"), "Esc hides the bar, once")
+        got = inner.evaluate("window.got")
+        self.assertNotIn("k", got, "Cmd+K is the app's")
+        self.assertEqual(got.count("Escape"), 1, "the palette's Esc only: the app keeps the Esc after it")
+
 
 if __name__ == "__main__":
     unittest.main()

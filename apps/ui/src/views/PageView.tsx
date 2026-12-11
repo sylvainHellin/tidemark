@@ -566,13 +566,18 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
-  // Any other bare key (a character or Enter) in the app with nothing focused or open, as when a page has just opened
-  // and the app's window still has the focus: the page gets the key (j and k move its cursor, / searches) and, when it
-  // used it, takes the focus, so the next keys go to it; a key the page does not use leaves the focus in the app
+  // Any other key (a character or Enter, bare or with Shift, or a chord with Cmd, Ctrl or Alt) in the app with nothing
+  // focused or open, as when a page has just opened and the app's window still has the focus: the page gets the key (j
+  // and k move its cursor, / searches, Mod+Shift+E picks) and, when it used it, takes the focus, so the next keys go to
+  // it; a key the page does not use leaves the focus in the app and, a chord, its default to the browser (Cmd+L).
+  // The app keeps its own keys: Esc, Space (above), Cmd+K (Ctrl+K), and Tab, which moves the focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === ' ' || (e.key.length !== 1 && e.key !== 'Enter') || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.defaultPrevented || e.target !== document.body) return
+      if (e.isComposing || e.defaultPrevented || e.target !== document.body) return
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        if (/^(Shift|Control|Alt|AltGraph|Meta|CapsLock|Escape|Tab|Dead|Process|Unidentified)$/.test(e.key)) return
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || e.code === 'KeyK')) return
+      } else if (e.key === ' ' || (e.key.length !== 1 && e.key !== 'Enter')) return
       if (document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[data-slot="popover-content"]')) return
       let w: (Window & { KeyboardEvent: typeof KeyboardEvent }) | null | undefined
       try {
@@ -583,7 +588,8 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
       }
       const d = w!.document
       const k = new w!.KeyboardEvent('keydown', {
-        key: e.key, code: e.code, shiftKey: e.shiftKey, repeat: e.repeat, location: e.location, bubbles: true, cancelable: true,
+        key: e.key, code: e.code, shiftKey: e.shiftKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey,
+        repeat: e.repeat, location: e.location, bubbles: true, cancelable: true,
       })
       ;(d.activeElement || d.body).dispatchEvent(k)
       if (!k.defaultPrevented) return

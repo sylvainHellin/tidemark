@@ -306,7 +306,8 @@ Customize bar... is the last item.
 
 The single keys work only while no text box has focus, so typing and Vim keys never trigger them; they ignore Cmd, Ctrl and Alt combinations.
 Single keys sidestep the browser's own Cmd+Shift shortcuts on macOS, such as Cmd+Shift+N for an incognito window in Chrome.
-In the app they work as soon as the page opens, before any click: while nothing in the app has focus, the app hands a single key or Enter to the page, which takes the focus when it uses the key.
+In the app they work as soon as the page opens, before any click, as do the Cmd shortcuts below: while nothing in the app has focus, the app hands a single key, Enter or a Cmd, Ctrl or Alt combination to the page, which takes the focus when it uses the key.
+Cmd+K, Esc and Tab stay the app's, and a combination the page does not use, such as Cmd+L, goes to the browser.
 
 - `n`: open the General notes dialog with the cursor at the end of the notes.
 - `c`: open or close the panel of questions and comments.
