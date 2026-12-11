@@ -549,12 +549,14 @@
     if (scope) scope.off.push(function () { obs.disconnect(); });
     return obs;
   }
-  /* What bn.liveUpdate waits for: an input method composing, a mouse button held (a drag, a selection being made). */
+  /* What bn.liveUpdate waits for: an input method composing, a mouse button held (a drag, a selection being made).
+     A native drag of a link or an image ends with dragend instead of mouseup; it stays pressed until then. */
   var composing = false, pressed = false;
   document.addEventListener('compositionstart', function () { composing = true; }, true);
   document.addEventListener('compositionend', function () { composing = false; }, true);
   window.addEventListener('mousedown', function () { pressed = true; }, true);
   window.addEventListener('mouseup', function () { pressed = false; }, true);
+  window.addEventListener('dragend', function () { pressed = false; }, true);
   window.addEventListener('blur', function () { pressed = false; });
   /* Send to agent: one controller for the page's life, since agent-send.js gives each controller its own poll and
      visibility listener; every build of the page hands it its hooks. */

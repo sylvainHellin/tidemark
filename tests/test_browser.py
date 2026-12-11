@@ -4666,6 +4666,21 @@ class LiveMorph(Browser):
           bubbles: true, cancelable: true }))""")
         self.shows("Pen edit.")
 
+    def test_an_update_after_dragging_a_link_shows_without_a_click(self):
+        # a native drag of a link ends with dragend and no mouseup: the update waits for the drag, then shows
+        self.serve(live_body(extra='<p><a id="drag-me" href="#s3p4">A link to drag</a></p>'))
+        self.page.evaluate("""() => { window.__drag = [];
+          for (const t of ['dragstart', 'dragend', 'mouseup']) addEventListener(t, () => __drag.push(t), true); }""")
+        a = self.page.locator("#drag-me").bounding_box()
+        self.page.mouse.move(a["x"] + 10, a["y"] + a["height"] / 2)
+        self.page.mouse.down()
+        self.page.mouse.move(a["x"] + 60, a["y"] + 120, steps=8)
+        self.edit(("Section 1 paragraph 3.", "Drag edit."))
+        self.not_yet("Drag edit.")
+        self.page.mouse.up()  # the drop: the page hears dragend, not mouseup
+        self.shows("Drag edit.")
+        self.assertEqual(self.page.evaluate("__drag"), ["dragstart", "dragend"], "a native drag, ended without mouseup")
+
     def test_an_update_waits_for_an_image_uploading_into_an_answer(self):
         self.serve(live_body())
         self.page.evaluate(HOLD)
