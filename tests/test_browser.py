@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -3499,11 +3500,29 @@ class AppPermalinkInPage(InApp):
                                                             '<a id="self" href="/p/perma-from">Here</a></p>'),
              "to.html": served_page("perma-to", "To", "<p>Target.</p>")}
     FROM, TO = "/#/r/documents%2Ffrom.html", "/#/r/documents%2Fto.html"
+    APP_FROM, APP_TO = "/app" + FROM, "/app" + TO  # the same routes from the phone entry point /app/
 
-    def open_from(self):
-        self.page.goto(self.base + self.FROM)
+    def open_from(self, route: str = FROM):
+        self.page.goto(self.base + route)
         self.frame = self.page.frame_locator("iframe")
         self.frame.locator(".bn-app-status").wait_for()
+
+    def save_offline(self, shell: str = "/"):
+        """Register the worker from shell, which then saves that shell and the pages the reader opens."""
+        self.page.goto(self.base + shell + self.TO[1:])
+        self.page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=10000)
+        self.page.reload()
+        self.page.frame_locator("iframe").locator(".bn-app-status").wait_for()
+
+    @contextmanager
+    def click_offline(self, link: str):
+        """Click link in the frame with no connection; the worker answers it, never the server."""
+        self.ctx.set_offline(True)
+        asked, real = [], app.Handler._permalink
+        with mock.patch.object(app.Handler, "_permalink", lambda h, raw, query: asked.append(raw) or real(h, raw, query)):
+            self.frame.locator(link).click()
+            yield
+        self.assertEqual(asked, [], "the worker answered the link, not the server")
 
     def shows(self, title: str, route: str):
         """The app is at route and its one frame shows the page titled title, with the app's status in its bar."""
@@ -3521,6 +3540,13 @@ class AppPermalinkInPage(InApp):
         self.page.go_back()
         self.shows("From", self.FROM)
 
+    def test_from_the_phone_entry_point_a_permanent_link_opens_its_page_in_the_reader(self):
+        self.open_from(self.APP_FROM)
+        self.frame.locator("#to").click()
+        self.shows("To", self.APP_TO)
+        self.page.go_back()
+        self.shows("From", self.APP_FROM)
+
     def test_a_permanent_link_to_the_page_itself_shows_it_again(self):
         self.open_from()
         self.frame.locator("#self").click()
@@ -3528,17 +3554,16 @@ class AppPermalinkInPage(InApp):
         self.shows("From", self.FROM)
 
     def test_offline_a_permanent_link_opens_its_saved_page_in_the_reader(self):
-        self.page.goto(self.base + self.TO)  # registers the worker, which then saves the pages the reader opens
-        self.page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=10000)
-        self.page.reload()
-        self.page.frame_locator("iframe").locator(".bn-app-status").wait_for()
+        self.save_offline()
         self.open_from()
-        self.ctx.set_offline(True)
-        asked, real = [], app.Handler._permalink
-        with mock.patch.object(app.Handler, "_permalink", lambda h, raw, query: asked.append(raw) or real(h, raw, query)):
-            self.frame.locator("#to").click()
+        with self.click_offline("#to"):
             self.shows("To", self.TO)
-        self.assertEqual(asked, [], "the worker answered the link, not the server")
+
+    def test_offline_from_the_phone_entry_point_a_permanent_link_opens_its_saved_page_in_the_reader(self):
+        self.save_offline("/app/")  # the Web Clip: the worker saves /app/, never the root's shell
+        self.open_from(self.APP_FROM)
+        with self.click_offline("#to"):
+            self.shows("To", self.APP_TO)
 
 
 class AppRowStatus(InApp):

@@ -155,6 +155,7 @@ The app keeps itself and every page opened in it readable with no connection: a 
 It also downloads every Open page with what it references, the pages changed last first and up to 150 MB, when the list loads and again on reconnecting or returning to the app, at most every 30 minutes; the Save Open pages offline switch (sidebar, or the phone's header menu) turns that off, for instance on a cellular-heavy day.
 A page that leaves the Open list or no longer fits the 150 MB is removed again, unless it was opened or saved with Download for offline.
 Offline, a permanent link `/p/<id>` still opens: the worker redirects it, as the server would, to the app's reader on the saved page whose `data-doc-id` is `<id>`, or on the saved tutor lesson with that slug, and with a query string to that page itself.
+That reader is the one at `/app/` when the worker saved only the phone entry point's app, as on a Web Clip, and the root's otherwise.
 A page that moved and was saved under both addresses opens at the one the server sent last, and so does an id two live pages share, where the server would answer 409; the worker shows its offline notice when no saved page has the id, when the saved copies' dates cannot tell them apart, and for the template's placeholder id `report-slug`.
 Service workers need HTTPS or localhost, so offline reading works behind `tailscale serve` or on `127.0.0.1`, not on a plain `http://` tailnet address.
 A comment saved while another device's newer save is pending reaches the server the next time the page is opened on the same device.

@@ -14,7 +14,8 @@
                                     (#/r/<url>) on the saved page whose data-doc-id is id (the newest copy of a page
                                     saved under two addresses), or the saved tutor lesson lessons/<id>/
                                     (permalinkTarget), and with a query string to the page itself, as the server does
-                                    (permalinkLanding)
+                                    (permalinkLanding); the reader of the root's shell, or of /app/ when only the
+                                    phone entry point's shell is saved
      api/items, api/projects, api/theme.css
                                     network first, the cached copy when offline, so the list shows on a train
      the rest of api/*, other methods, Range requests, media, other origins, a page's live reload fetch
@@ -151,11 +152,15 @@ var TidemarkSW = (function () {
 
   /* Where a permanent link lands on the saved page `page` (an absolute URL under scope), as the server's redirect
      (app.py _permalink): the app's reader #/r/<the page's path below scope, encoded once more> (the app's pageHash),
-     and with a query string the page itself, which reads it. */
-  function permalinkLanding(page, scope) {
+     and with a query string the page itself, which reads it. saved: the app shells in the cache (scope, scope + 'app/');
+     the reader is the root's, as the server's, unless only the phone entry point's shell is saved, which then serves it
+     offline (the app in the frame hands the route to the reader around it from either). */
+  function permalinkLanding(page, scope, saved) {
     var u = new URL(page)
     if (u.search) return u.href
-    return scope + '#/r/' + encodeURIComponent(u.href.slice(scope.length))
+    var app = scope + 'app/'
+    var shell = saved && saved.indexOf(app) >= 0 && saved.indexOf(scope) < 0 ? app : scope
+    return shell + '#/r/' + encodeURIComponent(u.href.slice(scope.length))
   }
 
   /* A page without the review state the server puts in its head: comments synced elsewhere are not a new version. */
@@ -343,11 +348,20 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       })
     }
 
+    /* The app shells in the cache, among the root's (scope) and the phone entry point's (scope + 'app/'). */
+    function savedShells() {
+      return caches.open(SW.CACHES.pages).then(function (c) {
+        return Promise.all([scope, scope + 'app/'].map(function (k) { return c.match(k).then(function (r) { return r ? k : null }) }))
+      }).then(function (ks) { return ks.filter(Boolean) })
+    }
+
     function serve(e, s) {
       var req = e.request
       if (s.kind === 'permalink') { // online the server's redirect, as before; offline the worker's own, to a saved page
         return fetchNet(req).catch(function () {
-          return permalinkTarget(s).then(function (to) { return to ? Response.redirect(SW.permalinkLanding(to, scope), 302) : fail(req) }, function () { return fail(req) })
+          return Promise.all([permalinkTarget(s), savedShells()]).then(function (got) {
+            return got[0] ? Response.redirect(SW.permalinkLanding(got[0], scope, got[1]), 302) : fail(req)
+          }, function () { return fail(req) })
         })
       }
       if (s.kind === 'cache-first') {

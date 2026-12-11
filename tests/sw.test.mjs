@@ -571,6 +571,17 @@ test('permalinkLanding: the app reader hash as the server builds it, or with a q
   assert.equal(SW.permalinkLanding('https://h.example/tm/documents/x.html', 'https://h.example/tm/'), 'https://h.example/tm/#/r/documents%2Fx.html')
 })
 
+test('permalinkLanding: the reader of the root shell, or of /app/ when only the phone entry point shell is saved', () => {
+  const page = SCOPE + 'documents/a/page.html', hash = '#/r/documents%2Fa%2Fpage.html'
+  assert.equal(SW.permalinkLanding(page, SCOPE, []), SCOPE + hash)
+  assert.equal(SW.permalinkLanding(page, SCOPE, [SCOPE]), SCOPE + hash)
+  assert.equal(SW.permalinkLanding(page, SCOPE, [SCOPE, SCOPE + 'app/']), SCOPE + hash)
+  assert.equal(SW.permalinkLanding(page, SCOPE, [SCOPE + 'app/']), SCOPE + 'app/' + hash)
+  assert.equal(SW.permalinkLanding(page + '?x=1', SCOPE, [SCOPE + 'app/']), page + '?x=1')
+  assert.equal(SW.permalinkLanding('https://h.example/tm/documents/x.html', 'https://h.example/tm/', ['https://h.example/tm/app/']),
+    'https://h.example/tm/app/#/r/documents%2Fx.html')
+})
+
 test('offline, a permanent link redirects to the app reader on the saved page with that data-doc-id, with a query to the page, and the page opens', async () => {
   const w = worker({})
   await w.put(SW.CACHES.pages, SCOPE + 'documents/a/other.html', docPage('doc-2', 'Other.'), '"o"')
@@ -584,6 +595,17 @@ test('offline, a permanent link redirects to the app reader on the saved page wi
   assert.equal(page.status, 200)
   assert.match(await page.text(), /Mine\./)
   assert.equal((await offlineAt(w, 'p/doc-1?x=1')).headers.get('Location'), SCOPE + 'documents/a/page.html?x=1')
+})
+
+test('offline, a permanent link lands on the reader of the app shell that is saved: /app/ alone, else the root', async () => {
+  const w = worker({})
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/page.html', docPage('doc-1', 'Mine.'), '"p"')
+  await w.put(SW.CACHES.pages, SCOPE + 'app/', '<!doctype html><div id="root"></div>', '"a"')
+  w.down = true
+  assert.equal((await offlineAt(w, 'p/doc-1')).headers.get('Location'), SCOPE + 'app/#/r/documents%2Fa%2Fpage.html')
+  assert.equal((await offlineAt(w, 'app/')).status, 200)
+  await w.put(SW.CACHES.pages, SCOPE, '<!doctype html><div id="root"></div>', '"r"')
+  assert.equal((await offlineAt(w, 'p/doc-1')).headers.get('Location'), SCOPE + '#/r/documents%2Fa%2Fpage.html')
 })
 
 test('offline, a permanent link to a saved tutor lesson redirects to it by its slug', async () => {
