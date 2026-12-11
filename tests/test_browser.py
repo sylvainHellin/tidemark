@@ -4913,6 +4913,32 @@ class AppSelfUpdate(InApp):
         self.assertTrue(self.page.evaluate("() => !!window.__newVersion"), "one reload per version")
         self.assertEqual(self.page.get_by_role("button", name="Reload").count(), 0)
 
+    def frame_top(self) -> dict:
+        """The frame's scroll and the first paragraph whose top is below the frame's top."""
+        return self.frame.locator("main").evaluate("""() => ({ y: scrollY,
+          first: [...document.querySelectorAll('main p')].find(p => p.getBoundingClientRect().top >= 0)?.textContent })""")
+
+    def test_the_reload_keeps_the_place_the_reader_had_scrolled_to(self):
+        page = self.dir / "docs" / "page.html"
+        page.write_text(page.read_text().replace(
+            "<p>Text.</p>", "".join(f"<p>Paragraph {i}.</p>" for i in range(400))))
+        self.installed()
+        route = self.page.evaluate("() => location.hash")
+        self.frame.locator("main").evaluate("() => window.scrollTo({ top: 6000, behavior: 'instant' })")
+        before = self.frame_top()
+        self.assertGreater(before["y"], 5000)
+        with self.page.expect_navigation(timeout=15000):
+            self.publish()
+        self.assert_new_version(route)
+        self.page.wait_for_timeout(1000)
+        after = self.frame_top()
+        self.assertEqual(after["first"], before["first"])
+        self.assertLess(abs(after["y"] - before["y"]), 5)
+        self.page.reload()  # a reload by hand starts at the top, as before
+        self.status.wait_for()
+        self.page.wait_for_timeout(1000)
+        self.assertEqual(self.frame_top()["y"], 0)
+
     def test_a_focused_box_with_text_holds_the_reload_until_it_is_left(self):
         page = self.dir / "docs" / "page.html"
         page.write_text(page.read_text().replace(

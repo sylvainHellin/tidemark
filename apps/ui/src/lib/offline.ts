@@ -10,6 +10,7 @@ import { APP_ROOT, rootUrl } from './api'
 import { appUpdater } from './app-update'
 import { AUTO_BUDGET, autoSaver, notSavedCount, readAutoSetting, writeAutoSetting, type AutoReason, type AutoResult } from './auto-save'
 import { reloadBlock, trackPresses } from './reload-block'
+import { saveFrameScroll } from './reload-scroll'
 import { askWorker, type Msg } from './worker-ask'
 
 export interface PrefetchResult {
@@ -85,7 +86,10 @@ const appUpdate = appUpdater({
   block: () => reloadBlock(downloading ? 'busy' : ''),
   offline: isOffline,
   hidden: () => document.visibilityState === 'hidden',
-  reload: () => location.reload(),
+  reload: () => {
+    saveFrameScroll() // the reader's place in the page comes back once the page shows again
+    location.reload()
+  },
   notify: () =>
     toast('A new version of the app is ready', { id: 'updated:app', description: 'It loads as soon as nothing is in progress.', duration: 6000 }),
   storage: (() => {

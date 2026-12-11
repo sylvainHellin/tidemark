@@ -628,6 +628,8 @@
     window.bn = window.bn || {};
     window.bn.liveUpdate = liveUpdate;
     window.bn.reloadBlock = reloadBlock;
+    window.bn.scrollState = scrollState;
+    window.bn.scrollRestore = scrollRestore;
   });
 
   /* ================= Live reload: a new version of the page shown in place =================
@@ -711,9 +713,10 @@
     all.forEach(function (n) { if (n.tagName + '|' + liveText(n) === a.key) hits.push(n); });
     return hits[Math.min(a.ord, hits.length - 1)] || null;
   }
-  function liveCapture() {
-    var main = live.main, page = live.page, top = page.barH(), s = {};
-    /* the blocks in view, top first: the first one still on the page keeps its place on screen */
+  /* The scroll position as the blocks in view, top first, with the offsets as a fallback; bn.scrollState and
+     bn.scrollRestore also give it to the app, which keeps it across its own reload onto a new version (JSON-safe). */
+  function scrollState() {
+    var main = live.main, top = live.page.barH();
     var all = liveBlocks(main), seen = [];
     for (var i = 0; i < all.length && seen.length < 8; i++) {
       var r = all[i].getBoundingClientRect();
@@ -722,9 +725,21 @@
       var k = all[i].id ? { key: '', ord: 0 } : liveKey(all[i], all);
       seen.push({ id: all[i].id || null, key: k.key, ord: k.ord, top: r.top });
     }
-    s.anchors = seen;
-    s.y = window.pageYOffset;
-    s.x = window.pageXOffset;
+    return { anchors: seen, y: window.pageYOffset, x: window.pageXOffset };
+  }
+  /* The first block still on the page keeps its place on screen, else the offset */
+  function scrollRestore(s) {
+    if (!s || !live) return;
+    var y = Number(s.y) || 0, anchors = s.anchors || [];
+    for (var j = 0; j < anchors.length; j++) {
+      var n = liveFind(live.main, anchors[j]);
+      if (n && n.getClientRects().length) { y = window.pageYOffset + n.getBoundingClientRect().top - anchors[j].top; break; }
+    }
+    window.scrollTo({ top: Math.max(0, y), left: Number(s.x) || 0, behavior: 'instant' });
+  }
+  function liveCapture() {
+    var main = live.main, page = live.page, s = {};
+    s.scroll = scrollState();
     var a = document.activeElement, f = null;
     if (a && a !== document.body) {
       var card = a.closest('.question[data-id]');
@@ -798,12 +813,7 @@
     if (doc.title) document.title = doc.title;
     publish();
     try { window.dispatchEvent(new CustomEvent('tidemark:live-update')); } catch (e) {}
-    var y = s.y;
-    for (var j = 0; j < s.anchors.length; j++) {
-      var n = liveFind(fresh, s.anchors[j]);
-      if (n && n.getClientRects().length) { y = window.pageYOffset + n.getBoundingClientRect().top - s.anchors[j].top; break; }
-    }
-    window.scrollTo({ top: Math.max(0, y), left: s.x, behavior: 'instant' });
+    scrollRestore(s.scroll);
   }
 
   /* ================= Chrome: skip link, top bar, layout, outline, lightbox ================= */
