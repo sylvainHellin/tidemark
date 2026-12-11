@@ -23,6 +23,7 @@ const typed = (el: Element) =>
   textEntry(el) && ((el as HTMLInputElement).value ?? el.textContent ?? '').trim() !== ''
 
 /* report.js's comment box is a plain div, so a comment typed in it and not saved counts here too */
+/* Known over-hold, unfixable without a marker: on a report.js without bn.reloadBlock, an unchanged saved one holds it */
 const COMMENT_BOX = '.anno-pop'
 
 function docBlock(doc: Document): Block {
