@@ -536,6 +536,7 @@
      The page's own code registers its window, document and media-query listeners with listen() and its observers with
      track(), so bn.liveUpdate can take one build down completely before it builds the next. */
   var scope = null;
+  var vimOf = new WeakMap(); /* a box's Vim keys: bn.liveUpdate keeps a box in NORMAL in NORMAL */
   function listen(t, type, fn, o) {
     t.addEventListener(type, fn, o);
     if (scope) scope.off.push(function () { t.removeEventListener(type, fn, o); });
@@ -626,7 +627,8 @@
      bn.liveUpdate(html) (review-sync.js calls it when the page's file changes) takes the current build down (its
      listeners, observers, commands and the nodes it added to body), puts the new <main> where the old one was, builds
      the page again and gives back what the reader had: the folds, open details, the panel, the search and its filter,
-     the outline, a comment box being typed (on its text, else with a note that the text is gone), the focus and caret,
+     the outline, a comment box being typed (on its text, else with a note that the text is gone), the focus and caret
+     (a box in Vim NORMAL stays in NORMAL),
      and last the scroll position, kept on the blocks that were in view. Answers and notes come back from storage.
      Highlight mode stays on. It waits while the reader is in the middle of something (a dialog, the palette, the
      figure viewer, a menu, a leader key, an input method composing, a mouse button held or a highlight drag, the
@@ -699,6 +701,7 @@
       if (a.closest('.anno-pop')) f = { pop: true };
       else if (card) f = { q: card.getAttribute('data-id'), at: [].indexOf.call(card.querySelectorAll('textarea, input, button, select'), a) };
       else if (a.id) f = { id: a.id };
+      if (f && vimOf.has(a) && vimOf.get(a).mode() === 'normal') f.normal = true;
       if (f && 'selectionStart' in a) {
         try { f.s = a.selectionStart; f.e = a.selectionEnd; f.d = a.selectionDirection; f.st = a.scrollTop; } catch (e) {}
       }
@@ -756,7 +759,8 @@
       t = card && card.querySelectorAll('textarea, input, button, select')[f.at];
     } else if (f && f.id) t = document.getElementById(f.id);
     if (t && t.focus) {
-      t.focus({ preventScroll: true });
+      t.focus({ preventScroll: true }); /* a box takes the focus in INSERT */
+      if (f.normal && vimOf.has(t)) vimOf.get(t).normal(); /* the caret below puts the block cursor back */
       if (f.s != null && t.setSelectionRange) {
         try { t.setSelectionRange(f.s, f.e, f.d || 'none'); t.scrollTop = f.st; } catch (e) {}
       }
@@ -2967,7 +2971,7 @@
         if (st.mode === 'normal') { st.mode = 'insert'; st.pend = ''; show(); }
       });
       show();
-      return {
+      var ctl = {
         show: show,
         mode: function () { return isOn() ? st.mode : 'off'; },
         reset: function () { st.mode = 'insert'; st.pend = ''; show(); },
@@ -2978,6 +2982,8 @@
           normalAt(p > lineStart(v, p) ? p - 1 : p);
         }
       };
+      vimOf.set(ta, ctl);
+      return ctl;
     }
     return { attach: attach };
   }

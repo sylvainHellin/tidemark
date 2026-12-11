@@ -4588,6 +4588,21 @@ class LiveMorph(Browser):
         self.assertEqual((got["value"], got["caret"]), ("Because", 3))
         self.assertIn("Because", json.dumps(got["answer"]))
 
+    def test_an_answer_in_vim_normal_mode_stays_in_normal_mode(self):
+        self.serve(live_body())
+        box = self.page.locator(".question[data-id='why'] textarea").first
+        box.click()
+        box.type("Because")
+        self.page.keyboard.press("Escape")
+        card = self.page.locator(".question[data-id='why']")
+        self.assertIn("NORMAL", card.inner_text())
+        self.edit(("Section 2 paragraph 3.", "Section 2 paragraph three."))
+        self.shows("Section 2 paragraph three.")
+        self.assertIn("NORMAL", self.page.locator(".question[data-id='why']").inner_text())
+        # x deletes the character under the block cursor instead of typing an x
+        self.page.keyboard.press("x")
+        self.assertEqual(self.page.evaluate("document.activeElement.value"), "Becaus")
+
     def test_details_stay_open_and_the_title_follows(self):
         self.serve(live_body())
         self.page.evaluate("document.querySelector('main details').open = true")
