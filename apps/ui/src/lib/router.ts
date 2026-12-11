@@ -100,7 +100,12 @@ export function handToReader(): boolean {
   const hash = location.hash || '#/'
   const route = parse(hash)
   if (up.hash !== hash) up.hash = hash
-  else if (route.name === 'page') location.replace(rootUrl(route.url.replace(/^\//, ''))) /* the reader is on it already */
+  else if (route.name === 'page') { /* the reader is on it already */
+    const page = rootUrl(route.url.replace(/^\//, ''))
+    /* the page's link to itself: back to the page, so Back afterwards leaves it rather than showing it once more */
+    if (document.referrer.split(/[?#]/)[0] === page.split(/[?#]/)[0]) history.back()
+    else location.replace(page)
+  }
   return true
 }
 

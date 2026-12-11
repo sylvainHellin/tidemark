@@ -3553,6 +3553,16 @@ class AppPermalinkInPage(InApp):
         self.page.wait_for_timeout(1000)  # the link's redirect and whatever follows it
         self.shows("From", self.FROM)
 
+    def test_back_after_a_permanent_link_to_the_page_itself_leaves_the_page(self):
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main").first.wait_for()
+        self.open_from()
+        self.frame.locator("#self").click()
+        self.page.wait_for_timeout(1000)
+        self.shows("From", self.FROM)
+        self.page.evaluate("history.back()")  # not go_back, which waits for the app's own document to navigate
+        expect(self.page).to_have_url(self.base + "/#/")
+
     def test_offline_a_permanent_link_opens_its_saved_page_in_the_reader(self):
         self.save_offline()
         self.open_from()
