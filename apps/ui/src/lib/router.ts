@@ -9,7 +9,7 @@
      #/jobs             lesson and revision jobs
      #/add?u=<url>&n=<note>   add a link (iOS Shortcut target), then #/new */
 import { useSyncExternalStore } from 'react'
-import { APP_ROOT, appRootOf, rootUrl, type Item } from './api'
+import { APP_ROOT, appRootOf, pageUrl, rootUrl, type Item } from './api'
 
 export type Route =
   | { name: 'home' }
@@ -107,6 +107,48 @@ export function handToReader(): boolean {
     else location.replace(page)
   }
   return true
+}
+
+/* a page's address without its fragment, its folder's index.html as the folder */
+const pageKey = (href: string) => {
+  const u = new URL(href)
+  return u.origin + u.pathname.replace(/\/index\.html$/, '/') + u.search
+}
+
+/** Whether the window shows the page at the reader's url (#/r/<url>), whatever its fragment. */
+export function showsPage(w: Window | null | undefined, url: string): boolean {
+  try {
+    return !!w && pageKey(w.location.href) === pageKey(rootUrl(url.replace(/^\//, '')))
+  } catch {
+    return false /* another origin */
+  }
+}
+
+/** The url the reader's route names (#/r/<url>) for the page its frame w shows, once an ordinary link in a page has
+    taken the frame there: the list's url for a page it has, else the page's path for a page with report.js (one
+    written after the list was loaded). Null for anything else, which leaves the route alone: a document of another
+    origin, outside the app's root or not HTML, the app itself (a permanent link, handToReader), a page neither in the
+    list nor with report.js (the server's error page). */
+export function framePage(w: Window, pages: Pick<Item, 'url'>[]): string | null {
+  let u: URL
+  try {
+    if (w.document.contentType !== 'text/html') return null
+    u = new URL(w.location.href)
+  } catch {
+    return null /* another origin */
+  }
+  const href = u.origin + u.pathname + u.search
+  if (!href.startsWith(APP_ROOT.href)) return null
+  const rel = u.pathname.slice(new URL(APP_ROOT.href).pathname.length)
+  if (SHELL.has(rel) || rel.startsWith('p/')) return null
+  const known = pages.find((p) => pageKey(pageUrl(p)) === pageKey(href))
+  if (known) return known.url
+  if (!(w as Window & { bn?: unknown }).bn) return null
+  try {
+    return '/' + decodeURIComponent(rel) + u.search
+  } catch {
+    return null
+  }
 }
 
 /** Absolute link to a route of this app (for "Copy link"). */

@@ -138,7 +138,7 @@ plus a "Jobs" tab.
 25. Edit topic / title / summary (PATCH): dialog on desktop, sheet on phone; tags have their own editor (70). **W**
 26. Earlier / Later lesson in the More menu of a page with the lesson tag, in date order. **W**
 27. Copy link and Open the page alone in the More menu. **W**
-28. Cross-lesson links inside a page switch the app's reader (`report.js` sets `#/l/<slug>` on the parent, which goes on to `#/r/<url>`). **W+M**
+28. Cross-lesson links inside a page switch the app's reader (`report.js` sets `#/l/<slug>` on the parent, which goes on to `#/r/<url>`). An ordinary link to another page of the library takes the frame there and the route follows in place (`history.replaceState`: no second load, no extra history entry), so the title, the bar's status and Copy link are that page's; Back and Forward move the route with the frame, and a link within the page leaves it alone. **W+M**
 29. A lesson made after the list loaded is found at `#/l/<slug>` (reload once before "No lesson …"). **M**
 30. ~~Review bar under the page~~: removed with the lesson reader; the page's comments button counts what is ready and Send to agent in its More menu sends it. **W+M**
 31. ~~Send to tutor~~: removed, since it queued a tuios revise job; the page's own Send to agent (More menu, `template/agent-send.js`) sends its export to the agent session that wrote it. **new**

@@ -3577,6 +3577,76 @@ class AppPermalinkInPage(InApp):
             self.shows("To", self.APP_TO)
 
 
+class AppRouteFollowsFrame(InApp):
+    """An ordinary link in a page in the app's reader (a relative link to another page of the library) moves the
+    app with the frame: its route, title, Copy link and the status in the page's bar become the other page's, in the
+    same frame, which loads it once; Back and Forward move the route with the frame, and a link within the page
+    leaves the route alone."""
+
+    DOC_ID = "follow-page"
+    EXTRA = {"from.html": served_page("follow-from", "From", '<p><a id="to" href="to.html">To</a> '
+                                                             '<a id="frag" href="#far">Far</a></p>'
+                                                             '<div style="height:3000px"></div><h2 id="far">Far</h2>'),
+             "to.html": served_page("follow-to", "To", "<p>Target.</p>")}
+    FROM, TO = "/#/r/documents%2Ffrom.html", "/#/r/documents%2Fto.html"
+
+    def setUp(self):
+        super().setUp()
+        with urllib.request.urlopen(self.base + "/api/items") as r:
+            rid = next(i["id"] for i in json.loads(r.read())["items"] if i["url"] == "/documents/to.html")
+        req = urllib.request.Request(f"{self.base}/api/items/{rid}", method="PATCH", data=b'{"status": "done"}',
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req).close()  # the target page has a status of its own, Done; the first page is Open
+        self.loads: list[str] = []
+        self.page.on("request", lambda r: r.url.endswith(("/from.html", "/to.html")) and self.loads.append(r.url.rsplit("/", 1)[1]))
+        self.page.goto(self.base + self.FROM)
+        self.frame = self.page.frame_locator("iframe")
+        expect(self.frame.locator(".bn-app-status")).to_have_attribute("aria-label", "Status: Open")
+        self.page.evaluate("document.querySelector('iframe').dataset.first = '1'")  # gone if the frame is made again
+
+    def shows(self, title: str, route: str, status: str):
+        """The app is at route, titled after the page, and its first frame shows that page with its status."""
+        expect(self.page).to_have_url(self.base + route)
+        expect(self.frame.locator("main h1")).to_have_text(title)
+        expect(self.page).to_have_title(f"{title} · Tidemark")
+        expect(self.frame.locator(".bn-app-status")).to_have_attribute("aria-label", f"Status: {status}")
+        self.assertEqual(self.page.evaluate("document.querySelector('iframe').dataset.first"), "1", "the same frame")
+        self.assertEqual(len(self.page.frames), 2, "one frame, the page's")
+
+    def test_a_link_to_another_page_moves_the_route_title_and_bar_with_the_frame(self):
+        self.frame.locator("#to").click()
+        self.shows("To", self.TO, "Done")
+        self.page.wait_for_timeout(500)  # a second load of the page would come now
+        self.assertEqual(self.loads, ["from.html", "to.html"], "each page loads once")
+        self.assertEqual(self.frame.locator(".bn-app-alone").get_attribute("href"), self.base + "/documents/to.html")
+        self.page.evaluate("navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }")
+        self.frame.locator("#bn-more").click()
+        self.frame.locator("#bn-menu .bn-app-copy").click()
+        self.page.wait_for_function("window.copied")
+        self.assertEqual(self.page.evaluate("window.copied"), self.base + self.TO)
+
+    def test_back_and_forward_move_the_route_with_the_frame(self):
+        self.frame.locator("#to").click()
+        self.shows("To", self.TO, "Done")
+        length = self.page.evaluate("history.length")
+        self.page.evaluate("history.back()")  # not go_back, which waits for the app's own document to navigate
+        self.shows("From", self.FROM, "Open")
+        self.page.evaluate("history.forward()")
+        self.shows("To", self.TO, "Done")
+        self.page.wait_for_timeout(500)
+        self.assertEqual(self.page.url, self.base + self.TO, "the route stays put: no loop between the app and the frame")
+        self.assertEqual(self.page.evaluate("history.length"), length, "the route that follows makes no entry")
+        self.page.evaluate("history.back()")
+        self.shows("From", self.FROM, "Open")
+
+    def test_a_link_within_the_page_leaves_the_route_alone(self):
+        self.frame.locator("#frag").click()
+        self.page.wait_for_timeout(500)
+        self.assertEqual(self.page.url, self.base + self.FROM)
+        self.shows("From", self.FROM, "Open")
+        self.assertEqual(self.loads, ["from.html"])
+
+
 class AppRowStatus(InApp):
     """The status mark at the left of a row in the list is a button: its menu sets the page's status there."""
 

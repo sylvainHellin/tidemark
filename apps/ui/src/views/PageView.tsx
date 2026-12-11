@@ -11,9 +11,13 @@
    a live update showed the agent's revision, which makes a Sent page Open again); the app reloads the list on it.
    What the app adds inside the page (reader.css, text size, pinch, tap to hide the bar) is src/lib/reader-page.ts.
    Hide the bar (the menu item, Esc, a tap on the text with a touch screen) slides the page's bar away.
+   An ordinary link in the page that takes the frame to another page of the library (a relative link) moves the route
+   to that page in place (history.replaceState: the frame's navigation has made the history entry), so the title, the
+   bar and Copy link follow it; the frame is made again only for a route it does not show already (a link of the app,
+   a lesson link, Back over a route the app set), so following, Back and Forward load each page once.
    #/l/<slug>, the old lesson reader's route, goes on to the page (LessonRedirect).
    "Download for offline" saves the page with its template files and images in the service worker's cache. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRightIcon, CloudDownloadIcon, HouseIcon, LinkIcon, MoreHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { rootUrl, SETTABLE, STATUSES, type Item, type Status } from '@/lib/api'
@@ -23,7 +27,7 @@ import { barCommands } from '@/lib/page-commands'
 import { restoreFrameScroll } from '@/lib/reload-scroll'
 import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, setPageFocus, topAnchor, useTextScale, type PageHooks } from '@/lib/reader-page'
 import { bindPageTheme, borrowPageTokens } from '@/lib/theme'
-import { hereUrl, navigate, pageHash } from '@/lib/router'
+import { framePage, hereUrl, navigate, pageHash, showsPage } from '@/lib/router'
 import { useStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -429,6 +433,16 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
   const patchItem = useStore((s) => s.patchItem)
   const src = rootUrl(url.replace(/^\//, ''))
   const frameRef = useRef<HTMLIFrameElement>(null)
+  /* The frame's own page and generation: a route the frame does not show already (a link of the app, a lesson link,
+     Back over a route the app set) makes a new frame on it; a route that followed the frame keeps it. Before paint,
+     so the old frame is never drawn under the new route. */
+  const [frame, setFrame] = useState({ src, n: 0 })
+  const routeWas = useRef(url)
+  useLayoutEffect(() => {
+    if (routeWas.current === url) return
+    routeWas.current = url
+    if (!showsPage(frameRef.current?.contentWindow, url)) setFrame((f) => ({ src, n: f.n + 1 }))
+  }, [url, src])
   const [ready, setReady] = useState(false)
   const [title, setTitle] = useState('')
   const [details, setDetails] = useState(false)
@@ -613,10 +627,12 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
     document.title = `${shown} · Tidemark`
   }, [shown])
   useEffect(() => {
-    setReady(false)
-    setMerged(null)
     setFocus(false)
   }, [url, setFocus])
+  useEffect(() => {
+    setReady(false)
+    setMerged(null)
+  }, [frame.n])
   useEffect(() => () => borrowPageTokens(null), [])
 
   /* the page's bar learns the path, the status and the tags once the list has loaded, and follows their changes */
@@ -637,11 +653,12 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
   }
   const actionsRef = useRef(actions)
   actionsRef.current = actions
-  useEffect(() => {
+  /* before paint, so a page the route has just followed never shows the previous page's status */
+  useLayoutEffect(() => {
     const d = frameRef.current?.contentDocument
     if (merged && d) mountBar(d, actionsRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [merged, page?.path, page?.status, backHash, earlier?.url, later?.url])
+  }, [merged, url, page?.path, page?.status, backHash, earlier?.url, later?.url])
 
   return (
     <div className="fixed inset-0 flex flex-col bg-background pt-[var(--safe-top)]">
@@ -712,15 +729,18 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
           <div className="h-full w-1/3 animate-[tl-load_1.1s_ease-in-out_infinite] bg-primary/60" />
         </div>
         <iframe
-          key={url}
+          key={frame.n}
           ref={frameRef}
-          src={src}
+          src={frame.src}
           title={shown}
           allow="clipboard-write"
           className="absolute inset-0 size-full border-0"
           onLoad={() => {
             try {
               const d = frameRef.current?.contentDocument
+              /* an ordinary link took the frame to another page of the library: the route follows it in place */
+              const at = d?.defaultView ? framePage(d.defaultView, useStore.getState().pages) : null
+              if (at && !showsPage(d?.defaultView, url)) navigate(pageHash(at), { replace: true })
               if (d) {
                 frameRef.current?.contentWindow?.addEventListener('tidemark:item', () => {
                   useStore.getState().loadPages().catch(() => {})
