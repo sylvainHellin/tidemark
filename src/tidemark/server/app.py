@@ -134,12 +134,13 @@ ROUND_STYLE = _hide("bn-send bn-pick bn-hl bn-comments bn-chg bn-chg-prev bn-chg
                     "send pick highlight panel changes changes.prev changes.next changes.read export clear notes "
                     "download", ".anno-add .anno-drawer .anno-pop .bn-notes-modal") + ROUND_BAR_STYLE
 # the compare view keeps the change count and steps, without Mark as read, nor Customize bar, which has no storage to
-# save into there; its banner sticks under report.js's bar (z-index 40), so neither the bar nor its More menu, which
+# save into there, nor the More menu's separator above it, which the menu would otherwise end on (it stays in the DOM,
+# where rounds.js places Earlier rounds before it on a live page); its banner sticks under report.js's bar (z-index 40), so neither the bar nor its More menu, which
 # holds the steps by default, goes under it
 COMPARE_STYLE = _hide("bn-send bn-pick bn-hl bn-comments bn-chg-read bn-export bn-clear bn-open-notes bn-download "
                       "bn-restore bn-customize",
                       "send pick highlight panel changes.read export clear notes download",
-                      ".anno-add .anno-drawer .anno-pop .bn-notes-modal") + ROUND_BAR_STYLE + (
+                      ".anno-add .anno-drawer .anno-pop .bn-notes-modal #bn-menu>.bn-menu-sep") + ROUND_BAR_STYLE + (
                       ".tm-round-bar{top:var(--bar-h,0);z-index:39}")
 PASTE_LIMIT = 10 * 1024 * 1024  # bytes of one image pasted into a comment box
 

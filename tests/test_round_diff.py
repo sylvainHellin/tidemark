@@ -216,6 +216,10 @@ class RoundDiff(unittest.TestCase):
                                       "[data-bar-item='changes.read']:visible").count(), 0)
         # nor Customize bar, which has no storage to save into here
         self.assertFalse(page.locator("#bn-customize").is_visible())
+        # and the menu does not end on the separator that stood above it
+        last = ("[...document.querySelectorAll('#bn-menu > *')].filter(e => e.checkVisibility())"
+                ".map(e => e.id || e.className).pop()")
+        self.assertNotEqual(page.evaluate(last), "bn-menu-sep")
         self.assertFalse(page.evaluate("bn.commands.find(c => c.id === 'changes.read').when()"))
         self.assertTrue(page.evaluate("bn.commands.find(c => c.id === 'changes.next').when()"))
         # the controls the compare view hides are not offered by the palette either
@@ -272,6 +276,9 @@ class RoundDiff(unittest.TestCase):
         page.keyboard.press("Escape")
         page.click("#bn-more")
         self.assertTrue(page.locator("#bn-customize").is_visible(), "the live page's More menu has Customize bar")
+        # under its separator (without report.css here it has no height, so it is checked for display, as above)
+        self.assertTrue(page.evaluate("document.querySelector('#bn-menu > .bn-menu-sep').checkVisibility()"))
+        self.assertEqual(page.evaluate(last), "bn-customize")
 
     def test_compare_views_banner_sits_under_the_page_bar_and_its_menu_in_a_browser(self):
         # the steps through the changes sit in the More menu by default: the banner covers neither it nor the bar
