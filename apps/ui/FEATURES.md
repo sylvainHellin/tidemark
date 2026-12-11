@@ -41,7 +41,7 @@ iOS `gesture*` events and Safari's own zoom cannot be produced headless.
 | 16 | Status tabs Open / Sent / Done / Archived / All **L** | ✓ | ✓ | Open 149, Done 2, Archived 1, All 152; Done after a status change lists the changed page first; 2026-11-26 as tabs: all five and the Tags button on one line at 390 px |
 | 17 | Stats **R** | ✓ | ✓ | the board footer (9) |
 | 18 | Empty library how-to, empty jobs | ✓ | ✓ | server on an empty lessons dir |
-| 19 | iframe location.replace (no extra history) | ✓ | ✓s | D: a cross-link adds exactly one entry (the hash), Back returns to the first lesson; P: same iframe switched |
+| 19 | one iframe per page route, a link followed in the page moves the route (no extra history) | ✓ | ✓s | D: a cross-link adds exactly one entry (the hash), Back returns to the first lesson; P: same iframe switched |
 | 20 | reader.css + stacked wide tables **R** | ✓s | ✓ | P: `#tutor-app-css` present, 3 tables stacked (also after a cross-link); D loads it too, its rules apply < 720 px only |
 | 21 | ~~"Opened" ping~~ | n/a | n/a | removed with the one list: nothing showed it |
 | 22 | Reader bar: back, date, topic, title | ✓ | ✓ | |
