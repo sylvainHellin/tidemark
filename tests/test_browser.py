@@ -3483,6 +3483,64 @@ class AppPermalink(InApp):
         self.assertEqual(self.page.url, self.base + "/#/r/documents%2Fsend.html", "the link lands on the page's own route")
 
 
+def served_page(doc_id: str, title: str, body: str) -> str:
+    return (f'<!DOCTYPE html><html lang="en" data-doc-id="{doc_id}"><head><meta charset="utf-8"><title>{title}</title>'
+            '<link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js"></script>'
+            f'</head><body><main><h1>{title}</h1>{body}</main></body></html>')
+
+
+class AppPermalinkInPage(InApp):
+    """A permanent link (/p/<id>) clicked in a page in the app's reader opens its page in the same reader, online and
+    offline: the app's route becomes the page's, the frame shows the page with the app's buttons in its bar, and
+    never the app itself."""
+
+    DOC_ID = "perma-page"
+    EXTRA = {"from.html": served_page("perma-from", "From", '<p><a id="to" href="/p/perma-to">To</a> '
+                                                            '<a id="self" href="/p/perma-from">Here</a></p>'),
+             "to.html": served_page("perma-to", "To", "<p>Target.</p>")}
+    FROM, TO = "/#/r/documents%2Ffrom.html", "/#/r/documents%2Fto.html"
+
+    def open_from(self):
+        self.page.goto(self.base + self.FROM)
+        self.frame = self.page.frame_locator("iframe")
+        self.frame.locator(".bn-app-status").wait_for()
+
+    def shows(self, title: str, route: str):
+        """The app is at route and its one frame shows the page titled title, with the app's status in its bar."""
+        expect(self.page).to_have_url(self.base + route)
+        frame = self.page.frame_locator("iframe")
+        expect(frame.locator("main h1")).to_have_text(title, timeout=8000)
+        expect(frame.locator(".bn-app-status")).to_have_attribute("aria-label", "Status: Open")
+        self.assertEqual(frame.locator("#root").count(), 0, "the app does not open inside its own reader")
+        self.assertEqual(len(self.page.frames), 2, "one frame, the page's")
+
+    def test_a_permanent_link_opens_its_page_in_the_reader(self):
+        self.open_from()
+        self.frame.locator("#to").click()
+        self.shows("To", self.TO)
+        self.page.go_back()
+        self.shows("From", self.FROM)
+
+    def test_a_permanent_link_to_the_page_itself_shows_it_again(self):
+        self.open_from()
+        self.frame.locator("#self").click()
+        self.page.wait_for_timeout(1000)  # the link's redirect and whatever follows it
+        self.shows("From", self.FROM)
+
+    def test_offline_a_permanent_link_opens_its_saved_page_in_the_reader(self):
+        self.page.goto(self.base + self.TO)  # registers the worker, which then saves the pages the reader opens
+        self.page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=10000)
+        self.page.reload()
+        self.page.frame_locator("iframe").locator(".bn-app-status").wait_for()
+        self.open_from()
+        self.ctx.set_offline(True)
+        asked, real = [], app.Handler._permalink
+        with mock.patch.object(app.Handler, "_permalink", lambda h, raw, query: asked.append(raw) or real(h, raw, query)):
+            self.frame.locator("#to").click()
+            self.shows("To", self.TO)
+        self.assertEqual(asked, [], "the worker answered the link, not the server")
+
+
 class AppRowStatus(InApp):
     """The status mark at the left of a row in the list is a button: its menu sets the page's status there."""
 

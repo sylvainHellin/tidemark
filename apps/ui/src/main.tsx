@@ -5,12 +5,15 @@ import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import './index.css'
 import './lib/theme'
 import { startOffline } from './lib/offline'
+import { handToReader } from './lib/router'
 import App from './App.tsx'
 
-startOffline()
+if (!handToReader()) {
+  startOffline()
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  )
+}

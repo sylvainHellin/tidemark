@@ -120,6 +120,7 @@ A symlink is judged by the file it resolves to, so a link into a hidden folder o
 
 `/p/<id>` is a page's permanent link: a 302, never cached, to the page whose `data-doc-id` is `<id>`, or to the tutor lesson whose slug it is, opened in the app's reader (`/#/r/<url>`) under the app's bar, as a link from the list opens it.
 With a query string (`?round=N`, `?theme=`) it goes to the page itself, the query kept.
+A permanent link clicked in a page open in the app's reader opens its page in that same reader, online and offline: the app the redirect loads into the reader's frame hands its route to the reader around it and does not start.
 Before it answers, the server compares the modification times of every folder and page under the roots with those of its last scan, and rescans when one changed, so a page just written, moved, renamed or given another id resolves at once.
 It also rereads the id in each page it found, and rescans when a page no longer carries it.
 An unknown id gets a 404 page; an id that two pages share gets a 409 page listing both, since the server cannot choose between them.

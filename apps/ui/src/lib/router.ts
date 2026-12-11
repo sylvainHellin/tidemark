@@ -9,7 +9,7 @@
      #/jobs             lesson and revision jobs
      #/add?u=<url>&n=<note>   add a link (iOS Shortcut target), then #/new */
 import { useSyncExternalStore } from 'react'
-import type { Item } from './api'
+import { APP_ROOT, appRootOf, rootUrl, type Item } from './api'
 
 export type Route =
   | { name: 'home' }
@@ -80,6 +80,29 @@ export const pageHash = (url: string) => `#/r/${encodeURIComponent(url.replace(/
 export const areaHash = (area = '') => (area ? `#/reports?area=${encodeURIComponent(area)}` : '#/')
 /** Where a page of the list opens: the page reader, for a lesson too. */
 export const itemHash = (i: Pick<Item, 'url'>) => pageHash(i.url)
+
+/* The app's own addresses below its root: the app, and the phone entry point */
+const SHELL = new Set(['', 'index.html', 'app/', 'app/index.html'])
+
+/** The app opened inside its own reader's frame (a page's link to a permanent link /p/<id>, which the server and the
+    offline worker answer with the app's reader route): the reader around it takes the route instead, so its frame
+    shows the page under the app's bar, as the list opens it, and never the app itself. True when it did; the app
+    then does not start in the frame. */
+export function handToReader(): boolean {
+  if (window.parent === window) return false
+  let up: Location
+  try {
+    up = window.parent.location
+    if (appRootOf(up.href).href !== APP_ROOT.href || !SHELL.has(up.href.split(/[?#]/)[0].slice(APP_ROOT.href.length))) return false
+  } catch {
+    return false /* another origin */
+  }
+  const hash = location.hash || '#/'
+  const route = parse(hash)
+  if (up.hash !== hash) up.hash = hash
+  else if (route.name === 'page') location.replace(rootUrl(route.url.replace(/^\//, ''))) /* the reader is on it already */
+  return true
+}
 
 /** Absolute link to a route of this app (for "Copy link"). */
 export const hereUrl = (hash: string) => location.origin + location.pathname + hash

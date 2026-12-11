@@ -74,8 +74,9 @@ export interface Job {
   finished?: number
 }
 
-/** `./` normally, `../` when the page is the phone entry point `<root>/app/`. */
-export const APP_ROOT = new URL(/\/app\/(index\.html)?$/.test(location.pathname) ? '../' : './', location.href)
+/** The app root seen from an address of the app: `./` normally, `../` from the phone entry point `<root>/app/`. */
+export const appRootOf = (href: string) => new URL(/\/app\/(index\.html)?$/.test(new URL(href).pathname) ? '../' : './', href)
+export const APP_ROOT = appRootOf(location.href)
 
 export function rootUrl(path: string): string {
   return new URL(path, APP_ROOT).href
