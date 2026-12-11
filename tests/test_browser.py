@@ -3454,6 +3454,35 @@ class AppStatusFollowsExport(InApp):
         expect(self.status).to_have_attribute("aria-label", "Status: Open", timeout=8000)  # the live stream saw it
 
 
+class AppPermalink(InApp):
+    """A page opened by its permanent link (/p/<id>, which the server answers with a 302 to the app's reader,
+    #/r/<url>) gets the same bar as at its own route: the status button and Send to agent."""
+
+    DOC_ID = "perma-other"
+    EXTRA = {"send.html": '<!DOCTYPE html><html lang="en" data-doc-id="perma-send"><head><meta charset="utf-8">'
+                          '<meta name="tidemark-session" content="sess-1"><title>Send</title>'
+                          '<link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js"></script>'
+                          '</head><body><main><h1>Send</h1><p>Text.</p></main></body></html>'}
+
+    def bar_of(self, path: str):
+        self.page.goto(self.base + "/" + path)
+        frame = self.page.frame_locator("iframe")
+        status = frame.locator(".bn-app-status")
+        status.wait_for(timeout=8000)
+        expect(status).to_have_attribute("aria-label", "Status: Open")
+        send = frame.locator("#bn-send")
+        expect(send).to_be_attached()
+        self.assertFalse(send.evaluate("b => b.hidden"), "the page offers Send to agent")
+        self.assertEqual(frame.locator("h1").inner_text(), "Send")
+
+    def test_the_page_at_its_own_route_has_the_status_and_send(self):
+        self.bar_of("#/r/documents%2Fsend.html")
+
+    def test_the_page_at_its_permanent_link_has_the_status_and_send(self):
+        self.bar_of("p/perma-send")
+        self.assertEqual(self.page.url, self.base + "/#/r/documents%2Fsend.html", "the link lands on the page's own route")
+
+
 class AppRowStatus(InApp):
     """The status mark at the left of a row in the list is a button: its menu sets the page's status there."""
 
