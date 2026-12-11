@@ -4918,6 +4918,20 @@ class AppSelfUpdate(InApp):
         return self.frame.locator("main").evaluate("""() => ({ y: scrollY,
           first: [...document.querySelectorAll('main p')].find(p => p.getBoundingClientRect().top >= 0)?.textContent })""")
 
+    def settled_top(self, still_ms: int = 2000, timeout_ms: int = 15000) -> dict:
+        """frame_top once the frame's place has not moved for still_ms: a scroll or a reload of the frame that undoes
+        a restore comes some time after it."""
+        last, since, waited = None, 0, 0
+        while waited < timeout_ms:
+            now = self.frame_top()
+            since = since + 100 if now == last else 0
+            if since >= still_ms:
+                return now
+            last = now
+            self.page.wait_for_timeout(100)
+            waited += 100
+        self.fail(f"the frame's place did not settle within {timeout_ms} ms (last {last})")
+
     def test_the_reload_keeps_the_place_the_reader_had_scrolled_to(self):
         page = self.dir / "docs" / "page.html"
         page.write_text(page.read_text().replace(
@@ -4930,14 +4944,31 @@ class AppSelfUpdate(InApp):
         with self.page.expect_navigation(timeout=15000):
             self.publish()
         self.assert_new_version(route)
-        self.page.wait_for_timeout(1000)
-        after = self.frame_top()
+        after = self.settled_top()
         self.assertEqual(after["first"], before["first"])
         self.assertLess(abs(after["y"] - before["y"]), 5)
         self.page.reload()  # a reload by hand starts at the top, as before
         self.status.wait_for()
-        self.page.wait_for_timeout(1000)
-        self.assertEqual(self.frame_top()["y"], 0)
+        self.assertEqual(self.settled_top()["y"], 0)
+
+    def test_the_place_given_back_survives_a_reload_of_the_page_alone(self):
+        """review-sync.js reloads the page in its frame when it takes in a newer review from the server, which can come
+        just after the app's reload has given the place back; the browser keeps the page's place across that one."""
+        page = self.dir / "docs" / "page.html"
+        page.write_text(page.read_text().replace(
+            "<p>Text.</p>", "".join(f"<p>Paragraph {i}.</p>" for i in range(400))))
+        self.installed()
+        route = self.page.evaluate("() => location.hash")
+        self.frame.locator("main").evaluate("() => window.scrollTo({ top: 6000, behavior: 'instant' })")
+        before = self.frame_top()
+        with self.page.expect_navigation(timeout=15000):
+            self.publish()
+        self.assert_new_version(route)
+        self.assertEqual(self.settled_top()["first"], before["first"])
+        self.frame.locator("main").evaluate("() => { window.__oldPage = true; location.reload() }")
+        self.page.wait_for_function("() => { const w = document.querySelector('iframe').contentWindow; "
+                                    "return !w.__oldPage && w.document.readyState === 'complete' }", timeout=10000)
+        self.assertEqual(self.settled_top()["first"], before["first"])
 
     def test_a_focused_box_with_text_holds_the_reload_until_it_is_left(self):
         page = self.dir / "docs" / "page.html"
