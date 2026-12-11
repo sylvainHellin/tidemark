@@ -5174,7 +5174,7 @@ class AppLeader(InApp):
         before = inner.evaluate(theme)
         kb.press(" ")
         kb.press("t")  # t alone does nothing, so only a leader sequence switches the theme
-        self.assertEqual(inner.evaluate(theme), before, "without Vim keys Space stays the app's")
+        self.assertEqual(inner.evaluate(theme), before, "without Vim keys Space starts no leader sequence, so t after it leaves the theme")
         inner.evaluate("bn.review.vim(true)")
         kb.press(" ")
         kb.press("t")
