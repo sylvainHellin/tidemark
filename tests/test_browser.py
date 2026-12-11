@@ -4970,6 +4970,31 @@ class AppSelfUpdate(InApp):
                                     "return !w.__oldPage && w.document.readyState === 'complete' }", timeout=10000)
         self.assertEqual(self.settled_top()["first"], before["first"])
 
+    def test_back_from_an_outline_link_after_the_place_was_given_back_returns_to_it(self):
+        """The place given back holds the browser's own scroll restoration off only while it could undo it: an outline
+        link followed afterwards, then Back, brings the reader to where they were, as on any page."""
+        page = self.dir / "docs" / "page.html"
+        page.write_text(page.read_text().replace("<p>Text.</p>", "".join(
+            f"<h2 id=\"s{s}\">Section {s}</h2>" + "".join(f"<p>Paragraph {s}.{i}.</p>" for i in range(80))
+            for s in range(5))))
+        self.installed()
+        route = self.page.evaluate("() => location.hash")
+        self.frame.locator("main").evaluate("() => window.scrollTo({ top: 6000, behavior: 'instant' })")
+        before = self.frame_top()
+        with self.page.expect_navigation(timeout=15000):
+            self.publish()
+        self.assert_new_version(route)
+        self.assertEqual(self.settled_top()["first"], before["first"])
+        self.frame.locator("#bn-toc-list a[href='#s4']").click()  # the outline is shown beside the page
+        self.page.wait_for_function("() => document.querySelector('iframe').contentWindow.location.hash === '#s4'")
+        self.assertNotEqual(self.settled_top()["first"], before["first"])
+        at_link = self.frame.locator("main").evaluate("() => history.scrollRestoration")
+        self.frame.locator("main").evaluate("() => history.back()")  # Back: the frame's entry is the latest
+        self.page.wait_for_function("() => document.querySelector('iframe').contentWindow.location.hash === ''")
+        self.assertEqual(self.settled_top()["first"], before["first"])
+        self.assertEqual(self.frame.locator("main").evaluate("() => history.scrollRestoration"), "auto")
+        self.assertEqual(at_link, "auto", "the entry the link made")
+
     def test_a_focused_box_with_text_holds_the_reload_until_it_is_left(self):
         page = self.dir / "docs" / "page.html"
         page.write_text(page.read_text().replace(
