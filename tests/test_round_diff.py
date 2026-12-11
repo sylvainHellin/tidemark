@@ -217,6 +217,27 @@ class RoundDiff(unittest.TestCase):
         self.assertFalse(page.evaluate("bn.commands.find(c => c.id === 'changes.read').when()"))
         self.assertTrue(page.evaluate("bn.commands.find(c => c.id === 'changes.next').when()"))
 
+    def test_compare_views_banner_sits_under_the_page_bar_and_its_menu_in_a_browser(self):
+        # the steps through the changes sit in the More menu by default: the banner covers neither it nor the bar
+        self.revise("<title>", '<link rel="stylesheet" href="/_template/report.css"><title>')
+        self.heron_rounds()
+        page = self.browser().new_context(service_workers="block", viewport={"width": 1100, "height": 700}).new_page()
+        page.goto(f"{self.base}{URL}?round=2&compare=1")
+        page.wait_for_selector("mark.bn-ins")
+        on_top = ("sel => { const e = document.querySelector(sel), r = e.getBoundingClientRect();"
+                  " const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);"
+                  " return !!hit && (hit === e || e.contains(hit)); }")
+        page.click("#bn-more")
+        for item in ("changes.prev", "changes.next"):
+            self.assertTrue(page.evaluate(on_top, f"#bn-menu [data-menu-item='{item}']"), item)
+        page.keyboard.press("Escape")
+        # scrolled down a long page, both stay on screen, the banner under the bar
+        page.evaluate("document.querySelector('main').insertAdjacentHTML('beforeend', '<div style=\"height:3000px\"></div>');"
+                      "scrollTo(0, 1500)")
+        page.wait_for_timeout(200)
+        self.assertTrue(page.evaluate(on_top, "#bn-more"))
+        self.assertTrue(page.evaluate(on_top, ".tm-round-bar strong"))
+
     def test_the_dialog_compares_and_searches_rounds_in_a_browser(self):
         self.heron_rounds()
         page = self.browser().new_context(service_workers="block").new_page()
