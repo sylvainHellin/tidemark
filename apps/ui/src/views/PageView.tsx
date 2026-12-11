@@ -426,6 +426,30 @@ const typingIn = (t: EventTarget | null) => {
   return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)
 }
 
+/* The keys that scroll a page with the focus in it: arrows, Page Up and Down, Home, End, Space and Shift+Space. */
+const scrollKey = (e: KeyboardEvent) =>
+  !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === ' ' || (!e.shiftKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End)$/.test(e.key)))
+
+/** The scroll such a key does in the page's window, which a key event made by script does not: a line is 40 px and a
+    page seven eighths of the window less its scroll-padding (the page's sticky bar), as in Chrome; the page's
+    scroll-behavior decides whether it glides. */
+function scrollAsKey(w: Window, e: KeyboardEvent) {
+  const s = w.document.scrollingElement || w.document.documentElement
+  const cs = w.getComputedStyle(s)
+  const pad = (parseFloat(cs.scrollPaddingTop) || 0) + (parseFloat(cs.scrollPaddingBottom) || 0)
+  const page = Math.max((s.clientHeight - pad) * 0.875, 1)
+  const k = e.key
+  if (k === 'Home' || k === 'End') return w.scrollTo({ top: k === 'Home' ? 0 : s.scrollHeight, behavior: 'auto' })
+  const top = k === 'ArrowDown' ? 40 : k === 'ArrowUp' ? -40 : k === 'PageDown' ? page : k === 'PageUp' ? -page : k === ' ' ? (e.shiftKey ? -page : page) : 0
+  const left = k === 'ArrowRight' ? 40 : k === 'ArrowLeft' ? -40 : 0
+  w.scrollBy({ top, left, behavior: 'auto' })
+}
+
+/* A menu, dialog or figure open in the page, which a scroll key from outside leaves alone. */
+const pageCovered = (d: Document) =>
+  [].some.call(d.querySelectorAll('[role="menu"],[role="dialog"],[role="alertdialog"],dialog[open],#bn-lightbox'),
+    (m: Element) => m.getClientRects().length > 0)
+
 export function PageView({ url, backHash }: { url: string; backHash: string }) {
   const desk = useIsDesktop()
   const pages = useStore((s) => s.pages)
@@ -570,14 +594,18 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
   // focused or open, as when a page has just opened and the app's window still has the focus: the page gets the key (j
   // and k move its cursor, / searches, Mod+Shift+E picks) and, when it used it, takes the focus, so the next keys go to
   // it; a key the page does not use leaves the focus in the app and, a chord, its default to the browser (Cmd+L).
-  // The app keeps its own keys: Esc, Space (above), Cmd+K (Ctrl+K), and Tab, which moves the focus.
+  // A key that scrolls the page when it has the focus (an arrow, Page Down, Space with no leader sequence) and that
+  // the page did not use scrolls it as the key would have, and the page takes the focus; not while a menu, dialog or
+  // figure is open in the page.
+  // The app keeps its own keys: Esc, Space with Vim keys (above), Cmd+K (Ctrl+K), and Tab, which moves the focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || e.defaultPrevented || e.target !== document.body) return
+      const scroll = scrollKey(e)
       if (e.metaKey || e.ctrlKey || e.altKey) {
         if (/^(Shift|Control|Alt|AltGraph|Meta|CapsLock|Escape|Tab|Dead|Process|Unidentified)$/.test(e.key)) return
         if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || e.code === 'KeyK')) return
-      } else if (e.key === ' ' || (e.key.length !== 1 && e.key !== 'Enter')) return
+      } else if (!scroll && (e.key === ' ' || (e.key.length !== 1 && e.key !== 'Enter'))) return
       if (document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[data-slot="popover-content"]')) return
       let w: (Window & { KeyboardEvent: typeof KeyboardEvent }) | null | undefined
       try {
@@ -592,9 +620,10 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
         repeat: e.repeat, location: e.location, bubbles: true, cancelable: true,
       })
       ;(d.activeElement || d.body).dispatchEvent(k)
-      if (!k.defaultPrevented) return
+      if (!k.defaultPrevented && (!scroll || typingIn(d.activeElement) || pageCovered(d))) return
       e.preventDefault()
       w!.focus()
+      if (!k.defaultPrevented) scrollAsKey(w!, e)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)

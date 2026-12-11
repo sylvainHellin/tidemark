@@ -5696,5 +5696,91 @@ class AppOpenKeys(InApp):
         self.assertEqual(got.count("Escape"), 1, "the palette's Esc only: the app keeps the Esc after it")
 
 
+class AppOpenScrollKeys(InApp):
+    """A page just opened in the app scrolls with the keys that scroll it when it has the focus (arrows, Page Up and
+    Down, Home, End, Space): the app performs the first one in the page, which takes the focus for the keys after it."""
+
+    DOC_ID = "app-open-scroll-keys"
+    APP_FOCUS = AppOpenKeys.APP_FOCUS
+    EXTRA = {"long.html": '<!DOCTYPE html><html lang="en" data-doc-id="app-open-keys-long"><head><meta charset="utf-8">'
+             '<title>Long</title><link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js">'
+             f'</script></head><body><main><h1>Page</h1>{CURSOR_BODY}{FILLER * 8}</main></body></html>'}
+
+    def open_long(self):
+        """Open, in a fresh app, the page longer than the window: the app's window has the focus, the page is at its top."""
+        self.page.goto("about:blank")
+        self.page.goto(self.base + "/#/r/documents%2Flong.html")
+        self.frame = self.page.frame_locator("iframe")
+        self.frame.locator(".bn-app-status").wait_for()
+        inner = self.page.frames[1]
+        inner.wait_for_function("() => !!window.bn && !!bn.review")
+        self.assertEqual(self.page.evaluate(self.APP_FOCUS), "BODY", "nothing in the app has the focus")
+        self.assertEqual(inner.evaluate("scrollY"), 0)
+        return inner
+
+    def settled_scroll(self, inner):
+        """The page's scroll once a smooth scroll has come to rest."""
+        y, start = None, time.monotonic()
+        while time.monotonic() - start < 3:
+            self.page.wait_for_timeout(150)
+            now = inner.evaluate("scrollY")
+            if now == y:
+                break
+            y = now
+        return y
+
+    def test_scroll_keys_scroll_the_page_right_after_open(self):
+        """The first scroll key, which the app performs in the page, scrolls as far as the next one, which the page gets
+        itself; Space scrolls when it starts no leader sequence (Vim keys off)."""
+        for key, vim in (("ArrowDown", True), ("PageDown", True), ("Space", False), ("PageDown", False)):
+            inner = self.open_long()
+            inner.evaluate(f"bn.review.vim({'true' if vim else 'false'})")
+            self.page.keyboard.press(key)
+            first = self.settled_scroll(inner)
+            self.assertGreater(first, 0, f"{key} scrolls the page")
+            self.assertTrue(inner.evaluate("document.hasFocus()"), f"after {key} the page has the focus")
+            self.page.keyboard.press(key)
+            second = self.settled_scroll(inner) - first
+            self.assertAlmostEqual(first, second, delta=2, msg=f"{key} from the app scrolls as far as in the page")
+        inner = self.open_long()
+        bottom = inner.evaluate("document.scrollingElement.scrollHeight - innerHeight")
+        self.page.keyboard.press("End")
+        self.assertAlmostEqual(self.settled_scroll(inner), bottom, delta=2, msg="End goes to the bottom")
+        self.page.keyboard.press("Home")
+        self.assertEqual(self.settled_scroll(inner), 0, "Home, in the page, back to the top")
+
+    def test_a_scroll_key_the_page_takes_does_not_also_scroll_it(self):
+        inner = self.open_long()
+        inner.evaluate("""addEventListener('keydown', e => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); window.taken = (window.taken || 0) + 1 } })""")
+        self.page.keyboard.press("ArrowDown")
+        self.assertEqual(inner.evaluate("window.taken"), 1, "the page gets the key once")
+        self.assertEqual(self.settled_scroll(inner), 0, "and the app does not scroll it")
+        self.assertTrue(inner.evaluate("document.hasFocus()"))
+
+    def test_an_app_text_box_keeps_every_key(self):
+        inner = self.open_long()
+        inner.wait_for_function("() => !!window.bnCursor && !!bnCursor.range()")
+        picking = "document.body.classList.contains('bn-picking')"
+        self.page.evaluate("() => { const i = document.createElement('input'); i.id = 'app-box'; document.body.appendChild(i); i.focus() }")
+        for key in ("ArrowDown", "PageDown", "End", "Space", "j", "ControlOrMeta+Shift+E"):
+            self.page.keyboard.press(key)
+        self.assertEqual(self.page.evaluate("document.activeElement.id"), "app-box")
+        self.assertEqual(self.page.evaluate("document.activeElement.value"), " j", "the box has its letters")
+        self.assertFalse(inner.evaluate(picking))
+        self.assertEqual(self.settled_scroll(inner), 0)
+        self.assertTrue(inner.evaluate(CURSOR_AT)[1].startswith("PageFirst"), "the page's cursor stays")
+        self.page.evaluate("document.getElementById('app-box').remove()")
+        self.frame.locator(".bn-app-status").click()
+        self.frame.get_by_role("menuitem", name="Tags and projects…").click()
+        box = self.page.get_by_role("dialog").locator("input").first
+        box.focus()
+        for key in ("ArrowDown", "PageDown", "End", "ControlOrMeta+Shift+E"):
+            self.page.keyboard.press(key)
+        self.assertFalse(inner.evaluate(picking))
+        self.assertEqual(self.settled_scroll(inner), 0)
+        self.assertFalse(inner.evaluate("document.hasFocus()"))
+
+
 if __name__ == "__main__":
     unittest.main()
