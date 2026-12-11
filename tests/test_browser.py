@@ -5328,5 +5328,73 @@ class AppSections(InApp):
         self.assertEqual(inner.evaluate(WHERE), "Beta")
 
 
+class AppOpenKeys(InApp):
+    """A page just opened in the app takes its bare keys without a click: the app's window still has the focus, so the
+    app hands a key the page uses (j, k, /) to the page, which takes the focus for the keys after it."""
+
+    DOC_ID = "app-open-keys"
+    APP_FOCUS = "document.activeElement.tagName"
+
+    def setUp(self):
+        super().setUp()
+        (self.dir / "docs" / "page.html").write_text(
+            f'<!DOCTYPE html><html lang="en" data-doc-id="{self.DOC_ID}"><head><meta charset="utf-8"><title>Page</title>'
+            '<link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js"></script>'
+            f'</head><body><main><h1>Page</h1>{CURSOR_BODY}</main></body></html>')
+
+    def opened(self):
+        """Wait for the page in the reader and its cursor, which starts on the first heading."""
+        self.frame = self.page.frame_locator("iframe")
+        self.frame.locator(".bn-app-status").wait_for()
+        inner = self.page.frames[1]
+        inner.wait_for_function("() => !!window.bnCursor && !!bnCursor.range()")
+        self.assertTrue(inner.evaluate(CURSOR_AT)[1].startswith("PageFirst"))
+        return inner
+
+    def assert_j_and_k_move(self, inner):
+        self.assertEqual(self.page.evaluate(self.APP_FOCUS), "BODY", "nothing in the app has the focus")
+        self.page.keyboard.press("j")
+        self.assertTrue(inner.evaluate(CURSOR_AT)[1].startswith("First"), inner.evaluate(CURSOR_AT))
+        self.assertTrue(inner.evaluate("document.hasFocus()"), "the page has the focus for the next keys")
+        self.page.keyboard.press("j")
+        self.assertTrue(inner.evaluate(CURSOR_AT)[1].startswith("Alpha"))
+        self.page.keyboard.press("k")
+        self.assertTrue(inner.evaluate(CURSOR_AT)[1].startswith("First"))
+        self.assertIn("#/r/", self.page.url)
+
+    def test_j_and_k_move_the_cursor_on_a_page_opened_at_its_route(self):
+        self.open_app()
+        self.assert_j_and_k_move(self.opened())
+
+    def test_j_and_k_move_the_cursor_on_a_page_opened_from_the_list_with_the_keyboard(self):
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main a[href^='#/r/']").first.wait_for()
+        self.page.keyboard.press("j")
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_url(re.compile(r".*#/r/documents%2Fpage\.html$"))
+        self.assert_j_and_k_move(self.opened())
+
+    def test_j_and_k_move_the_cursor_on_a_page_opened_from_the_list_with_a_click(self):
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main a[href^='#/r/']").first.click()
+        self.page.wait_for_url(re.compile(r".*#/r/documents%2Fpage\.html$"))
+        self.assert_j_and_k_move(self.opened())
+
+    def test_slash_opens_the_page_search(self):
+        self.open_app()
+        inner = self.opened()
+        self.page.keyboard.press("/")
+        self.page.keyboard.type("omega")
+        self.assertEqual(inner.evaluate("document.activeElement.value"), "omega", "the page's search box has the letters")
+
+    def test_a_key_the_page_does_not_use_leaves_the_focus_in_the_app(self):
+        self.open_app()
+        inner = self.opened()
+        inner.evaluate("bn.review.vim(false)")
+        self.page.keyboard.press("j")
+        self.assertEqual(self.page.evaluate(self.APP_FOCUS), "BODY")
+        self.assertFalse(inner.evaluate("document.hasFocus()"))
+
+
 if __name__ == "__main__":
     unittest.main()

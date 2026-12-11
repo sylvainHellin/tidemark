@@ -551,6 +551,34 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  // Any other bare key (a character or Enter) in the app with nothing focused or open, as when a page has just opened
+  // and the app's window still has the focus: the page gets the key (j and k move its cursor, / searches) and, when it
+  // used it, takes the focus, so the next keys go to it; a key the page does not use leaves the focus in the app
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === ' ' || (e.key.length !== 1 && e.key !== 'Enter') || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.defaultPrevented || e.target !== document.body) return
+      if (document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"],[data-slot="popover-content"]')) return
+      let w: (Window & { KeyboardEvent: typeof KeyboardEvent }) | null | undefined
+      try {
+        w = frameRef.current?.contentWindow as typeof w
+        if (!pageBn(w)) return
+      } catch {
+        return /* another origin */
+      }
+      const d = w!.document
+      const k = new w!.KeyboardEvent('keydown', {
+        key: e.key, code: e.code, shiftKey: e.shiftKey, repeat: e.repeat, location: e.location, bubbles: true, cancelable: true,
+      })
+      ;(d.activeElement || d.body).dispatchEvent(k)
+      if (!k.defaultPrevented) return
+      e.preventDefault()
+      w!.focus()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
   const onScale = useCallback(
     (f: number) => {
       const d = doc()
