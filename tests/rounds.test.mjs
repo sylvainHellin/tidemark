@@ -15,16 +15,23 @@ function node(tag, attrs = {}) {
     setAttribute(k, v) { this[k] = v } }
 }
 
-function browser({ rounds = [], menu = true } = {}) {
+function moreMenu() {
   const sep = node('div', { className: 'bn-menu-sep' })
   const send = node('button', { id: 'bn-send', className: 'bn-mi' })
   const m = node('div', { id: 'bn-menu' })
   m.children.push(send, sep)
   m.querySelector = (sel) => (sel === '.bn-menu-sep' ? sep : null)
-  m.insertBefore = (el, before) => { m.children.splice(m.children.indexOf(before), 0, el) }
+  m.insertBefore = (el, before) => { el.isConnected = true; m.children.splice(m.children.indexOf(before), 0, el) }
+  return m
+}
+
+function browser({ rounds = [], menu = true } = {}) {
+  let m = moreMenu()
   const calls = []
   const docListeners = {}
+  const winListeners = {}
   const win = {
+    addEventListener: (t, f) => ((winListeners[t] = winListeners[t] || []).push(f)),
     document: {
       readyState: 'complete',
       documentElement: {},
@@ -38,7 +45,14 @@ function browser({ rounds = [], menu = true } = {}) {
   win.window = win
   vm.createContext(win)
   vm.runInContext(SRC, win)
-  return { win, menu: m, calls }
+  /* bn.liveUpdate: report.js builds a new More menu, the old one leaves the page, and it fires tidemark:live-update */
+  const liveUpdate = () => {
+    m.children.forEach((c) => { c.isConnected = false })
+    m = moreMenu()
+    ;(winListeners['tidemark:live-update'] || []).forEach((f) => f())
+    return m
+  }
+  return { win, menu: m, calls, liveUpdate, docListeners }
 }
 
 const settle = () => new Promise((r) => setImmediate(r))
@@ -62,6 +76,20 @@ test('the item shows once the page has a round', async () => {
   b.win.Rounds.page({ api: '/api/', page: PAGE })
   await settle()
   assert.equal(b.menu.children[1].hidden, false)
+})
+
+test('a live update puts the item into the new More menu, once', async () => {
+  const b = browser({ rounds: [R(1, 1765000000, ['send-0001'])] })
+  b.win.Rounds.page({ api: '/api/', page: PAGE })
+  await settle()
+  const fresh = b.liveUpdate()
+  await settle()
+  assert.deepEqual(fresh.children.map((c) => c.id || c.className), ['bn-send', 'bn-rounds', 'bn-menu-sep'])
+  assert.equal(fresh.children[1].hidden, false)
+  const again = b.liveUpdate()
+  await settle()
+  assert.deepEqual(again.children.map((c) => c.id || c.className), ['bn-send', 'bn-rounds', 'bn-menu-sep'])
+  assert.equal(b.docListeners.click.length, 1, 'one listener on More for the page\'s life')
 })
 
 test('no boot, no item', async () => {

@@ -628,9 +628,10 @@
      the page again and gives back what the reader had: the folds, open details, the panel, the search and its filter,
      the outline, a comment box being typed (on its text, else with a note that the text is gone), the focus and caret,
      and last the scroll position, kept on the blocks that were in view. Answers and notes come back from storage.
-     It waits while the reader is in the middle of something (a dialog, the palette, the figure viewer, a menu, a
-     leader key, an input method composing, a mouse button held, the element picker, a text selection), runs one
-     update at a time and resolves once the new version shows. */
+     Highlight mode stays on. It waits while the reader is in the middle of something (a dialog, the palette, the
+     figure viewer, a menu, a leader key, an input method composing, a mouse button held or a highlight drag, the
+     element picker, a text selection, an image uploading into a box), runs one update at a time and resolves once
+     the new version shows; scripts that add to the page (rounds.js) hear tidemark:live-update on window. */
   var liveQ = Promise.resolve();
   function liveUpdate(html) {
     var p = liveQ.then(function () { return whenIdle(); }).then(function () { swapIn(String(html)); });
@@ -641,6 +642,8 @@
     var lb = $('bn-lightbox'), sel = window.getSelection();
     return !!(modal || pal || lead || composing || pressed || (lb && !lb.hidden) ||
       (window.bn && bn.review && bn.review.picking && bn.review.picking()) ||
+      document.body.classList.contains('bn-hl-drag') || /* a touch or pen highlight drag, which sends no mouse events */
+      document.querySelector('dialog[open], textarea[aria-busy="true"]') || /* another script's dialog (Earlier rounds), an image uploading */
       [].some.call(document.querySelectorAll('[role=menu]'), function (m) { return m.getClientRects().length > 0; }) ||
       (sel && !sel.isCollapsed && sel.rangeCount && live && live.main.contains(sel.getRangeAt(0).commonAncestorContainer)));
   }
@@ -5486,12 +5489,14 @@
     return {
       capture: function () {
         var ta = pop && popFor && pop.querySelector('textarea');
-        return { drawer: drawer.classList.contains('open'), pop: ta ? { id: popFor.id, ctx: popFor.ctx, value: ta.value } : null };
+        return { drawer: drawer.classList.contains('open'), hl: highlighting,
+                 pop: ta ? { id: popFor.id, ctx: popFor.ctx, value: ta.value } : null };
       },
       /* The box opens again on the same text or element; when that is gone from the page the draft stays in a box
          under the bar, saved as a comment whose anchor is not found, and the reader is told. */
       restore: function (s) {
         if (s.drawer) openDrawer(true);
+        if (s.hl) setHighlight(true);
         var d = s.pop, c = d && d.id ? byId(d.id) : null, data = c || (d && d.ctx), ctx = d && d.ctx, rect = null;
         if (!data) return;
         if (data.kind === 'el') {

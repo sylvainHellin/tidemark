@@ -13,11 +13,12 @@
      (From and to selects, Compare) and finds words in every round (its search box lists the rounds that hold them).
      The item waits for report.js to build #bn-menu, goes right after Restore (which follows Clear all wherever the
      bar settings put it)
-     and is hidden while the page has no round; opening the More menu asks again. */
+     and is hidden while the page has no round; opening the More menu asks again. A live update of the page
+     (tidemark:live-update) builds a new More menu and drops the dialog: the item goes into the new menu. */
 (function () {
   'use strict';
   if (window.Rounds) return;
-  var boot = null, item = null, box = null;
+  var boot = null, item = null, box = null, hooked = false;
   var ICON = '<svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>';
 
   function pad(x) { return (x < 10 ? '0' : '') + x; }
@@ -187,20 +188,27 @@
     /* right after Restore cleared round, which follows Clear all wherever the bar settings put it */
     var restore = document.getElementById('bn-restore');
     menu.insertBefore(item, restore ? restore.nextSibling : menu.querySelector('.bn-menu-sep'));
-    document.addEventListener('click', function (e) {
-      if (e.target && e.target.closest && e.target.closest('#bn-more')) refresh();
-    }, true);
+    if (!hooked) {
+      hooked = true;
+      document.addEventListener('click', function (e) {
+        if (e.target && e.target.closest && e.target.closest('#bn-more')) refresh();
+      }, true);
+      window.addEventListener('tidemark:live-update', function () {
+        if (box && !box.isConnected) box = null;
+        if (item && !item.isConnected) { item = null; start(); }
+      });
+    }
     refresh();
     return true;
+  }
+  function start() {
+    if (mount()) return;
+    var obs = new MutationObserver(function () { if (mount()) obs.disconnect(); });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
   }
   function page(o) {
     boot = o && typeof o.page === 'string' && o.page ? { api: o.api || '/api/', page: o.page } : null;
     if (!boot) return;
-    var start = function () {
-      if (mount()) return;
-      var obs = new MutationObserver(function () { if (mount()) obs.disconnect(); });
-      obs.observe(document.documentElement, { childList: true, subtree: true });
-    };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
   }

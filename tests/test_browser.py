@@ -4619,6 +4619,108 @@ class LiveMorph(Browser):
         self.page.keyboard.press("Escape")
         self.shows("Waited edit.")
 
+    def not_yet(self, text: str) -> None:
+        self.page.wait_for_timeout(1500)
+        self.assertFalse(text in self.page.inner_text("main"), "the update waits")
+
+    def test_highlight_mode_stays_on(self):
+        self.serve(live_body())
+        self.page.click("#bn-hl")
+        self.edit(("Section 1 paragraph 2.", "Highlight edit."))
+        self.shows("Highlight edit.")
+        got = self.page.evaluate("""() => ({ pressed: document.getElementById('bn-hl').getAttribute('aria-pressed'),
+          body: document.body.classList.contains('bn-highlighting') })""")
+        self.assertEqual(got, {"pressed": "true", "body": True})
+        # still a working mode of the new build: one click turns it off
+        self.page.click("#bn-hl")
+        self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "false")
+        self.assertFalse(self.page.evaluate("document.body.classList.contains('bn-highlighting')"))
+
+    def test_an_update_waits_for_a_pen_highlight_drag(self):
+        self.serve(live_body())
+        self.page.click("#bn-hl")
+        # a pen down on a paragraph: highlight mode holds back its mouse events, so only the drag says it is busy
+        self.page.evaluate("""() => { const p = document.getElementById('s1p1'), b = p.getBoundingClientRect();
+          window.__at = [b.left + 20, b.top + 8];
+          p.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'pen', pointerId: 9, isPrimary: true, button: 0,
+            buttons: 1, clientX: __at[0], clientY: __at[1], bubbles: true, cancelable: true })); }""")
+        self.edit(("Section 1 paragraph 3.", "Pen edit."))
+        self.not_yet("Pen edit.")
+        self.page.evaluate("""() => document.getElementById('s1p1').dispatchEvent(new PointerEvent('pointerup', {
+          pointerType: 'pen', pointerId: 9, isPrimary: true, button: 0, buttons: 0, clientX: __at[0], clientY: __at[1],
+          bubbles: true, cancelable: true }))""")
+        self.shows("Pen edit.")
+
+    def test_an_update_waits_for_an_image_uploading_into_an_answer(self):
+        self.serve(live_body())
+        self.page.evaluate(HOLD)
+        box = self.page.locator(".question[data-id='why'] textarea").first
+        box.click()
+        box.type("See:")
+        self.page.evaluate(CLIP, [".question[data-id='why'] textarea", "paste", "one"])
+        self.edit(("Section 1 paragraph 2.", "Upload edit."))
+        self.not_yet("Upload edit.")
+        self.page.evaluate("release()")
+        self.shows("Upload edit.")
+        (shot,) = (self.docs / "page.assets").iterdir()
+        got = self.page.evaluate("""() => ({ value: document.querySelector(".question[data-id='why'] textarea").value,
+          answer: JSON.stringify(bn.review.answers().why) })""")
+        self.assertIn(f"![image]({shot})", got["value"], "the image landed in the answer")
+        self.assertIn("See:", got["value"])
+        self.assertIn(str(shot), got["answer"], "and is saved with it")
+
+    def test_the_earlier_rounds_item_stays_and_its_dialog_holds_the_update(self):
+        self.serve(live_body(), head='<meta name="tidemark-session" content="aaaaaaaa-0000-4000-8000-000000000001">')
+        self.page.wait_for_selector("#bn-menu #bn-rounds", state="attached")
+        self.edit(("Section 1 paragraph 2.", "Rounds edit one."))
+        self.shows("Rounds edit one.")
+        self.assertEqual(self.page.locator("#bn-menu #bn-rounds").count(), 1, "the item is in the new More menu")
+        self.assertEqual(self.page.locator("#bn-rounds").count(), 1)
+        # its dialog (a native one, opened even with no round yet) holds the next update back, and opens again after it
+        self.page.evaluate("document.getElementById('bn-rounds').click()")
+        self.page.wait_for_selector("dialog.tm-rounds[open]")
+        self.edit(("Rounds edit one.", "Rounds edit two."))
+        self.not_yet("Rounds edit two.")
+        self.page.keyboard.press("Escape")
+        self.shows("Rounds edit two.")
+        self.page.evaluate("document.getElementById('bn-rounds').click()")
+        self.page.wait_for_selector("dialog.tm-rounds[open]")
+
+    def test_the_customized_bar_stays(self):
+        self.serve(live_body())
+        self.page.evaluate("bn.bar.open()")
+        self.page.get_by_role("checkbox", name="General notes on the bar").check()
+        self.page.get_by_role("checkbox", name="Search on the bar").uncheck()
+        self.page.get_by_role("button", name="Done").click()
+        before = self.page.evaluate("bn.bar.state()")
+        self.assertIn("notes", before["bar"])
+        self.assertNotIn("search", before["bar"])
+        self.edit(("Section 1 paragraph 2.", "Bar edit."))
+        self.shows("Bar edit.")
+        self.page.wait_for_timeout(200)  # the bar's layout runs on the next frame
+        after = self.page.evaluate("bn.bar.state()")
+        self.assertIn("notes", after["bar"])
+        self.assertNotIn("search", after["bar"])
+        # the same order; Changes may join it, as the edit gives the change marks something to show
+        self.assertEqual([i for i in after["order"] if i in before["order"]], before["order"])
+        self.assertTrue(self.page.is_visible("#bn-acts [data-bar-item='notes']"))
+        self.assertFalse(self.page.is_visible("#bn-acts [data-bar-item='search']"))
+        self.assertEqual(self.page.locator("#bn-acts").count(), 1)
+
+    def test_an_open_notes_dialog_holds_the_update_and_the_typed_note_stays(self):
+        self.serve(live_body())
+        self.page.evaluate("bn.review.vim(false)")
+        self.page.click("#bn-comments")
+        self.page.locator(".anno-head").get_by_role("button", name="General notes").click()
+        self.page.keyboard.type("A note on the whole page")
+        self.edit(("Section 1 paragraph 2.", "Notes edit."))
+        self.not_yet("Notes edit.")
+        self.assertEqual(self.page.input_value("#bn-notes"), "A note on the whole page")
+        self.page.keyboard.press("Escape")
+        self.shows("Notes edit.")
+        self.assertEqual(self.page.evaluate("bn.review.notes()"), "A note on the whole page")
+        self.assertEqual(self.page.input_value("#bn-notes"), "A note on the whole page")
+
 
 class AppLiveUpdate(InApp):
     """In the app, a live update of the page puts the app's buttons into the page's new bar."""
