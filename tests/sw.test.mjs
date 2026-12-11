@@ -157,12 +157,12 @@ function worker(files) {
   const posted = []
   const listeners = {}
   const fetched = [] // [path, If-None-Match] of every request that reached the server
-  const res = (body, { status = 200, etag = null, type = 'text/html' } = {}) => ({
+  const res = (body, { status = 200, etag = null, type = 'text/html', date = null } = {}) => ({
     status, type: 'basic', redirected: false, body,
     headers: {
-      get: (h) => ({ etag, 'content-type': type, 'content-length': status === 200 ? String(body.length) : null })[h.toLowerCase()] ?? null,
+      get: (h) => ({ etag, date, 'content-type': type, 'content-length': status === 200 ? String(body.length) : null })[h.toLowerCase()] ?? null,
     },
-    clone: () => res(body, { status, etag, type }),
+    clone: () => res(body, { status, etag, type, date }),
     text: async () => body,
   })
   class Response {
@@ -224,7 +224,7 @@ function worker(files) {
     posted,
     fetched,
     files,
-    put: (name, key, body, etag, type) => cache(name).put(key, res(body, { etag, type: type || typeOf(new URL(key).pathname.slice(1)) })),
+    put: (name, key, body, etag, type, date) => cache(name).put(key, res(body, { etag, date, type: type || typeOf(new URL(key).pathname.slice(1)) })),
     text: async (name, key) => (await cache(name).match(key))?.body,
     keys: async (name) => (await cache(name).keys()).map((k) => k.url),
     // a message from the app, answered on its port
@@ -595,14 +595,32 @@ test('offline, a permanent link to a saved tutor lesson redirects to it by its s
   assert.equal(r.headers.get('Location'), SCOPE + '#/r/lessons%2F2026-01-02_x%2F')
 })
 
-test('offline, a permanent link with no saved page, or with several sharing the id, shows the offline page', async () => {
+test('offline, a permanent link with no saved page, or the template placeholder id, shows the offline page', async () => {
   const w = worker({})
-  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/one.html', docPage('shared'), '"1"')
-  await w.put(SW.CACHES.pages, SCOPE + 'documents/b/two.html', docPage('shared'), '"2"')
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/draft.html', docPage('report-slug'), '"d"')
   w.down = true
-  for (const p of ['p/shared', 'p/unknown']) {
+  for (const p of ['p/unknown', 'p/report-slug']) {
     const r = await offlineAt(w, p)
     assert.equal(r.status, 503, p)
     assert.match(await r.text(), /Offline/, p)
   }
+})
+
+test('offline, a permanent link whose id two saved addresses share (a page moved) opens the newer copy', async () => {
+  const w = worker({})
+  // saved under its new address first and its old one last, so the order of saving does not decide
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/b/moved.html', docPage('moved', 'New.'), '"n"', undefined, 'Tue, 08 Dec 2026 10:00:00 GMT')
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/moved.html', docPage('moved', 'Old.'), '"o"', undefined, 'Mon, 07 Dec 2026 10:00:00 GMT')
+  w.down = true
+  const r = await offlineAt(w, 'p/moved')
+  assert.equal(r.status, 302)
+  assert.equal(r.headers.get('Location'), SCOPE + '#/r/documents%2Fb%2Fmoved.html')
+})
+
+test('offline, two saved copies of one id with no date to tell them apart show the offline page', async () => {
+  const w = worker({})
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/one.html', docPage('shared'), '"1"')
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/b/two.html', docPage('shared'), '"2"')
+  w.down = true
+  assert.equal((await offlineAt(w, 'p/shared')).status, 503)
 })

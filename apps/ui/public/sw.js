@@ -11,9 +11,10 @@
                                     ({type: 'tidemark:updated', url, shell}), which offers a reload
      a reload of any of these       network first, the cached copy when offline
      p/<id> (a permanent link)      the server's redirect; offline, a redirect of the worker's own to the app's reader
-                                    (#/r/<url>) on the saved page whose data-doc-id is id, or the saved tutor lesson
-                                    lessons/<id>/ (permalinkTarget), and with a query string to the page itself, as
-                                    the server does (permalinkLanding)
+                                    (#/r/<url>) on the saved page whose data-doc-id is id (the newest copy of a page
+                                    saved under two addresses), or the saved tutor lesson lessons/<id>/
+                                    (permalinkTarget), and with a query string to the page itself, as the server does
+                                    (permalinkLanding)
      api/items, api/projects, api/theme.css
                                     network first, the cached copy when offline, so the list shows on a train
      the rest of api/*, other methods, Range requests, media, other origins, a page's live reload fetch
@@ -310,20 +311,33 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     }
 
     /* Offline, the page a permanent link (s.id) leads to among the saved pages: the one whose data-doc-id is the id,
-       or the tutor lesson whose slug it is, with the link's query; null when none or several are saved (the server
-       would answer 404 or 409). */
+       or the tutor lesson whose slug it is, with the link's query. A page that moved may be saved under its old and
+       new address: the copy the server sent last (its Date header) wins. null when none is saved, when the copies'
+       dates cannot tell them apart, and for the template's placeholder id report-slug, which the server refuses. */
     function permalinkTarget(s) {
+      if (s.id === 'report-slug') return Promise.resolve(null)
       var lesson = new URL('lessons/' + s.id + '/', scope).href
       return Promise.all([caches.open(SW.CACHES.pages), cachedPages()]).then(function (got) {
         return Promise.all(got[1].map(function (k) {
-          if (k === lesson) return k
-          return got[0].match(k).then(function (r) { return r ? r.text() : '' }).then(function (t) { return SW.docIdOf(t) === s.id ? k : null })
+          return got[0].match(k).then(function (r) {
+            var at = r && Date.parse(r.headers.get('Date') || '') || 0
+            if (k === lesson) return { k: k, at: at }
+            return (r ? r.text() : Promise.resolve('')).then(function (t) { return SW.docIdOf(t) === s.id ? { k: k, at: at } : null })
+          })
         }))
       }).then(function (found) {
-        var pages = new Set()
-        found.forEach(function (k) { if (k) pages.add(k.split('?')[0]) })
-        if (pages.size !== 1) return null
-        var to = new URL(pages.values().next().value)
+        var pages = new Map() // address -> its newest saved copy's date
+        found.forEach(function (f) {
+          if (!f) return
+          var page = f.k.split('?')[0]
+          pages.set(page, Math.max(pages.get(page) || 0, f.at))
+        })
+        var best = null, tie = false
+        pages.forEach(function (at, page) {
+          if (!best || at > best.at) { best = { page: page, at: at }; tie = false } else if (at === best.at) tie = true
+        })
+        if (!best || tie) return null
+        var to = new URL(best.page)
         to.search = new URL(s.key).search
         return to.href
       })
