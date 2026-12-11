@@ -963,6 +963,34 @@ class ServerRoutes(unittest.TestCase):
         rid = items["/documents/area/ided.html"]["id"]
         self.assertEqual(self.patch(rid, {"tags": ["x"]})[1]["status"], "open")
 
+    def test_an_export_marks_the_page_sent_until_the_page_changes(self):
+        self.write_page("area/exported.html", REVIEW_PAGE.format(id="exported"))
+        page = self.home / "docs" / "area" / "exported.html"
+        old = time.time() - 3600
+        os.utime(page, (old, old))  # written an hour ago, exported now
+        rid = self.items()["/documents/area/exported.html"]["id"]
+        self.assertEqual(self.patch(rid, {"status": "done"})[0], 200)
+        before = time.time()
+        status, r = self.post(f"/api/items/{rid}/sent", {})
+        self.assertEqual((status, r["status"], r["url"]), (200, "sent", "/documents/area/exported.html"), r)
+        self.assertGreaterEqual(r["sent_at"], before)
+        self.assertEqual(self.items()["/documents/area/exported.html"]["status"], "sent")
+        self.assertEqual(self.stored()["exported"]["status"], "sent")
+        page.write_text(REVIEW_PAGE.format(id="exported").replace("Text.", "Revised."))  # the agent answers
+        self.assertEqual(self.items()["/documents/area/exported.html"]["status"], "open")
+
+    def test_marking_sent_refuses_an_unknown_shared_or_foreign_page(self):
+        self.write_page("area/twin-a.html", REVIEW_PAGE.format(id="twin"))
+        self.write_page("area/reports/twin-b.html", REVIEW_PAGE.format(id="twin"))
+        self.write_page("area/mine.html", REVIEW_PAGE.format(id="mine"))
+        items = self.items()
+        self.assertEqual(self.post("/api/items/nosuchpage/sent", {})[0], 404)
+        self.assertEqual(self.post(f"/api/items/{items['/documents/area/twin-a.html']['id']}/sent", {})[0], 409)
+        rid = items["/documents/area/mine.html"]["id"]
+        self.assertEqual(self.post(f"/api/items/{rid}/sent", {}, {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.items()["/documents/area/mine.html"]["status"], "open")
+        self.assertNotIn("twin", self.stored() if (self.cfg.lessons_dir / "_data" / "items.json").exists() else {})
+
     def test_lesson_tag_toggles_the_marker(self):
         page = self.home / "docs" / "area" / "plain.html"
         mtime = page.stat().st_mtime_ns

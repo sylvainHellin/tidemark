@@ -22,6 +22,8 @@
                                  lesson tag of a page under a root adds or removes the lesson marker in its file
   PATCH /api/items               {"ids": [...], "status": open|done|archived}: one status for several pages, all or
                                  none (404 for an unknown id, 409 for a shared data-doc-id), in one write
+  POST /api/items/<id>/sent      the page's export was copied or downloaded: status sent from now, open again once
+                                 the file changes (agent-send.js, after Export, Download or No's copy); the item
   GET  /index.json               the indexed pages without the lesson marker, newest first, for scripts
   GET  /api/pages/status?url=u   {"sha256" of the page file, "shared": other pages with its data-doc-id}: what
                                  `tidemark open` waits for before it opens the server's copy
@@ -785,6 +787,20 @@ class Handler(BaseHTTPRequestHandler):
         p = unquote(urlsplit(self.path).path)
         if p == "/api/send" or p.startswith("/api/agents/"):
             return self._agents_post(p)
+        if p.startswith("/api/items/") and p.endswith("/sent"):
+            if not self._same_origin():
+                return self._json({"error": "cross-origin request refused"}, HTTPStatus.FORBIDDEN)
+            rid = p[len("/api/items/"):-len("/sent")].strip("/")
+            try:
+                if not rid or "/" in rid:
+                    raise KeyError(rid)
+                return self._json(library.mark_exported(rid))
+            except KeyError:
+                return self._json({"error": f"no such page: {rid}"}, HTTPStatus.NOT_FOUND)
+            except library.SharedKey as e:
+                return self._json({"error": str(e)}, HTTPStatus.CONFLICT)
+            except OSError as e:
+                return self._json({"error": f"could not store the status: {e.strerror or e}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
         if p == "/api/assets":
             return self._paste(parse_qs(urlsplit(self.path).query).get("page", [""])[0])
         if p.startswith("/api/lessons/") and p.endswith("/feedback"):

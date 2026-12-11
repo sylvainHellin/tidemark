@@ -23,7 +23,8 @@ slug as its data-doc-id, is a page of its own): {status, tags, projects, topic, 
 lesson?}. A page that keeps its data-doc-id keeps its status and tags through a move. Statuses are open (the
 default), sent, done and archived; a sent page whose file changed after sent_at is listed as open again.
 
-items.json is written only by a PATCH, by mark_sent, with the fields they set, and once by migrate_items(). A field
+items.json is written only by a PATCH, by mark_sent (Send to agent, or the page's export: mark_exported), with the
+fields they set, and once by migrate_items(). A field
 a tutor lesson's entry lacks comes from its lesson.json, read on every listing and never written, whose status
 open|done|archived (learning and understood still read as open and done) the tutor skill sets. A page under a root
 has only its entry: the older _data/pages.json (URL-keyed, so its fields were lost on a move and inherited by a new
@@ -63,7 +64,7 @@ DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})")
 PAGES_META = DATA / "pages.json"  # the older store of the marked pages, URL-keyed: read only by migrate_items()
 ITEMS = DATA / "items.json"
 STATUSES = ("open", "sent", "done", "archived")
-SETTABLE = ("open", "done", "archived")  # sent is set by Send to agent (mark_sent), never by PATCH
+SETTABLE = ("open", "done", "archived")  # sent is set by a send or an export (mark_sent), never by PATCH
 OLD_STATUS = {"learning": "open", "understood": "done", "archived": "archived"}
 EDITABLE = {"title", "topic", "summary", "projects", "tags", "status"}
 LESSON_TAG = "lesson"
@@ -467,10 +468,12 @@ def _display(path: Path) -> str:
         return path.as_posix()
 
 
-def _item(base: dict, entry: dict, lesson: bool, known: set[str], folder: str | None = None) -> dict:
+def _item(base: dict, entry: dict, lesson: bool, known: set[str], folder: str | None = None,
+          file: Path | None = None) -> dict:
     """One row of the list: the page's own fields under its entry (its items.json entry, _tutor_entry). Its projects are
     the entry's when set, else the project whose folders hold the page. A sent page whose file is newer than its
-    sent_at is listed as open."""
+    sent_at is listed as open; its `file` is read again for that, since the index rescans only every few minutes
+    and the agent's answer should reopen the page at once."""
     tags = [t for t in norm_tags(entry.get("tags") or []) if t != LESSON_TAG] + ([LESSON_TAG] if lesson else [])
     if "projects" in entry:
         projects = [str(p) for p in entry.get("projects") or []]
@@ -489,7 +492,12 @@ def _item(base: dict, entry: dict, lesson: bool, known: set[str], folder: str | 
     }
     if item["status"] == "sent":
         sent_at = float(entry.get("sent_at") or 0)
-        if base["mtime"] > sent_at:
+        if file is not None:
+            try:
+                item["mtime"] = max(item["mtime"], file.stat().st_mtime)
+            except OSError:
+                pass
+        if item["mtime"] > sent_at:
             item["status"] = "open"
         else:
             item["sent_at"] = sent_at
@@ -521,7 +529,7 @@ def _tutor_bases() -> list[tuple[dict, dict]]:
     return out
 
 
-def _page_bases() -> list[dict]:
+def _page_bases() -> list[tuple[dict, str | None, Path]]:
     out = []
     for e in _pages.all_entries() if _pages is not None else []:
         base = {k: e[k] for k in ("key", "url", "title", "path", "mtime", "root", "area", "slug", "doc_id", "sessions")}
@@ -529,7 +537,7 @@ def _page_bases() -> list[dict]:
                     shared=[u for u in _pages.urls_of(e["key"]) if u != e["url"]])
         if e["slug"]:
             base["counts"] = _count(Path(e["file"]))
-        out.append((base, folder_project(Path(e["file"]))))
+        out.append((base, folder_project(Path(e["file"])), Path(e["file"])))
     return out
 
 
@@ -538,7 +546,8 @@ def list_items() -> list[dict]:
     known = project_ids()
     with _lock:
         items = _items()
-        out = [_item(b, items.get(b["key"]) or {}, b["slug"] is not None, known, folder) for b, folder in _page_bases()]
+        out = [_item(b, items.get(b["key"]) or {}, b["slug"] is not None, known, folder, file)
+               for b, folder, file in _page_bases()]
         for base, meta in _tutor_bases():
             entry = _tutor_entry(base["slug"], items, meta, _lesson_mtime(base["slug"]))
             out.append(_item(base, entry, True, known))
@@ -559,7 +568,7 @@ def _check(patch: dict) -> dict:
     out = dict(patch)
     if "status" in out:
         if out["status"] == "sent":
-            raise MetaError("sent is set by Send to agent, not by hand")
+            raise MetaError("sent is set by Send to agent or an export, not by hand")
         if out["status"] not in SETTABLE:
             raise MetaError(f"status must be one of {', '.join(SETTABLE)}")
     if "projects" in out:
@@ -599,6 +608,18 @@ def update_item(rid: str, patch: dict) -> dict:
         items = _items()
         _store(items, item, patch, time.time())
         _write_json(ITEMS, items)
+    return get_item(rid)
+
+
+def mark_exported(rid: str) -> dict:
+    """POST /api/items/<id>/sent: the reader copied or downloaded the page's export (to paste it into a session), so
+    the page is sent from now, open again once its file changes. KeyError: no such page; SharedKey: shared id."""
+    item = get_item(rid)
+    if item is None:
+        raise KeyError(rid)
+    if item["shared"]:
+        raise _shared(item)
+    mark_sent(item["key"])
     return get_item(rid)
 
 
