@@ -5781,6 +5781,43 @@ class AppOpenScrollKeys(InApp):
         self.assertEqual(self.settled_scroll(inner), 0)
         self.assertFalse(inner.evaluate("document.hasFocus()"))
 
+    def assert_scroll_keys_left_alone(self, inner, what):
+        """With the app's window given the focus back, ArrowDown and Page Down neither scroll the page nor give it the focus."""
+        self.page.evaluate("() => { document.querySelector('iframe').blur(); window.focus() }")
+        self.assertEqual(self.page.evaluate(self.APP_FOCUS), "BODY", "the app's window has the keys")
+        self.assertFalse(inner.evaluate("document.hasFocus()"))
+        self.assertTrue(inner.evaluate("document.activeElement === document.body"), "no text box has the page's focus")
+        for key in ("ArrowDown", "PageDown"):
+            self.page.keyboard.press(key)
+            self.assertEqual(self.settled_scroll(inner), 0, f"{key} leaves the page where it is while {what}")
+            self.assertFalse(inner.evaluate("document.hasFocus()"), f"{key} leaves the focus in the app while {what}")
+
+    def test_a_scroll_key_that_puts_the_page_in_a_text_box_does_not_also_scroll_it(self):
+        """A page's text box loses the focus when the app's window takes it (Chromium and WebKit alike), so a page text box
+        has the page's focus only once the page itself puts it there, here in answer to the key the app hands it."""
+        for key in ("ArrowDown", "PageDown"):
+            inner = self.open_long()
+            inner.evaluate("""() => { const t = document.createElement('textarea'); t.id = 'page-box';
+              document.querySelector('main h1').after(t);
+              addEventListener('keydown', e => { if (/^(ArrowDown|PageDown)$/.test(e.key)) t.focus({ preventScroll: true }) }) }""")
+            self.page.keyboard.press(key)
+            self.assertEqual(inner.evaluate("document.activeElement.id"), "page-box", f"{key} puts the page in its text box")
+            self.assertEqual(self.settled_scroll(inner), 0, f"and the app does not also scroll the page with {key}")
+
+    def test_scroll_keys_leave_a_page_dialog_alone(self):
+        inner = self.open_long()
+        inner.evaluate("bn.review.openNotes()")
+        self.assert_scroll_keys_left_alone(inner, "the page's General notes dialog is open")
+        self.assertTrue(inner.is_visible("[role=dialog] .bn-dialog-t"), "the dialog stays open")
+
+    def test_scroll_keys_leave_the_page_figure_viewer_alone(self):
+        inner = self.open_long()
+        inner.evaluate(f"""() => {{ document.querySelector('main h1').insertAdjacentHTML('afterend',
+          `<figure class="fig"><img src='{FIG}' alt=""><figcaption>Figure.</figcaption></figure>`);
+          document.querySelector('figure.fig img').click() }}""")
+        inner.wait_for_selector("#bn-lightbox .lb-media")
+        self.assert_scroll_keys_left_alone(inner, "the page's figure viewer is open")
+        self.assertTrue(inner.is_visible("#bn-lightbox"), "the figure viewer stays open")
 
 if __name__ == "__main__":
     unittest.main()
