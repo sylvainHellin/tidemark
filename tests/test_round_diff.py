@@ -200,6 +200,23 @@ class RoundDiff(unittest.TestCase):
         self.assertEqual(posts, [], "no write request")
         self.assertEqual(errors, [])
 
+    def test_compare_view_shows_its_marks_and_offers_no_mark_as_read_anywhere_in_a_browser(self):
+        # report.js starts the change marks off on a live page; the compare view exists to show them
+        self.heron_rounds()
+        page = self.browser().new_context(service_workers="block").new_page()
+        page.goto(f"{self.base}{URL}?round=2&compare=1")
+        page.wait_for_selector("mark.bn-ins")
+        self.assertFalse(page.evaluate("document.body.classList.contains('bn-diff-off')"), "the marks are on")
+        self.assertEqual(page.get_attribute("#bn-chg-tog", "aria-pressed"), "true")
+        self.assertTrue(page.locator("del.bn-del").first.is_visible(), "the deleted words show struck through")
+        # Mark as read: not on the bar, not in the More menu, not in the palette
+        page.click("#bn-more")
+        self.assertTrue(page.locator("#bn-menu").is_visible())
+        self.assertEqual(page.locator("[data-menu-item='changes.read']:visible, "
+                                      "[data-bar-item='changes.read']:visible").count(), 0)
+        self.assertFalse(page.evaluate("bn.commands.find(c => c.id === 'changes.read').when()"))
+        self.assertTrue(page.evaluate("bn.commands.find(c => c.id === 'changes.next').when()"))
+
     def test_the_dialog_compares_and_searches_rounds_in_a_browser(self):
         self.heron_rounds()
         page = self.browser().new_context(service_workers="block").new_page()

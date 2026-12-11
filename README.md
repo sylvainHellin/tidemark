@@ -218,7 +218,7 @@ Earlier rounds in the More menu (`template/rounds.js`) lists them once the page 
 
 `<page url>?round=M&compare=N` shows round M with the changes since round N marked as the template marks a revised page: inserted words highlighted and deleted words struck through.
 `<page url>?compare=N` does the same for the live page against round N.
-The server passes round N's page into the view as a JSON block, `#bn-compare-base`, which `template/report.js` takes as its baseline in place of the stored one; the view stores nothing and offers no mark as read.
+The server passes round N's page into the view as a JSON block, `#bn-compare-base`, which `template/report.js` takes as its baseline in place of the stored one; the view stores nothing, starts with its marks on and offers no mark as read.
 The compare view stays inert: its Content-Security-Policy sandbox has no same-origin, runs only the template's `report.js` by a nonce new on each response, and blocks every connection (`connect-src 'none'`), so the page's own scripts never run and nothing is sent or kept.
 The round view links to the changes from the round before and to the changes since that round on the live page.
 The Earlier rounds dialog links to the changes since the latest round, compares any two rounds picked in its From and To lists, and searches the rounds: `GET /api/rounds?page=<page id>&q=<words>` returns the rounds whose page text or export holds every word, newest first, each hit with a snippet.

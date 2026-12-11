@@ -1378,6 +1378,8 @@
       }
     };
     if (cmp) {
+      /* the compare view is there to show the changes: its marks start on, whatever bn-chg-on says */
+      on = true;
       var rd = $('bn-chg-read');
       rd.hidden = true; rd.style.display = 'none';
       tog.title = 'Show or hide the changes ' + SINCE + ' (d)';
