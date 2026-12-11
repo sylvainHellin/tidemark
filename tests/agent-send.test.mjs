@@ -17,7 +17,8 @@ function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = fals
   const listeners = {}
   const calls = []
   const timers = []
-  const answers = { post: [], get: [] } // queued replies: {status, body} or 'offline'
+  // queued replies: {status, body} or 'offline'; sent answers POST /api/items/<page>/sent, the mark an export posts
+  const answers = { post: [], get: [], sent: [] }
   const win = {
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -36,7 +37,7 @@ function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = fals
     fetch: async (url, opts = {}) => {
       const method = opts.method || 'GET'
       calls.push({ url, method, body: opts.body ? JSON.parse(opts.body) : undefined })
-      const a = (method === 'POST' ? answers.post : answers.get).shift()
+      const a = (url.endsWith('/sent') ? answers.sent : method === 'POST' ? answers.post : answers.get).shift()
       if (!a || a === 'offline') throw new TypeError('Failed to fetch')
       return { ok: a.status < 400, status: a.status, json: async () => a.body }
     },
@@ -87,6 +88,8 @@ function browser({ sessions = 'aaaaaaaa-0000-4000-8000-000000000001', ask = fals
 }
 
 const rec = (over) => ({ id: 'x', page: PAGE, state: 'pending', route: 'live', where: 't17', harness: 'herdr', host: 'h', error: null, ...over })
+// the request a copy or download that went out posts, so the list shows the page as Sent (decision log, 2026-12-11)
+const SENT_MARK = { url: `/api/items/${PAGE}/sent`, method: 'POST', body: undefined }
 
 test('no button without the server or without a session to send to', () => {
   const none = browser()
@@ -127,16 +130,18 @@ test('the post carries the page, a send id and the export; a retry after a lost 
   assert.equal(first.body.markdown, '# Comments on Page\n\n## Comment 1\n\nfix it\n')
   assert.equal(first.body.new, undefined)
   assert.equal(v.btn.disabled, false) // offline: the reader can try again
+  assert.deepEqual(b.calls[1], SENT_MARK) // the offline copy went out: it marks the page Sent
   b.answers.post.push({ status: 200, body: rec({ id: first.body.id, state: 'started' }) })
   c.send()
   await b.settle()
-  assert.equal(b.calls[1].body.id, first.body.id)
+  assert.equal(b.calls[2].body.id, first.body.id)
   assert.equal(v.line.textContent, 'Sent')
+  assert.equal(b.calls.length, 3) // a delivered send leaves the mark to the server
   // after a final state a new click is a new send
   b.answers.post.push({ status: 200, body: rec({ state: 'started' }) })
   c.send()
   await b.settle()
-  assert.notEqual(b.calls[2].body.id, first.body.id)
+  assert.notEqual(b.calls[3].body.id, first.body.id)
 })
 
 test('live: queued, polled every 3 s while not final, then sent; the button waits while the post is out or the send is claimed', async () => {
@@ -436,7 +441,7 @@ test('the line says how long a send has waited', () => {
   assert.equal(d(rec({ state: 'started', created: now - 600 }), now).text, 'Sent') // final: no time
 })
 
-test('confirm: the page asks once; No copies the export and says so, without another request', async () => {
+test('confirm: the page asks once; No copies the export and says so, without another send; the copy marks the page Sent', async () => {
   const b = browser({ ask: true })
   b.win.AgentSend.page({ api: '/api/', page: PAGE, new: true })
   const c = b.controller()
@@ -455,7 +460,8 @@ test('confirm: the page asks once; No copies the export and says so, without ano
   assert.equal(b.sentMarks(), 1) // copied: the page records what went out, as Export does
   assert.equal(v.line.textContent, 'Export copied: paste it into your session')
   assert.equal(v.again.hidden, true)
-  assert.equal(b.calls.length, 1) // No posts nothing
+  assert.equal(b.calls.length, 2) // No posts no send, only the mark its copy earned
+  assert.deepEqual(b.calls[1], SENT_MARK)
   assert.equal(b.asks.length, 1)
 })
 
@@ -553,12 +559,14 @@ test('a confirm answer marks nothing; a stored held or none for a retried id rea
     c.send()
     await b.settle()
     assert.equal(b.sentMarks(), 1) // offline: copied as Export does
+    assert.deepEqual(b.calls[1], SENT_MARK, state) // and marked Sent as Export does
     const id = b.calls[0].body.id
     b.answers.post.push({ status: 200, body: rec({ id, state, route: state === 'held' ? 'held' : 'none', where: '', harness: '' }) })
     c.send()
     await b.settle()
-    assert.equal(b.calls[1].body.id, id) // the retry reuses the id
+    assert.equal(b.calls[2].body.id, id) // the retry reuses the id
     assert.equal(b.sentMarks(), 1, state) // the server's answer marks nothing more
+    assert.equal(b.calls.length, 3, state) // nor posts another mark
     assert.equal(b.asks.length, 1, state) // and the page asks
     assert.equal(v.line.textContent, 'No live session holds this page')
   }
@@ -670,6 +678,7 @@ test('after a copy that failed, Copy on the line copies the same export and mark
   assert.equal(v.line.textContent, 'Copy blocked: use Download .md')
   assert.equal(v.copy.hidden, false)
   assert.equal(b.sentMarks(), 0)
+  assert.equal(b.calls.length, 1) // a refused copy posts no mark
   b.edit()
   b.copyMode('defer')
   c.copyAgain() // a click on Copy is user activation
@@ -682,7 +691,8 @@ test('after a copy that failed, Copy on the line copies the same export and mark
   assert.deepEqual(b.marked, [{ round: 0 }]) // the review the failed export carried
   assert.equal(v.line.textContent, 'Export copied: paste it into your session')
   assert.equal(v.copy.hidden, true)
-  assert.equal(b.calls.length, 1) // Copy posts nothing
+  assert.equal(b.calls.length, 2) // Copy posts no send, only the mark its copy earned
+  assert.deepEqual(b.calls[1], SENT_MARK)
 })
 
 test('offline with a blocked clipboard offers Copy; Copy keeps the send id for the retry; a new send hides it', async () => {
@@ -702,11 +712,13 @@ test('offline with a blocked clipboard offers Copy; Copy keeps the send id for t
   assert.equal(v.line.textContent, 'Offline: export copied')
   assert.equal(v.copy.hidden, true)
   assert.equal(b.sentMarks(), 1)
+  assert.equal(b.calls.length, 2) // the blocked offline copy posted no mark, the Copy that went out did
+  assert.deepEqual(b.calls[1], SENT_MARK)
   const id = b.calls[0].body.id
   b.answers.post.push({ status: 200, body: rec({ id }) })
   c.send()
   await b.settle()
-  assert.equal(b.calls[1].body.id, id) // still a retry of the same send
+  assert.equal(b.calls[2].body.id, id) // still a retry of the same send
   b.copyMode('fail')
   b.answers.post.push('offline')
   c.send() // offline again, copy blocked: Copy shows; then a send that reaches the server hides it
