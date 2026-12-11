@@ -4921,15 +4921,15 @@ class AppSelfUpdate(InApp):
     def settled_top(self, still_ms: int = 2000, timeout_ms: int = 15000) -> dict:
         """frame_top once the frame's place has not moved for still_ms: a scroll or a reload of the frame that undoes
         a restore comes some time after it."""
-        last, since, waited = None, 0, 0
-        while waited < timeout_ms:
+        last, since = None, 0
+        deadline = time.monotonic() + timeout_ms / 1000
+        while time.monotonic() < deadline:
             now = self.frame_top()
             since = since + 100 if now == last else 0
             if since >= still_ms:
                 return now
             last = now
             self.page.wait_for_timeout(100)
-            waited += 100
         self.fail(f"the frame's place did not settle within {timeout_ms} ms (last {last})")
 
     def test_the_reload_keeps_the_place_the_reader_had_scrolled_to(self):
