@@ -1,8 +1,8 @@
 /* What reloading the app now would interrupt or lose (app-update.ts), in the app and in each page its frames show.
    A page's report.js says it itself through bn.reloadBlock (a comment being typed, an image uploading, a Send to
    agent under way, what its live reload waits for, a focused text box); for a page whose report.js is older, and for
-   the app, the checks here: an open dialog or menu (with typed text in it: lost), an image uploading, a focused text
-   box, and in the app a press or drag. */
+   the app, the checks here: an open dialog or menu or a page's comment box (with typed text in it: lost), an image
+   uploading, a focused text box, and in the app a press or drag. */
 import type { Block } from './app-update'
 import { worst } from './app-update'
 import { BLOCKING } from './list-keys'
@@ -22,8 +22,11 @@ const shown = (el: Element) => el.getClientRects().length > 0
 const typed = (el: Element) =>
   textEntry(el) && ((el as HTMLInputElement).value ?? el.textContent ?? '').trim() !== ''
 
+/* report.js's comment box is a plain div, so a comment typed in it and not saved counts here too */
+const COMMENT_BOX = '.anno-pop'
+
 function docBlock(doc: Document): Block {
-  const open = [...doc.querySelectorAll(`dialog[open],${BLOCKING}`)].filter(shown)
+  const open = [...doc.querySelectorAll(`dialog[open],${BLOCKING},${COMMENT_BOX}`)].filter(shown)
   if (open.some((d) => [...d.querySelectorAll('input, textarea, [contenteditable]')].some(typed))) return 'lose'
   if (doc.querySelector('textarea[aria-busy="true"]')) return 'lose'
   return open.length || textEntry(doc.activeElement) ? 'busy' : ''

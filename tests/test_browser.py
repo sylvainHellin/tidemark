@@ -4982,6 +4982,31 @@ class AppSelfUpdate(InApp):
         self.assert_new_version(route)
         self.assertEqual(self.frame.locator("main").evaluate("() => bn.review.comments().map(c => c.body)"), ["A thought"])
 
+    def test_a_comment_not_saved_holds_the_reload_with_a_page_script_older_than_reload_block(self):
+        self.installed()
+        route = self.page.evaluate("() => location.hash")
+        self.frame.locator("main").evaluate("() => { delete window.bn.reloadBlock }")  # a report.js from before it
+        p = self.frame.locator("main p")
+        p.click()
+        p.evaluate("p => { const r = document.createRange(); r.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(r) }")
+        self.page.keyboard.press("Control+Shift+M")
+        box = self.frame.locator(".anno-pop textarea")
+        box.wait_for()
+        self.page.keyboard.type("A thought")
+        box.evaluate("t => t.blur()")
+        self.publish()
+        self.page.get_by_text("A new version of the app is ready").wait_for(timeout=10000)
+        self.page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange')) }""")
+        self.page.wait_for_timeout(2000)
+        self.assertTrue(self.page.evaluate("() => !!window.__oldVersion"), "no reload that loses the draft, even hidden")
+        self.assertEqual(box.input_value(), "A thought")
+        with self.page.expect_navigation(timeout=15000):
+            box.focus()
+            self.page.keyboard.press("Control+Enter")
+        self.assert_new_version(route)
+        self.assertEqual(self.frame.locator("main").evaluate("() => bn.review.comments().map(c => c.body)"), ["A thought"])
+
 
 class AppLeader(InApp):
     """In the app, the page's leader keys also reach the app's page-bar commands: Space m sets the status."""
