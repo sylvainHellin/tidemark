@@ -280,6 +280,17 @@ test('a new shell is stored and announced although its icon, manifest and theme 
   assert.deepEqual(w.posted.filter((m) => m.type === 'tidemark:updated').map((m) => [m.url, m.shell]), [[SCOPE, true]])
 })
 
+test('a new shell is announced with its version, the same for the same build and new for the next one', async () => {
+  const w = worker({ '': NEW_SHELL, 'assets/index-NEW.js': 'export {}' })
+  await w.put(SW.CACHES.pages, SCOPE, '<!doctype html>old shell', '"old"')
+  await w.open(SCOPE)
+  const [m] = w.posted.filter((p) => p.type === 'tidemark:updated')
+  assert.equal(m.version, SW.shellVersion(NEW_SHELL))
+  assert.match(m.version, /^[0-9a-z]+$/)
+  assert.notEqual(SW.shellVersion(NEW_SHELL), SW.shellVersion(NEW_SHELL.replace('index-NEW', 'index-NEXT')))
+  assert.notEqual(SW.shellVersion(NEW_SHELL), SW.shellVersion('<!doctype html>old shell'))
+})
+
 test('a new shell whose hashed asset cannot be cached is neither stored nor announced (it would not work offline)', async () => {
   const w = worker({ '': NEW_SHELL, 'favicon.png': 'png', 'icon-180.png': 'png', 'app/manifest.webmanifest': '{}', 'api/theme.css': '' })
   await w.put(SW.CACHES.pages, SCOPE, '<!doctype html>old shell', '"old"')

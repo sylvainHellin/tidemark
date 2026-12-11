@@ -1,11 +1,15 @@
 /* Offline reading: registers the service worker (public/sw.js, served at the app root), tracks whether the app is
    offline (navigator.onLine, or the worker saying a request failed), keeps the set of pages saved on this device,
-   shows the "updated, reload" hint the worker asks for, downloads pages for offline reading (prefetchPages), and
-   has the worker save every Open page unless the reader turned that off (autoSave, auto-save.ts). */
+   shows the "page updated, reload" hint the worker asks for, reloads the app onto a new version of itself once the
+   worker has saved it (app-update.ts, at a moment reload-block.ts says interrupts nothing), downloads pages for
+   offline reading (prefetchPages), and has the worker save every Open page unless the reader turned that off
+   (autoSave, auto-save.ts). */
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { APP_ROOT, rootUrl } from './api'
+import { appUpdater } from './app-update'
 import { AUTO_BUDGET, autoSaver, notSavedCount, readAutoSetting, writeAutoSetting, type AutoReason, type AutoResult } from './auto-save'
+import { reloadBlock, trackPresses } from './reload-block'
 import { askWorker, type Msg } from './worker-ask'
 
 export interface PrefetchResult {
@@ -63,12 +67,36 @@ export async function refreshSaved(): Promise<void> {
 
 /** Download pages (their HTML, the template files and the images they reference) for offline reading,
     adding at most `budget` bytes; files already saved cost nothing. */
+let downloading = 0 // Download for offline runs under way, which the app's reload onto a new version waits for
+
 export async function prefetchPages(urls: string[], { budget = 50e6 }: { budget?: number } = {}): Promise<PrefetchResult> {
-  const r = await ask<PrefetchResult>({ type: 'tidemark:prefetch', urls: urls.map((u) => rootUrl(u.replace(/^\//, ''))), budget }, 300_000)
-  if (r.error) throw new Error(r.error)
-  refreshSaved()
-  return r
+  downloading++
+  try {
+    const r = await ask<PrefetchResult>({ type: 'tidemark:prefetch', urls: urls.map((u) => rootUrl(u.replace(/^\//, ''))), budget }, 300_000)
+    if (r.error) throw new Error(r.error)
+    refreshSaved()
+    return r
+  } finally {
+    downloading--
+  }
 }
+
+const appUpdate = appUpdater({
+  block: () => reloadBlock(downloading ? 'busy' : ''),
+  offline: isOffline,
+  hidden: () => document.visibilityState === 'hidden',
+  reload: () => location.reload(),
+  notify: () =>
+    toast('A new version of the app is ready', { id: 'updated:app', description: 'It loads as soon as nothing is in progress.', duration: 6000 }),
+  storage: (() => {
+    try {
+      return sessionStorage
+    } catch {
+      return null
+    }
+  })(),
+  later: (fn, ms) => setTimeout(fn, ms),
+})
 
 const runAuto = autoSaver({
   enabled: () => autoOn,
@@ -145,6 +173,7 @@ function onMessage(e: MessageEvent) {
   if (d.type === 'tidemark:net') {
     workerOffline = d.online === false
     emit()
+    appUpdate.nudge()
   } else if (d.type === 'tidemark:progress') {
     const total = Number(d.total) || 0
     saving = d.running && total ? { done: Number(d.done) || 0, total } : null
@@ -159,7 +188,7 @@ function onMessage(e: MessageEvent) {
     const url = d.url
     if (d.shell) {
       if (new URL(url).pathname !== location.pathname.replace(/index\.html$/, '')) return
-      toast('A new version of the app is ready', { id: 'updated:app', duration: 20_000, action: { label: 'Reload', onClick: () => location.reload() } })
+      appUpdate.updated(typeof d.version === 'string' && d.version ? d.version : 'unknown') // an older worker sends none
       return
     }
     /* the worker can finish asking the server before the frame has shown the cached copy, so its src counts too */
@@ -184,10 +213,13 @@ export function startOffline(): void {
   const net = () => {
     if (navigator.onLine) workerOffline = false
     emit()
+    appUpdate.nudge()
   }
   window.addEventListener('online', net)
   window.addEventListener('offline', net)
   if (!supported()) return
+  trackPresses()
+  document.addEventListener('visibilitychange', () => appUpdate.nudge())
   const first = !navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('message', onMessage)
   if (first) {

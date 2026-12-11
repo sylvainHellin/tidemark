@@ -627,6 +627,7 @@
     boot(main);
     window.bn = window.bn || {};
     window.bn.liveUpdate = liveUpdate;
+    window.bn.reloadBlock = reloadBlock;
   });
 
   /* ================= Live reload: a new version of the page shown in place =================
@@ -654,6 +655,29 @@
       document.querySelector('dialog[open], textarea[aria-busy="true"]') || /* another script's dialog (Earlier rounds), an image uploading */
       [].some.call(document.querySelectorAll('[role=menu]'), function (m) { return m.getClientRects().length > 0; }) ||
       (sel && !sel.isCollapsed && sel.rangeCount && live && live.main.contains(sel.getRangeAt(0).commonAncestorContainer)));
+  }
+  /* What reloading the whole page would lose or interrupt: the app reloads itself onto a new version of the app only
+     when this says '' and, while the app is hidden, only when it does not say 'lose' (apps/ui/src/lib/app-update.ts).
+     'lose': a comment typed and not saved, an image uploading into a box, a Send to agent under way; 'busy': what
+     bn.liveUpdate waits for, a finger on the screen, the focus in a text box. */
+  var touching = false;
+  ['touchstart', 'touchend', 'touchcancel'].forEach(function (t) {
+    window.addEventListener(t, function (e) { touching = e.touches.length > 0; }, { capture: true, passive: true });
+  });
+  function typingBox(t) {
+    if (!t) return false;
+    if (t.isContentEditable) return true;
+    if (t.tagName === 'TEXTAREA') return !t.readOnly && !t.disabled;
+    return t.tagName === 'INPUT' && /^(text|search|email|url|tel|password|number)$/.test(t.type) && !t.readOnly && !t.disabled;
+  }
+  function reloadBlock() {
+    var c = live && live.review ? live.review.capture() : null, p = c && c.pop;
+    if (p && p.value.trim()) {
+      var had = p.id && window.bn.review ? window.bn.review.comments().filter(function (x) { return x.id === p.id; })[0] : null;
+      if (!had || (had.body || '') !== p.value) return 'lose';
+    }
+    if (document.querySelector('textarea[aria-busy="true"]') || (sendCtl && sendCtl.state().busy)) return 'lose';
+    return busyNow() || touching || typingBox(document.activeElement) ? 'busy' : '';
   }
   function whenIdle() {
     return new Promise(function (done) {

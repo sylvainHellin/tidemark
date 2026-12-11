@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -4861,6 +4862,99 @@ class AppLiveUpdate(InApp):
         self.assertEqual(self.frame.locator(".bn-app-status").count(), 1)
         self.assertEqual(self.frame.locator(".bn-app-back").count(), 1)
         self.assertEqual(self.frame.locator(".bn-bar").count(), 1)
+
+
+class AppSelfUpdate(InApp):
+    """Once the worker has saved a new version of the app (its shell and the files the shell names), the app reloads
+    itself onto it, on the same route, at a moment that interrupts nothing. The server serves a copy of the build, so a
+    test can publish a new version."""
+
+    DOC_ID = "app-update"
+    NEW = '<meta name="tidemark-test" content="v2">'
+
+    def setUp(self):
+        super().setUp()
+        dist = self.dir / "dist"
+        shutil.copytree(UI_DIST, dist)
+        self._ui = mock.patch.object(app, "UI", dist)
+        self._ui.start()
+        self.shell = dist / "index.html"
+
+    def tearDown(self):
+        self._ui.stop()
+        super().tearDown()
+
+    def installed(self):
+        """Open the page in the app and wait until the worker controls the app and has saved its shell."""
+        self.open_app()
+        self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
+        self.page.wait_for_function("async () => !!(await caches.match(location.origin + '/'))", timeout=10000)
+
+    def publish(self):
+        """A new build on the server, then the background check of the app's shell an open of the app makes (a request
+        for the shell, served from the cache and revalidated)."""
+        self.shell.write_text(self.shell.read_text().replace("</head>", self.NEW + "</head>"))
+        self.page.evaluate("() => { window.__oldVersion = true; fetch('./') }")
+
+    def assert_new_version(self, route: str):
+        self.page.wait_for_function("() => !!document.querySelector('meta[name=tidemark-test]')", timeout=10000)
+        self.assertFalse(self.page.evaluate("() => !!window.__oldVersion"))
+        self.assertEqual(self.page.evaluate("() => location.hash"), route)
+        self.status.wait_for()  # the page shows again in the reader
+
+    def test_a_new_version_loads_by_itself_on_the_same_route(self):
+        self.installed()
+        route = self.page.evaluate("() => location.hash")
+        with self.page.expect_navigation(timeout=15000):
+            self.publish()
+        self.assert_new_version(route)
+        self.page.evaluate("() => { window.__newVersion = true }")
+        self.page.wait_for_timeout(2000)
+        self.assertTrue(self.page.evaluate("() => !!window.__newVersion"), "one reload per version")
+        self.assertEqual(self.page.get_by_role("button", name="Reload").count(), 0)
+
+    def test_a_focused_box_with_text_holds_the_reload_until_it_is_left(self):
+        page = self.dir / "docs" / "page.html"
+        page.write_text(page.read_text().replace(
+            "<p>Text.</p>", '<div class="question" data-id="why" data-type="text"><p class="q-text">Why?</p></div>'))
+        self.installed()
+        route = self.page.evaluate("() => location.hash")
+        box = self.frame.locator(".question textarea.q-input")
+        box.fill("Half an answer")
+        box.focus()
+        self.publish()
+        self.page.get_by_text("A new version of the app is ready").wait_for(timeout=10000)
+        self.page.wait_for_timeout(2000)
+        self.assertTrue(self.page.evaluate("() => !!window.__oldVersion"), "no reload while the box has the focus")
+        self.assertEqual(box.input_value(), "Half an answer")
+        self.assertEqual(self.page.get_by_role("button", name="Reload").count(), 0)
+        with self.page.expect_navigation(timeout=15000):
+            box.evaluate("t => t.blur()")
+        self.assert_new_version(route)
+        self.assertEqual(self.frame.locator(".question textarea.q-input").input_value(), "Half an answer")
+
+    def test_a_comment_not_saved_holds_the_reload_also_while_the_app_is_hidden(self):
+        self.installed()
+        route = self.page.evaluate("() => location.hash")
+        p = self.frame.locator("main p")
+        p.click()
+        p.evaluate("p => { const r = document.createRange(); r.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(r) }")
+        self.page.keyboard.press("Control+Shift+M")
+        box = self.frame.locator(".anno-pop textarea")
+        box.wait_for()
+        self.page.keyboard.type("A thought")
+        box.evaluate("t => t.blur()")  # the draft alone, with no box in focus
+        self.publish()
+        self.page.get_by_text("A new version of the app is ready").wait_for(timeout=10000)
+        self.page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange')) }""")
+        self.page.wait_for_timeout(2000)
+        self.assertTrue(self.page.evaluate("() => !!window.__oldVersion"), "no reload that loses the draft, even hidden")
+        with self.page.expect_navigation(timeout=15000):
+            box.focus()
+            self.page.keyboard.press("Control+Enter")
+        self.assert_new_version(route)
+        self.assertEqual(self.frame.locator("main").evaluate("() => bn.review.comments().map(c => c.body)"), ["A thought"])
 
 
 class AppLeader(InApp):

@@ -8,7 +8,8 @@
      the app shell, pages, _template/*, lessons/_assets/*, same-origin images, fonts, CSS, JS
                                     stale-while-revalidate: the cached copy at once, then a background request with
                                     the cached ETag (If-None-Match); a changed page or shell is posted to the app
-                                    ({type: 'tidemark:updated', url, shell}), which offers a reload
+                                    ({type: 'tidemark:updated', url, shell, version}); the app offers a reload of a
+                                    page and reloads itself onto a new shell (version: shellVersion)
      a reload of any of these       network first, the cached copy when offline
      p/<id> (a permanent link)      the server's redirect; offline, a redirect of the worker's own to the app's reader
                                     (#/r/<url>) on the saved page whose data-doc-id is id (the newest copy of a page
@@ -168,6 +169,14 @@ var TidemarkSW = (function () {
     return String(html).replace(/<script>TutorSync\.page\([\s\S]*?\);<\/script>/g, '')
   }
 
+  /* A short name for one version of the app shell (FNV-1a of its body), sent with its announcement, so the app
+     reloads itself once per version. */
+  function shellVersion(html) {
+    var s = pageBody(html), h = 0x811c9dc5
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) }
+    return (h >>> 0).toString(36)
+  }
+
   /* The cached app files ({name, text}) the shell still reaches, directly or through the CSS and JS it names. */
   function liveAssets(shell, files) {
     var keep = new Set(), texts = [shell], grew = true
@@ -183,7 +192,7 @@ var TidemarkSW = (function () {
     return keep
   }
 
-  return { VERSION: VERSION, CACHES: CACHES, isRound: isRound, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, docIdOf: docIdOf, permalinkLanding: permalinkLanding, pageBody: pageBody, liveAssets: liveAssets }
+  return { VERSION: VERSION, CACHES: CACHES, isRound: isRound, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, docIdOf: docIdOf, permalinkLanding: permalinkLanding, pageBody: pageBody, shellVersion: shellVersion, liveAssets: liveAssets }
 })()
 
 if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' && self.registration) {
@@ -295,7 +304,9 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
             return ready.then(function () { return store(s, res) }).then(function () {
               if (!changed) return
               if (s.shell) prune(s.key, t[1]).catch(function () {})
-              return post({ type: 'tidemark:updated', url: s.key, shell: s.shell })
+              var msg = { type: 'tidemark:updated', url: s.key, shell: s.shell }
+              if (s.shell) msg.version = SW.shellVersion(t[1])
+              return post(msg)
             })
           })
         })

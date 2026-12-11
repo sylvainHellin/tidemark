@@ -1,5 +1,15 @@
 # Decision log
 
+## 2026-12-11 - The app reloads itself onto a new version once the worker has saved it, at a moment that interrupts nothing
+Why: Sylvain had to press Reload on "A new version of the app is ready" after each build; he wants the reload to happen by itself once the new version is fully downloaded.
+Rule: once the worker has saved the new shell and the files it names (`tidemark:updated` with `shell`, now with a `version`, the FNV-1a of the shell's body), the app reloads with `location.reload()`, which keeps the route in the hash; it records the version in sessionStorage and never reloads a tab twice onto the same version.
+Rule: it reloads at once when nothing is going on, else at the first check (every half second) that finds nothing: no focused text box, open dialog or menu, press or drag in the app or the page, no Download for offline running, and in the page nothing `bn.reloadBlock` reports (what live reload waits for, a finger on the screen, a comment typed and not saved, an image uploading, a Send to agent under way).
+Rule: while the app is hidden it reloads through an interruption, but not when something would be lost (a comment typed and not saved, typed text in an open dialog, an image uploading, a Send to agent under way); never offline, where it waits for the connection.
+Rule: a reload that waits shows a short notice with no button, once per version; the Reload button is gone for the app, and stays for "This page was updated".
+Rejected: reloading when a new worker takes control (the worker's own update says nothing about the app's files); an idle timer after the last key or tap (the checks already wait for what a reload would interrupt).
+Source: Sylvain's request in chat, 2026-12-11.
+Status: accepted
+
 ## 2026-12-11 - An export by hand marks the page Sent; the agent's revision reopens it at once
 Why: Sylvain exports Markdown mostly to paste it into the conversation with the agent, yet only Send to agent set Sent; and a Sent page revised by the agent stayed Sent in the list for up to five minutes, until the index rescanned.
 Rule: Export Markdown, Download Markdown, No's copy, the offline copy and Copy on the line, once the copy or download went out, post `POST /api/items/<id>/sent`, which sets Sent from the server's clock; a refused copy, a confirm or nothing to export marks nothing, and a delivered send leaves the mark to the server, stamped with the delivery's start.
