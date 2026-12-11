@@ -123,14 +123,15 @@
        once; a waiting send, a Paseo delivery or a new agent once it started, since a wait can still end as confirm.
        Marked once, with the review as it was when the export was built, never by a page that reloaded meanwhile. */
     function mark(r, d) {
-      if (!cur || !cur.posted || cur.marked) return;
+      if (!cur || !cur.posted) return;
+      if (d.state === 'started' && !cur.listed) {
+        cur.listed = true;
+        itemChanged(); // the server listed it as sent when the delivery started, maybe polls after the local mark
+      }
+      if (cur.marked) return;
       if (d.state === 'started' || (!d.final && r.route === 'live')) {
         cur.marked = true;
         h.sent(cur.snap);
-      }
-      if (d.state === 'started' && !cur.listed) {
-        cur.listed = true;
-        itemChanged(); // the server listed it as sent when the delivery started
       }
     }
     function save() {

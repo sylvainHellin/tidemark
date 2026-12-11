@@ -1503,6 +1503,26 @@ class Commands(Browser):
         self.page.wait_for_function("window.events === 1")  # the server marked it when the delivery started
         self.assertEqual(marks, [], "the server stamps a delivery with its start, the page posts no mark of its own")
 
+    def test_a_live_send_that_starts_later_tells_the_app_once(self):
+        polls, summary = [], {"route": "live", "harness": "pi", "host": "mac", "where": ""}
+
+        def answer(route):
+            if route.request.method == "POST":  # the pi's queue has it, not started yet
+                summary["id"] = json.loads(route.request.post_data)["id"]
+                return route.fulfill(status=200, content_type="application/json",
+                                     body=json.dumps({**summary, "state": "pending"}))
+            polls.append(route.request.url)
+            state = "claimed" if len(polls) == 1 else "started"
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps({"sends": [{**summary, "state": state}]}))
+        self.send_page("send-live-later", answer)
+        self.page.evaluate("window.events = 0; addEventListener('tidemark:item', () => window.events++)")
+        self.page.evaluate("bn.review.setNotes('a note')")
+        self.cmd("send")
+        self.page.wait_for_function("window.events === 1", timeout=15000)  # the delivery started on a later poll
+        self.page.wait_for_timeout(500)
+        self.assertEqual(self.page.evaluate("window.events"), 1, "the start tells the app once")
+
     def test_no_with_a_blocked_clipboard_says_so_and_marks_nothing_sent(self):
         self.send_page("send-confirm-blocked", lambda route: route.fulfill(
             status=200, content_type="application/json", body='{"route": "confirm", "state": null}'))
