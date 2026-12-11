@@ -3644,20 +3644,24 @@
       openDrawer(open);
     }
     function unpick(fn) { return function () { if (picking) setPick(false); fn(); }; }
+    /* The compare view (data-tm-compare) is read-only: the server hides its notes, comments, pick, highlight, export,
+       download and clear controls (COMPARE_STYLE), so neither their keys nor the palette offer them. */
+    function reviewable() { return !root.hasAttribute('data-tm-compare'); }
     command({ id: 'notes', leader: 'n', name: 'General notes', keys: ['n'], order: 10, help: 'Open the general notes in a dialog, with the cursor at the end',
-              run: unpick(openNotes) });
-    command({ id: 'panel', leader: 'c', name: 'Comments panel', keys: ['c'], order: 20, help: 'Open or close the panel', run: unpick(togglePanel) });
+              when: reviewable, run: unpick(openNotes) });
+    command({ id: 'panel', leader: 'c', name: 'Comments panel', keys: ['c'], order: 20, help: 'Open or close the panel',
+              when: reviewable, run: unpick(togglePanel) });
     command({ id: 'keys', leader: '?', name: 'Keyboard shortcuts', keys: ['?'], order: 40, help: 'This list', run: unpick(showKeys) });
     command({ id: 'comment.selection', name: 'Comment on the selection', keys: ['Mod+Shift+M'], repeat: true, order: 50,
               when: function () { return !notesDlg && !!liveRange(); }, help: 'Comment on the selected text',
               run: function () { startText(liveRange()); } });
     command({ id: 'pick', leader: 'p', name: 'Pick an element', keys: ['Mod+Shift+E'], repeat: true, order: 60,
               help: 'Pick an element; <kbd>\u2191</kbd> <kbd>\u2193</kbd> widen or narrow, <kbd>Enter</kbd> comments',
-              when: function () { return !notesDlg; }, run: function () { setPick(!picking); } });
+              when: function () { return reviewable() && !notesDlg; }, run: function () { setPick(!picking); } });
     command({ id: 'highlight', leader: 'i', name: 'Highlight mode', repeat: true, order: 65,
               help: 'Drag over text with the pen or the mouse to comment on it; Esc leaves the mode',
-              run: function () { setHighlight(!highlighting); } });
-    command({ id: 'export', leader: 'e', name: 'Export Markdown', keys: ['Mod+Shift+X'], order: 70,
+              when: reviewable, run: function () { setHighlight(!highlighting); } });
+    command({ id: 'export', leader: 'e', name: 'Export Markdown', keys: ['Mod+Shift+X'], order: 70, when: reviewable,
               help: 'Export comments, answers and notes as Markdown to the clipboard', run: function () { exportMd(); } });
     /* Cmd+Enter acts in the comment box, the general notes and an answer box; Esc everywhere, as its handlers decide. */
     function doneBox() {
@@ -3692,8 +3696,9 @@
               help: 'Start a new agent for this page when no live session holds it',
               run: function () { sendGone = null; sender.again(); } });
     command({ id: 'download', leader: 'w', name: 'Download Markdown', help: 'Download comments, answers and notes as a Markdown file',
-              run: function () { downloadMd(); } });
-    command({ id: 'clear', leader: 'x', name: 'Clear all', help: 'Delete all comments, answers and notes on this page', run: askClear });
+              when: reviewable, run: function () { downloadMd(); } });
+    command({ id: 'clear', leader: 'x', name: 'Clear all', help: 'Delete all comments, answers and notes on this page',
+              when: reviewable, run: askClear });
     command({ id: 'restore', leader: 'u', name: 'Restore cleared round', when: function () { return !!prevArchive(); }, run: restorePrev });
     command({ id: 'vim', leader: 'v', name: 'Vim keys', help: 'Turn Vim keys in the text boxes on or off', run: function () { setVim(!vimOn); } });
 

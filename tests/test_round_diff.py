@@ -216,6 +216,33 @@ class RoundDiff(unittest.TestCase):
                                       "[data-bar-item='changes.read']:visible").count(), 0)
         self.assertFalse(page.evaluate("bn.commands.find(c => c.id === 'changes.read').when()"))
         self.assertTrue(page.evaluate("bn.commands.find(c => c.id === 'changes.next').when()"))
+        # the controls the compare view hides are not offered by the palette either
+        hidden = ("notes", "panel", "pick", "highlight", "export", "download", "clear")
+        offered = "bn.commands.filter(c => !c.when || c.when()).map(c => c.id)"
+        ids = page.evaluate(offered)
+        for i in hidden:
+            self.assertNotIn(i, ids, f"{i} is offered in the compare view")
+        page.keyboard.press("Escape")
+        page.keyboard.press("Control+K")
+        page.wait_for_selector(".bn-pal-q")
+        names = page.evaluate("[...document.querySelectorAll('.bn-pal-opt .bn-pal-name')].map(n => n.textContent)")
+        for n in ("General notes", "Comments panel", "Clear all", "Export Markdown"):
+            self.assertNotIn(n, names)
+        # trying a hidden one leaves the page's keys working: ]d (] without Vim keys, on by default) steps to the change
+        page.fill(".bn-pal-q", "notes")
+        page.keyboard.press("Enter")
+        page.keyboard.press("Escape")
+        page.evaluate("document.activeElement.blur()")  # off the More button, where the page keys do not act
+        self.assertEqual(page.inner_text("#bn-chg-n"), "1")
+        page.keyboard.press("]")
+        page.keyboard.press("d")
+        self.assertEqual(page.inner_text("#bn-chg-n"), "1/1")
+        # the live page offers them all
+        page.goto(self.base + URL)
+        page.wait_for_selector(".bn-bar")
+        ids = page.evaluate(offered)
+        for i in hidden:
+            self.assertIn(i, ids)
 
     def test_compare_views_banner_sits_under_the_page_bar_and_its_menu_in_a_browser(self):
         # the steps through the changes sit in the More menu by default: the banner covers neither it nor the bar
