@@ -4528,7 +4528,7 @@ class LiveMorph(Browser):
         self.page.keyboard.press("Control+Enter")
         comments = self.page.evaluate("bn.review.comments()")
         self.assertEqual([c["body"] for c in comments], ["Draft words here"])
-        self.assertEqual(self.page.locator("#bn-comments-n").inner_text(), "1")
+        self.assertEqual(self.page.locator("[aria-controls='bn-panel-comments'] .sum").text_content(), "1")
 
     def test_a_second_edit_still_shows_and_keeps_the_listeners_level(self):
         self.serve(live_body())
@@ -4602,11 +4602,11 @@ class LiveMorph(Browser):
           Object.defineProperty(window, 'AgentSend', { configurable: true, get: () => v, set: (a) => {
             const make = a.controller; a.controller = (h) => (window.__sendCtl = make(h)); v = a; } }); })()""")
         self.serve(live_body(), head='<meta name="tidemark-session" content="aaaaaaaa-0000-4000-8000-000000000001">')
-        self.assertEqual(self.page.evaluate("window.__sendCtl.views()"), 2)
+        self.assertEqual(self.page.evaluate("window.__sendCtl.views()"), 1)
         for i in range(3):
             self.edit((f"Section 1 paragraph {i}.", f"Edit {i}."))
             self.shows(f"Edit {i}.")
-        self.assertEqual(self.page.evaluate("window.__sendCtl.views()"), 2, "the old builds' views are gone")
+        self.assertEqual(self.page.evaluate("window.__sendCtl.views()"), 1, "the old builds' views are gone")
 
     def test_an_update_waits_while_a_dialog_is_open(self):
         self.serve(live_body())

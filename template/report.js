@@ -869,7 +869,9 @@
   function setupBar() {
     var KEY = 'bn-bar', inner = document.querySelector('.bn-bar-in'), acts = $('bn-acts'), menu = $('bn-menu');
     var app = $('bn-menu-app'), moreWrap = $('bn-more-wrap'), byId = Object.create(null);
-    BAR_ITEMS.forEach(function (it) {
+    /* this build's copy of the list, which it fills with its own controls (bn.liveUpdate builds the bar again) */
+    var items = BAR_ITEMS.map(function (s) { var it = {}; for (var k in s) it[k] = s[k]; return it; });
+    items.forEach(function (it) {
       byId[it.id] = it;
       var own = $(it.bar || it.menu), act = $(it.act || it.bar || it.menu), twin;
       it.own = own; it.act = act;
@@ -925,8 +927,8 @@
         if (b.title !== t) b.title = t;
       }
     }
-    var mo = new MutationObserver(function () { BAR_ITEMS.forEach(mirror); schedule(); });
-    BAR_ITEMS.forEach(function (it) {
+    var mo = track(new MutationObserver(function () { items.forEach(mirror); schedule(); }));
+    items.forEach(function (it) {
       mo.observe(it.own, { attributes: true, attributeFilter: ['hidden', 'disabled', 'aria-pressed', 'aria-checked', 'title'] });
       if (it.act !== it.own) mo.observe(it.act, { attributes: true, attributeFilter: ['disabled', 'aria-pressed'] });
     });
@@ -937,7 +939,7 @@
     function load() {
       var s = null;
       try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { s = null; }
-      var ids = BAR_ITEMS.map(function (it) { return it.id; });
+      var ids = items.map(function (it) { return it.id; });
       if (s && Array.isArray(s.order) && Array.isArray(s.bar)) {
         order = s.order.filter(function (id, i) { return byId[id] && s.order.indexOf(id) === i; });
         ids.forEach(function (id) { if (order.indexOf(id) === -1) order.push(id); });
@@ -969,7 +971,7 @@
     }
     var placed = [];
     function place(ids) {
-      BAR_ITEMS.forEach(function (it) {
+      items.forEach(function (it) {
         var b = ids.indexOf(it.id) !== -1;
         it.barForm.classList.toggle('bn-off', !b);
         it.menuForm.classList.toggle('bn-off', b);
@@ -977,7 +979,7 @@
       placed = ids;
     }
     function layout() {
-      BAR_ITEMS.forEach(mirror);
+      items.forEach(mirror);
       arrange(acts, order.map(function (id) { return byId[id].barForm; }), null);
       /* the menu: the forms in order, Restore cleared round and other unmanaged items right after Clear all */
       var forms = order.map(function (id) { return byId[id].menuForm; });
@@ -998,16 +1000,16 @@
     /* Measured again when the bar changes size (window, orientation), an action changes width (a count, a label) or
        the app adds to the bar. Each layout starts from the full wanted set, so the result is the same every time. */
     if (window.ResizeObserver) {
-      var ro = new ResizeObserver(schedule), watch = function () {
+      var ro = track(new ResizeObserver(schedule)), watch = function () {
         [].forEach.call(inner.children, function (c) { if (c !== acts && !c.classList.contains('bn-doc')) ro.observe(c); });
       };
       ro.observe(inner);
-      BAR_ITEMS.forEach(function (it) { ro.observe(it.barForm); });
+      items.forEach(function (it) { ro.observe(it.barForm); });
       watch();
-      new MutationObserver(function () { watch(); schedule(); }).observe(inner, { childList: true });
+      track(new MutationObserver(function () { watch(); schedule(); })).observe(inner, { childList: true });
     }
-    window.addEventListener('resize', schedule);
-    window.addEventListener('orientationchange', schedule);
+    listen(window, 'resize', schedule);
+    listen(window, 'orientationchange', schedule);
     layout();
 
     /* ---------- Customize bar dialog: one row per action, ticked ones sit on the bar; Up and Down order them ---------- */
@@ -4646,14 +4648,14 @@
     }
     /* Esc leaves highlight mode once nothing else is open: a dialog, a comment box, the panel, the outline, a figure or
        a change note close first. In the capture phase, before their own handlers have closed them. */
-    document.addEventListener('keydown', function (e) {
+    listen(document, 'keydown', function (e) {
       if (e.key !== 'Escape' || !highlighting || e.metaKey || e.ctrlKey || e.altKey || editable(e.target) || escOther()) return;
       e.preventDefault(); setHighlight(false);
     }, true);
     /* A mouse drag still ends in the click of the element holding both ends: it would follow a link, open the highlight
        or the figure under the new comment box. The next click within a moment is swallowed. */
     var hlNoClick = 0;
-    document.addEventListener('click', function (e) {
+    listen(document, 'click', function (e) {
       if (!hlNoClick) return;
       var fresh = Date.now() - hlNoClick < 400;
       hlNoClick = 0;
@@ -4708,7 +4710,7 @@
       return !s || !main.contains(s);
     }
     hlBtn.addEventListener('click', function () { setHighlight(!highlighting); });
-    document.addEventListener('pointerdown', function (e) {
+    listen(document, 'pointerdown', function (e) {
       if (!e.isPrimary || (e.pointerType !== 'pen' && e.pointerType !== 'mouse') || e.button !== 0 || !hlStarts(e.target)) return;
       e.preventDefault(); /* a mouse makes no selection of its own; the comment box keeps the focus until replaced */
       var a = caretAt(e.clientX, e.clientY);
@@ -4716,7 +4718,7 @@
       hlNoClick = 0;
       document.body.classList.add('bn-hl-drag');
     }, true);
-    document.addEventListener('pointermove', function (e) {
+    listen(document, 'pointermove', function (e) {
       var d = hlDrag;
       if (!d || e.pointerId !== d.id) return;
       e.preventDefault();
@@ -4726,7 +4728,7 @@
       if (b) { d.b = b; if (!d.a) d.a = b; }
       drawLive(hlRange(d.a, d.b));
     }, true);
-    document.addEventListener('pointerup', function (e) {
+    listen(document, 'pointerup', function (e) {
       var d = hlDrag;
       if (!d || e.pointerId !== d.id) return;
       hlEnd();
@@ -4739,14 +4741,14 @@
       var r = hlRange(d.a, d.b);
       if (r && norm(plain(r)).length >= 2) startText(r);
     }, true);
-    document.addEventListener('pointercancel', function (e) { if (hlDrag && e.pointerId === hlDrag.id) hlEnd(); }, true);
+    listen(document, 'pointercancel', function (e) { if (hlDrag && e.pointerId === hlDrag.id) hlEnd(); }, true);
     /* A pen: the drag its pointerdown just started (browsers send it before touchstart), or Safari's stylus touch. */
-    document.addEventListener('touchstart', function (e) {
+    listen(document, 'touchstart', function (e) {
       var t = e.changedTouches[0];
       if (!highlighting || e.touches.length !== 1 || !t) return;
       if ((hlDrag && hlDrag.kind === 'pen') || (t.touchType === 'stylus' && hlStarts(e.target))) e.preventDefault();
     }, { capture: true, passive: false });
-    document.addEventListener('touchmove', function (e) { if (hlDrag && hlDrag.kind === 'pen') e.preventDefault(); },
+    listen(document, 'touchmove', function (e) { if (hlDrag && hlDrag.kind === 'pen') e.preventDefault(); },
                               { capture: true, passive: false });
 
     /* The recommended option: its first "(recommended)", the change view's deleted words aside, goes into a marker in
