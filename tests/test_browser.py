@@ -1408,6 +1408,8 @@ class Commands(Browser):
         def answer(route):
             if route.request.method != "POST":  # the polls of a send not final
                 return route.fulfill(status=200, content_type="application/json", body='{"sends": []}')
+            if route.request.url.endswith("/sent"):  # No's copy lists the page as sent
+                return route.fulfill(status=200, content_type="application/json", body='{"status": "sent"}')
             body = json.loads(route.request.post_data)
             posts.append(body)
             reply = {"route": "new", "state": "claimed", "harness": "amp", "where": "new agent"} if body.get("new") \
@@ -1442,6 +1444,64 @@ class Commands(Browser):
         self.assertEqual(posts[-1]["new"], True)
         self.assertIn("a note", posts[-1]["markdown"])
         self.assertIsNone(self.page.evaluate("window.copied"), "Yes copies nothing")
+
+    def test_an_export_that_went_out_lists_the_page_as_sent(self):
+        marks, sends = [], []
+
+        def answer(route):
+            url, method = route.request.url, route.request.method
+            if url.endswith("/api/items/p1/sent") and method == "POST":
+                marks.append(url)
+                return route.fulfill(status=200, content_type="application/json", body='{"status": "sent"}')
+            if method == "POST":  # POST /api/send
+                sends.append(route.request.post_data)
+                return route.fulfill(status=200, content_type="application/json", body='{"route": "confirm", "state": null}')
+            route.fulfill(status=200, content_type="application/json", body='{"sends": []}')
+        self.send_page("export-marks-sent", answer)
+        self.page.evaluate("""window.events = 0; addEventListener('tidemark:item', () => window.events++);
+            navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }""")
+        self.cmd("export")
+        self.page.wait_for_timeout(300)
+        self.assertEqual(marks, [], "nothing to export marks nothing")
+        self.page.evaluate("bn.review.setNotes('a note')")
+        self.cmd("export")  # Export Markdown
+        self.page.wait_for_function("window.events === 1")
+        self.assertEqual(len(marks), 1)
+        with self.page.expect_download():
+            self.cmd("download")  # Download Markdown
+        self.page.wait_for_function("window.events === 2")
+        self.assertEqual(len(marks), 2)
+        self.cmd("send")  # no live session holds the page: No copies the export
+        self.page.wait_for_selector(".bn-modal [role=alertdialog]", state="visible")
+        self.page.keyboard.press("Escape")
+        self.page.wait_for_function("window.events === 3")
+        self.assertEqual((len(marks), len(sends)), (3, 1), "the confirm itself marks nothing, the copy does")
+        self.page.evaluate("""Object.defineProperty(navigator, 'clipboard', {configurable: true, value:
+            {writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError'))}});
+            document.execCommand = () => false""")
+        self.cmd("send")
+        self.page.wait_for_selector(".bn-modal [role=alertdialog]", state="visible")
+        self.page.keyboard.press("Escape")
+        self.page.wait_for_function(
+            "document.querySelector('.bn-send-st .txt').textContent === 'Copy blocked: use Download .md'")
+        self.page.wait_for_timeout(300)
+        self.assertEqual(len(marks), 3, "a blocked copy marks nothing")
+
+    def test_a_delivered_send_leaves_the_mark_to_the_server(self):
+        marks = []
+
+        def answer(route):
+            if route.request.url.endswith("/sent"):
+                marks.append(route.request.url)
+            route.fulfill(status=200, content_type="application/json",
+                          body='{"route": "live", "state": "started", "harness": "pi", "host": "mac", "where": ""}')
+        self.send_page("send-delivered", answer)
+        self.page.evaluate("window.events = 0; addEventListener('tidemark:item', () => window.events++)")
+        self.page.evaluate("bn.review.setNotes('a note')")
+        self.cmd("send")
+        self.page.wait_for_function("document.querySelector('.bn-send-st .txt').textContent === 'Sent'")
+        self.page.wait_for_function("window.events === 1")  # the server marked it when the delivery started
+        self.assertEqual(marks, [], "the server stamps a delivery with its start, the page posts no mark of its own")
 
     def test_no_with_a_blocked_clipboard_says_so_and_marks_nothing_sent(self):
         self.send_page("send-confirm-blocked", lambda route: route.fulfill(
@@ -3352,6 +3412,26 @@ class AppStatusMenu(InApp):
         expect(self.frame.get_by_role("menu", name="Status")).to_be_hidden()
         self.assertFalse(self.page.evaluate("document.querySelector('iframe').contentDocument.documentElement"
                                             ".classList.contains('tl-focus')"), "Esc that closes the menu leaves the bar shown")
+
+
+class AppStatusFollowsExport(InApp):
+    """The status in the app's bar follows an export (Sent) and the agent's revision of the page (Open again)."""
+
+    DOC_ID = "status-export"
+
+    def test_export_shows_sent_and_a_revision_shows_open(self):
+        self.addCleanup(live.close_all)
+        self.open_app()
+        inner = self.page.frames[1]
+        inner.evaluate("""bn.review.setNotes('a note');
+            navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }""")
+        inner.evaluate("bn.commands.find(c => c.id === 'export').run()")
+        expect(self.status).to_have_attribute("aria-label", "Status: Sent")
+        page = self.dir / "docs" / "page.html"
+        st = page.stat()
+        page.write_text(page.read_text().replace("Text.", "Revised text."))  # the agent answers in the page
+        os.utime(page, ns=(st.st_atime_ns, time.time_ns() + 1_000_000_000))
+        expect(self.status).to_have_attribute("aria-label", "Status: Open", timeout=8000)  # the live stream saw it
 
 
 class AppRowStatus(InApp):

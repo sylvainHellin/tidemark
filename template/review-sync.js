@@ -220,6 +220,8 @@
      the page in place. The hook may return a promise: the revision counts as shown once it resolves; a throw or a
      rejection logs and leaves it unshown (the next hello tries again), and no update starts while one runs.
      Without the hook it logs once and leaves the page alone; it never reloads, since the reader may be typing.
+     Each revision the stream reports other than the last one seen fires tidemark:item on the window, shown or not:
+     a Sent page is Open again once its file changed, and the app reloads its list on that event.
      Connections: the stream is held only while the page is visible (a hidden tab closes it; showing it again
      reconnects, and that hello catches up a change missed). Over HTTP/1.x the browser has six connections per host,
      so the pages of one origin share LIVE_SLOTS stream slots (navigator.locks, released when a tab hides or closes):
@@ -286,7 +288,7 @@
   function live(api, o) {
     var doc = window.document;
     if (!o || !o.url || typeof window.EventSource !== 'function' || location.protocol === 'file:') return;
-    var rev = o.rev, want = null, busy = false, told = false, failed = null;
+    var rev = o.rev, seen = o.rev, want = null, busy = false, told = false, failed = null;
     var es = null, release = null, cancel = null, timer = null, gen = 0, tries = 0, wanted = false;
     function visible() { return !doc || doc.visibilityState !== 'hidden'; }
     function update() {
@@ -316,6 +318,10 @@
       var d;
       try { d = JSON.parse(e.data); } catch (x) { return; }
       if (e.type === 'hello') { tries = 0; failed = null; }
+      if (d && d.rev && d.rev !== seen) {
+        seen = d.rev;
+        try { window.dispatchEvent(new CustomEvent('tidemark:item')); } catch (x) {}
+      }
       if (!d || !d.rev || d.rev === rev) return; // gone: nothing to show until the file comes back
       want = d.rev;
       update();

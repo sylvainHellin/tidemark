@@ -3974,12 +3974,18 @@
       return out.join('\n').replace(/\n+$/, '\n');
     }
     function exportable() { return store.length || savedAnswers().length || notes.trim(); }
+    /* The export went out by Export or Download: the review round is sent, and on a page tidemark serves the list
+       shows the page as sent until its file changes (agent-send.js). */
+    function exported() {
+      markSent();
+      if (window.AgentSend && window.AgentSend.exported) window.AgentSend.exported();
+    }
     /* The More menu item and Cmd+Shift+X fall back to a download when the clipboard is blocked. */
     function exportMd() {
       if (!exportable()) { say('Nothing to export yet.'); return; }
       copyText(markdown(), function (ok) {
-        if (ok) { markSent(); say('Copied to clipboard as Markdown.'); }
-        else { download(); markSent(); say('Copy blocked, downloaded ' + FILE + ' instead.'); }
+        if (ok) { exported(); say('Copied to clipboard as Markdown.'); }
+        else { download(); exported(); say('Copy blocked, downloaded ' + FILE + ' instead.'); }
       });
     }
     $('bn-export').addEventListener('click', function () { exportMd(); });
@@ -4051,7 +4057,7 @@
     function downloadMd() {
       if (!exportable()) { say('Nothing to export yet.'); return; }
       download();
-      markSent();
+      exported();
       say('Downloaded ' + FILE + '.');
     }
     $('bn-download').addEventListener('click', downloadMd);

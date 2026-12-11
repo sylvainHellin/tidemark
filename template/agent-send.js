@@ -22,6 +22,14 @@
                                   send waits for a pi that is away
        .copyExport()              the export to the clipboard and the line saying so: the No of the confirmation
        .again()                   what the second button offers now: startNew()
+     AgentSend.exported()         the reader copied or downloaded the export (Export, Download, No's copy, the offline
+                                  copy, Copy on the line): POST /api/items/<page>/sent lists the page as sent from
+                                  now, open again once its file changes. A delivered send posts nothing, since the
+                                  server marks it when the delivery starts. Works without a controller (a page with
+                                  no session to send to still has an entry in the list).
+   Each time the page's entry in the list may have changed (an export marked it, a delivery started), the page fires
+   tidemark:item on its window; the app reloads its list on it, as on the page's live update (review-sync.js), so
+   the status in its bar follows.
    Confirmation: when the server answers confirm (no live session holds the page; it started nothing) and can start a
    new agent, the page asks once per send, through hooks.confirm, "No live session holds this page. Start a new
    one?": yes is startNew(), no (also Escape and the default button) is copyExport(), so the reader pastes the export
@@ -43,6 +51,15 @@
     return m ? String(m.getAttribute('content') || '').trim().split(/\s+/).filter(Boolean) : [];
   }
   function available() { return !!boot && (sessions().length > 0 || boot.new); }
+
+  function itemChanged() {
+    try { window.dispatchEvent(new CustomEvent('tidemark:item')); } catch (e) {}
+  }
+  function exported() {
+    if (!boot) return;
+    fetch(boot.api + 'items/' + encodeURIComponent(boot.page) + '/sent', { method: 'POST', cache: 'no-store', keepalive: true })
+      .then(function (r) { if (r.ok) itemChanged(); }, function () {});
+  }
 
   function short(id) { return String(id || '').split('-')[0]; }
   function where(r) {
@@ -111,6 +128,10 @@
         cur.marked = true;
         h.sent(cur.snap);
       }
+      if (d.state === 'started' && !cur.listed) {
+        cur.listed = true;
+        itemChanged(); // the server listed it as sent when the delivery started
+      }
     }
     function save() {
       try {
@@ -173,7 +194,7 @@
       set('copying', 'Copying the export', '');
       h.copy(md, function (ok) {
         if (cur !== mine) return;
-        if (ok) h.sent(s);
+        if (ok) { h.sent(s); exported(); }
         else blocked = { md: md, snap: s, done: 'Export copied: paste it into your session' };
         set('final', ok ? 'Export copied: paste it into your session' : 'Copy blocked: use Download .md', '');
       });
@@ -191,6 +212,7 @@
         if (!ok) return render();
         blocked = null;
         h.sent(mine.snap);
+        exported();
         set(cur.phase, mine.done, '', cur.state);
       });
     }
@@ -219,7 +241,7 @@
       var mine = cur;
       h.copy(md, function (ok) {
         if (cur !== mine) return;
-        if (ok) h.sent(s);
+        if (ok) { h.sent(s); exported(); }
         else blocked = { md: md, snap: s, done: 'Offline: export copied' };
         set('offline', ok ? 'Offline: export copied' : 'Offline: copy blocked, use Download .md');
       });
@@ -282,5 +304,5 @@
     };
   }
 
-  window.AgentSend = { page: page, available: available, controller: controller, describe: describe };
+  window.AgentSend = { page: page, available: available, controller: controller, describe: describe, exported: exported };
 })();

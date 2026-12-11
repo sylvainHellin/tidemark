@@ -1,5 +1,15 @@
 # Decision log
 
+## 2026-12-11 - An export by hand marks the page Sent; the agent's revision reopens it at once
+Why: Sylvain exports Markdown mostly to paste it into the conversation with the agent, yet only Send to agent set Sent; and a Sent page revised by the agent stayed Sent in the list for up to five minutes, until the index rescanned.
+Rule: Export Markdown, Download Markdown, No's copy, the offline copy and Copy on the line, once the copy or download went out, post `POST /api/items/<id>/sent`, which sets Sent from the server's clock; a refused copy, a confirm or nothing to export marks nothing, and a delivered send leaves the mark to the server, stamped with the delivery's start.
+Rule: listing a Sent page reads its file's modification time again, so a revision after the mark lists it as Open at once.
+Rule: the page fires `tidemark:item` when an export or a delivery marked it and when its live stream reports a new revision; the app reloads its list on it, so the status in the page bar follows.
+Rejected: letting the status menu set Sent by hand (Sent means an agent has the page, which only a send or an export says).
+Supersedes: "Sent is set when Send to agent starts delivering the export" in the 2026-11-22 entry.
+Source: chat with Sylvain, 2026-12-11.
+Status: accepted
+
 ## 2026-12-10 - A permanent link opens the page in the app's reader
 Why: the `/p/<id>` link agents send opened the bare page, without the app's bar (All pages, the status, Tags and projects), while the same page picked from the list showed it; Sylvain wants one view.
 Rule: `/p/<id>` answers a 302 to `../#/r/<url>`, the app's reader hash for the page (its server path encoded once more), so it shows the page as the list opens it.

@@ -7,6 +7,8 @@
    The same actions, and one per status to set, join the page's command list (bn.addCommand in report.js), so the
    page's palette offers them; Cmd+K (Ctrl+K) while focus is in the app opens that palette too.
    The page syncs its own comments between devices (review-sync.js, which the server puts into its head).
+   The page fires tidemark:item when its entry in the list may have changed (an export or a delivery marked it sent,
+   a live update showed the agent's revision, which makes a Sent page Open again); the app reloads the list on it.
    What the app adds inside the page (reader.css, text size, pinch, tap to hide the bar) is src/lib/reader-page.ts.
    Hide the bar (the menu item, Esc, a tap on the text with a touch screen) slides the page's bar away.
    #/l/<slug>, the old lesson reader's route, goes on to the page (LessonRedirect).
@@ -691,6 +693,9 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
             try {
               const d = frameRef.current?.contentDocument
               if (d) {
+                frameRef.current?.contentWindow?.addEventListener('tidemark:item', () => {
+                  useStore.getState().loadPages().catch(() => {})
+                })
                 dressPage(d, pageHooks)
                 setMerged(mountBar(d, actionsRef.current))
                 bindPageTheme(d)

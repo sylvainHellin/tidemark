@@ -133,7 +133,7 @@ plus a "Jobs" tab.
 20. `reader.css` injected into the page (media-gated to phone widths); prose tables become one card per row in a narrow text column, done by the template (`report.js` + `report.css`) since 2026-11-28. **M**
 21. ~~"Opened" ping~~: removed with the one list; nothing showed it. **W+M**
 22. One bar, the page's own: Back, title, the actions this browser puts on the bar (Customize bar in the More menu; by default search, changes, Pick, Highlight and comments on a desktop, fewer on a tablet or phone), status, More menu. **W+M**
-23. Status Open / Done / Archived from the status button (`PATCH api/items/<id>`); Sent shows while an agent has the page (Send to agent sets it, a change of the page file opens it again). **W+M**
+23. Status Open / Done / Archived from the status button (`PATCH api/items/<id>`); Sent shows while an agent has the page (Send to agent or an export by hand, Export, Download or No's copy, sets it; a change of the page file opens it again, and the page bar follows both at once). **W+M**
 24. Project chips with unlink, "+ project" picker (search, keyboard, toggle). **W**
 25. Edit topic / title / summary (PATCH): dialog on desktop, sheet on phone; tags have their own editor (70). **W**
 26. Earlier / Later lesson in the More menu of a page with the lesson tag, in date order. **W**

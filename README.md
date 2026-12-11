@@ -191,6 +191,8 @@ The server adds that script and the page's id to every page it serves with the r
   With `new_agent = "paseo"` it starts a Paseo agent in the page's folder and records its pi session once Paseo stores it.
 
 The page is listed as Sent when the delivery starts (the pi reports the queued message starting, the server's Paseo command succeeded, or Amp named the new thread), so it reads as Open again once the agent revises the file; a claim that is released or taken back leaves the page as it was.
+An export that went out by hand marks it Sent too, since it is pasted into a session: Export Markdown, Download Markdown, No's copy and the offline copy post `POST /api/items/<id>/sent`; a copy the browser refused marks nothing.
+The list reads the file of each Sent page again on every listing, so the agent's revision reopens it at once, and the app's page bar follows both changes.
 A claimed send that never started goes back to pending when its pi releases it, or when the session registers again and the claiming pi is gone: a dead process on the server's machine, or a new pi on the claimer's own machine (the server cannot look into another machine's processes).
 Two pi on the same session on one other machine can therefore both deliver a send; this gap is accepted.
 A click while a send waits makes a new send, which cancels the page's send only while no agent has taken it yet (state `pending`); once a send is claimed, the page disables its buttons until the send is final, so a click cannot deliver the export twice.
