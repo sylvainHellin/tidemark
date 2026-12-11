@@ -5279,6 +5279,9 @@ class GoHome(InApp):
             with self.subTest(query=query):
                 self.page.goto(self.base + "/#/jobs")
                 self.page.wait_for_load_state()
+                # From #/ the goto only changes the hash, so the app may still show home, which offers no All pages,
+                # when Ctrl+K takes the commands on offer.
+                expect(self.page.locator('nav a[href="#/jobs"]').first).to_have_attribute("aria-current", "page")
                 self.page.keyboard.press("Control+K")
                 palette = self.page.get_by_role("dialog", name="Commands")
                 expect(palette).to_be_visible()
