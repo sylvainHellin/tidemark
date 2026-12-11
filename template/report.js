@@ -3856,7 +3856,8 @@
     }
     function unpick(fn) { return function () { if (picking) setPick(false); fn(); }; }
     /* The compare view (data-tm-compare) is read-only: the server hides its notes, comments, pick, highlight, export,
-       download and clear controls (COMPARE_STYLE), so neither their keys nor the palette offer them. */
+       download and clear controls and the comment box (COMPARE_STYLE), so neither their keys nor the palette offer
+       them, nor Comment on the selection. */
     function reviewable() { return !root.hasAttribute('data-tm-compare'); }
     command({ id: 'notes', leader: 'n', name: 'General notes', keys: ['n'], order: 10, help: 'Open the general notes in a dialog, with the cursor at the end',
               when: reviewable, run: unpick(openNotes) });
@@ -3864,7 +3865,7 @@
               when: reviewable, run: unpick(togglePanel) });
     command({ id: 'keys', leader: '?', name: 'Keyboard shortcuts', keys: ['?'], order: 40, help: 'This list', run: unpick(showKeys) });
     command({ id: 'comment.selection', name: 'Comment on the selection', keys: ['Mod+Shift+M'], repeat: true, order: 50,
-              when: function () { return !notesDlg && !!liveRange(); }, help: 'Comment on the selected text',
+              when: function () { return reviewable() && !notesDlg && !!liveRange(); }, help: 'Comment on the selected text',
               run: function () { startText(liveRange()); } });
     command({ id: 'pick', leader: 'p', name: 'Pick an element', keys: ['Mod+Shift+E'], repeat: true, order: 60,
               help: 'Pick an element; <kbd>\u2191</kbd> <kbd>\u2193</kbd> widen or narrow, <kbd>Enter</kbd> comments',
@@ -3972,7 +3973,7 @@
     command({ id: 'visual.comment', vim: true, palette: false, name: 'Comment on the selection', keys: ['c', 'Enter'],
               order: 122,
               help: 'In a selection made with <kbd>v</kbd> or <kbd>V</kbd>: comment on it',
-              when: function () { return visual() && !!liveRange(); },
+              when: function () { return reviewable() && visual() && !!liveRange(); },
               run: function () { startText(liveRange()); } });
     command({ id: 'visual.copy', vim: true, name: 'Copy the selection', keys: ['y'], order: 123,
               help: 'In a selection made with <kbd>v</kbd> or <kbd>V</kbd>: copy it', when: visual,

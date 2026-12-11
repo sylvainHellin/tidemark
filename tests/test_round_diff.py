@@ -237,12 +237,36 @@ class RoundDiff(unittest.TestCase):
         page.keyboard.press("]")
         page.keyboard.press("d")
         self.assertEqual(page.inner_text("#bn-chg-n"), "1/1")
-        # the live page offers them all
+        # with text selected, neither the palette nor Mod+Shift+M offers to comment on it: its box would be hidden
+        select = ("(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('main p'));"
+                  " const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()")
+        page.evaluate(select)
+        self.assertNotIn("comment.selection", page.evaluate(offered))
+        page.keyboard.press("Control+Shift+M")
+        self.assertEqual(page.locator(".anno-pop").count(), 0, "no hidden comment box opened")
+        page.evaluate("getSelection().removeAllRanges()")
+        # nor does c in a Vim selection made with v
+        page.keyboard.press("v")
+        page.keyboard.press("Shift+ArrowRight")
+        self.assertTrue(page.evaluate("bn.commands.find(c => c.id === 'visual.copy').when()"), "in a Vim selection")
+        self.assertFalse(page.evaluate("bn.commands.find(c => c.id === 'visual.comment').when()"))
+        page.keyboard.press("c")
+        self.assertEqual(page.locator(".anno-pop").count(), 0, "no hidden comment box opened")
+        page.keyboard.press("Escape")
+        page.evaluate("getSelection().removeAllRanges()")
+        page.keyboard.press("]")
+        page.keyboard.press("d")
+        self.assertEqual(page.inner_text("#bn-chg-n"), "1/1", "the page keys still act")
+        # the live page offers them all, and Comment on the selection for selected text
         page.goto(self.base + URL)
         page.wait_for_selector(".bn-bar")
         ids = page.evaluate(offered)
         for i in hidden:
             self.assertIn(i, ids)
+        page.evaluate(select)
+        self.assertIn("comment.selection", page.evaluate(offered))
+        page.keyboard.press("Control+Shift+M")
+        page.wait_for_selector(".anno-pop textarea")
 
     def test_compare_views_banner_sits_under_the_page_bar_and_its_menu_in_a_browser(self):
         # the steps through the changes sit in the More menu by default: the banner covers neither it nor the bar
