@@ -14,6 +14,10 @@
 (function () {
   'use strict';
   var root = document.documentElement;
+  /* The compare view (data-tm-compare) is read-only: the server hides its notes, comments, pick, highlight, export,
+     download, clear and Customize bar controls and the comment box (COMPARE_STYLE), so neither their keys nor the
+     palette offer them, nor Comment on the selection. */
+  function reviewable() { return !root.hasAttribute('data-tm-compare'); }
 
   /* ---------- Theme before the first paint (when loaded without defer): ?theme= wins, then the stored toggle, then the OS ---------- */
   (function () {
@@ -1093,7 +1097,7 @@
     }
     $('bn-customize').addEventListener('click', function () { openCustomize(); });
     command({ id: 'bar.customize', name: 'Customize bar', help: 'Choose which actions sit on the bar and in which order',
-              run: function () { openCustomize(); } });
+              when: reviewable, run: function () { openCustomize(); } });
 
     return {
       state: function () {
@@ -3855,10 +3859,6 @@
       openDrawer(open);
     }
     function unpick(fn) { return function () { if (picking) setPick(false); fn(); }; }
-    /* The compare view (data-tm-compare) is read-only: the server hides its notes, comments, pick, highlight, export,
-       download and clear controls and the comment box (COMPARE_STYLE), so neither their keys nor the palette offer
-       them, nor Comment on the selection. */
-    function reviewable() { return !root.hasAttribute('data-tm-compare'); }
     command({ id: 'notes', leader: 'n', name: 'General notes', keys: ['n'], order: 10, help: 'Open the general notes in a dialog, with the cursor at the end',
               when: reviewable, run: unpick(openNotes) });
     command({ id: 'panel', leader: 'c', name: 'Comments panel', keys: ['c'], order: 20, help: 'Open or close the panel',

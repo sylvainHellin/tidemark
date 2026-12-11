@@ -133,10 +133,11 @@ ROUND_STYLE = _hide("bn-send bn-pick bn-hl bn-comments bn-chg bn-chg-prev bn-chg
                     "bn-open-notes bn-download bn-restore",
                     "send pick highlight panel changes changes.prev changes.next changes.read export clear notes "
                     "download", ".anno-add .anno-drawer .anno-pop .bn-notes-modal") + ROUND_BAR_STYLE
-# the compare view keeps the change count and steps, without Mark as read; its banner sticks under report.js's bar
-# (z-index 40), so neither the bar nor its More menu, which holds the steps by default, goes under it
+# the compare view keeps the change count and steps, without Mark as read, nor Customize bar, which has no storage to
+# save into there; its banner sticks under report.js's bar (z-index 40), so neither the bar nor its More menu, which
+# holds the steps by default, goes under it
 COMPARE_STYLE = _hide("bn-send bn-pick bn-hl bn-comments bn-chg-read bn-export bn-clear bn-open-notes bn-download "
-                      "bn-restore",
+                      "bn-restore bn-customize",
                       "send pick highlight panel changes.read export clear notes download",
                       ".anno-add .anno-drawer .anno-pop .bn-notes-modal") + ROUND_BAR_STYLE + (
                       ".tm-round-bar{top:var(--bar-h,0);z-index:39}")

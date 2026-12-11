@@ -284,7 +284,7 @@ An action the page does not offer is in neither place: Send to agent on a page o
 With Search off the bar, `/` and the palette still search, and the Search item of the menu opens the search field over the bar.
 While the actions on the bar do not fit, the last ones in the order move into the More menu, and the title shortens down to a minimum width; the bar measures itself again on every resize and orientation change, so the More button never leaves the screen.
 
-Customize bar..., the last item of the More menu, and the palette command `bar.customize` open a centred dialog with one row per action.
+Customize bar..., the last item of the More menu, and the palette command `bar.customize` open a centred dialog with one row per action; a compare view, which cannot store anything, offers neither.
 A row shows the action's icon and name, an "On the bar" checkbox, and Up and Down buttons that move it in the order.
 Every change applies at once, and Reset to default goes back to the defaults for the screen.
 Tab moves through the rows, Space ticks a box, and Done, Esc or a click on the backdrop close the dialog and give the focus back; on a touch screen every control is at least 40 px.

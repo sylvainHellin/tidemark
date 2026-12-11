@@ -214,10 +214,12 @@ class RoundDiff(unittest.TestCase):
         self.assertTrue(page.locator("#bn-menu").is_visible())
         self.assertEqual(page.locator("[data-menu-item='changes.read']:visible, "
                                       "[data-bar-item='changes.read']:visible").count(), 0)
+        # nor Customize bar, which has no storage to save into here
+        self.assertFalse(page.locator("#bn-customize").is_visible())
         self.assertFalse(page.evaluate("bn.commands.find(c => c.id === 'changes.read').when()"))
         self.assertTrue(page.evaluate("bn.commands.find(c => c.id === 'changes.next').when()"))
         # the controls the compare view hides are not offered by the palette either
-        hidden = ("notes", "panel", "pick", "highlight", "export", "download", "clear")
+        hidden = ("notes", "panel", "pick", "highlight", "export", "download", "clear", "bar.customize")
         offered = "bn.commands.filter(c => !c.when || c.when()).map(c => c.id)"
         ids = page.evaluate(offered)
         for i in hidden:
@@ -226,7 +228,7 @@ class RoundDiff(unittest.TestCase):
         page.keyboard.press("Control+K")
         page.wait_for_selector(".bn-pal-q")
         names = page.evaluate("[...document.querySelectorAll('.bn-pal-opt .bn-pal-name')].map(n => n.textContent)")
-        for n in ("General notes", "Comments panel", "Clear all", "Export Markdown"):
+        for n in ("General notes", "Comments panel", "Clear all", "Export Markdown", "Customize bar"):
             self.assertNotIn(n, names)
         # trying a hidden one leaves the page's keys working: ]d (] without Vim keys, on by default) steps to the change
         page.fill(".bn-pal-q", "notes")
@@ -267,6 +269,9 @@ class RoundDiff(unittest.TestCase):
         self.assertIn("comment.selection", page.evaluate(offered))
         page.keyboard.press("Control+Shift+M")
         page.wait_for_selector(".anno-pop textarea")
+        page.keyboard.press("Escape")
+        page.click("#bn-more")
+        self.assertTrue(page.locator("#bn-customize").is_visible(), "the live page's More menu has Customize bar")
 
     def test_compare_views_banner_sits_under_the_page_bar_and_its_menu_in_a_browser(self):
         # the steps through the changes sit in the More menu by default: the banner covers neither it nor the bar
