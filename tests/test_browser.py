@@ -3888,18 +3888,21 @@ HOLD = """() => {
 }"""
 SERVED_HEAD = '<link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js"></script>'
 PASTE_BODY = "<h2>Budget</h2><p id='p1'>The budget grows by ten percent next year.</p>"
+ANSWER_BODY = (PASTE_BODY + "<div class='question' data-id='name' data-type='text'><p class='q-text'>Which name?</p></div>"
+               "<h2>Later</h2><div class='question' data-id='when' data-type='text'><p class='q-text'>When?</p></div>")
+ANSWER = ".question[data-id='name'] textarea.q-input"
 
 
 class PasteImage(Browser):
     """An image pasted into a comment box or the general notes goes to the server, beside the page."""
 
-    def serve(self) -> str:
+    def serve(self, body: str = PASTE_BODY) -> str:
         home = self.dir.resolve()
         docs = home / "docs"
         docs.mkdir()
         (docs / "review.html").write_text(
             '<!DOCTYPE html><html lang="en" data-doc-id="paste-image"><head><meta charset="utf-8"><title>T</title>'
-            f'{SERVED_HEAD}</head><body><main><h1>T</h1>{PASTE_BODY}</main></body></html>')
+            f'{SERVED_HEAD}</head><body><main><h1>T</h1>{body}</main></body></html>')
         for p in (mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(app.Handler, "log_message", lambda *a: None)):
             p.start()
             self.addCleanup(p.stop)
@@ -4136,6 +4139,80 @@ class PasteImage(Browser):
         self.assertTrue(self.page.evaluate(CLIP, [".anno-pop textarea", "drop", "one"]))
         (one,) = self.shots(1)
         self.assertIn(f"![image]({one})", box.input_value())
+
+    def answer_shot(self) -> None:
+        """Waits for a loaded thumbnail under the name card's answer box."""
+        self.page.wait_for_function(
+            "() => { const i = document.querySelector(\".question[data-id='name'] .anno-shots img\"); return i && i.naturalWidth > 0; }")
+
+    def test_pasted_image_in_an_answer_shows_and_exports_under_it(self):
+        """An image pasted into a free-text answer is stored beside the page and exported under that answer."""
+        self.page.goto(self.serve(ANSWER_BODY))
+        self.page.wait_for_selector(".bn-bar")
+        box = self.page.locator(ANSWER)
+        box.fill("Blind name, as in this screenshot:")
+        self.assertTrue(self.page.evaluate(PASTE, [ANSWER, "image"]))
+        self.answer_shot()
+        (shot,) = (self.docs / "review.assets").iterdir()
+        self.assertEqual(shot.suffix, ".png")
+        self.assertEqual(box.input_value(), f"Blind name, as in this screenshot:\n![image]({shot})\n")
+        self.assertEqual(self.page.evaluate("bn.review.answers().name.text"), box.input_value(), "the answer is saved with its image")
+        # the thumbnail sits under the box, after the Vim line, and the next card shows none
+        order = self.page.evaluate("""() => [].map.call(document.querySelector(".question[data-id='name']").children,
+                                       c => c.className.split(' ')[0])""")
+        self.assertLess(order.index("q-input"), order.index("anno-shots"))
+        self.assertEqual(order.index("q-input") + 1, order.index("anno-foot"), "the Vim line stays right under the box")
+        self.assertEqual(self.page.query_selector_all(".question[data-id='when'] .anno-shots img"), [])
+        md = self.page.evaluate("bn.review.markdown()")
+        part = md[md.index("## Answer name"):md.index("## Answer when")]
+        self.assertIn(f"![image]({shot})", part, "the image is exported under its own answer")
+        self.assertIn("Blind name", part)
+        # a reload shows the saved answer's thumbnail again
+        self.page.reload()
+        self.page.wait_for_selector(".bn-bar")
+        self.answer_shot()
+        self.assertIn(f"![image]({shot})", self.page.input_value(ANSWER))
+
+    def test_dropped_image_in_an_answer_uploads_like_a_paste(self):
+        self.page.goto(self.serve(ANSWER_BODY))
+        self.page.wait_for_selector(".bn-bar")
+        self.assertTrue(self.page.evaluate(CLIP, [ANSWER, "drop", "one"]))
+        self.answer_shot()
+        (one,) = (self.docs / "review.assets").iterdir()
+        self.assertEqual(self.page.evaluate("bn.review.answers().name.text"), f"![image]({one})\n")
+
+    def test_answer_changes_only_by_the_image_while_it_uploads(self):
+        """The answer box is read-only during an upload, so nothing half-done is saved or survives a reload."""
+        self.page.goto(self.serve(ANSWER_BODY))
+        self.page.wait_for_selector(".bn-bar")
+        self.page.evaluate(HOLD)
+        self.page.locator(ANSWER).fill("Blind")
+        self.page.evaluate(CLIP, [ANSWER, "paste", "one"])
+        self.page.keyboard.type("More")
+        self.assertEqual(self.page.evaluate("bn.review.answers().name.text"), "Blind")
+        self.assertEqual(self.page.get_attribute(ANSWER, "aria-busy"), "true", "the box shows the upload")
+        self.page.evaluate("release()")
+        self.answer_shot()
+        (one,) = (self.docs / "review.assets").iterdir()
+        self.assertEqual(self.page.evaluate("bn.review.answers().name.text"), f"Blind\n![image]({one})\n")
+        self.assertIsNone(self.page.get_attribute(ANSWER, "aria-busy"))
+
+    def test_clear_all_during_an_upload_leaves_the_answer_empty(self):
+        """Clear all while an image uploads into an answer: the answer stays cleared and the box unlocks."""
+        self.page.goto(self.serve(ANSWER_BODY))
+        self.page.wait_for_selector(".bn-bar")
+        self.page.evaluate(HOLD)
+        self.page.locator(ANSWER).fill("Blind")
+        self.page.evaluate(CLIP, [ANSWER, "paste", "one"])
+        self.page.evaluate("document.getElementById('bn-clear').click()")
+        self.page.get_by_role("alertdialog").get_by_role("button", name="Clear all").click()
+        with self.page.expect_response(lambda r: "/api/assets" in r.url):
+            self.page.evaluate("release()")
+        self.page.wait_for_timeout(300)  # the answer is read and would land
+        self.assertEqual(self.page.input_value(ANSWER), "")
+        self.assertEqual(self.page.evaluate("bn.review.answers()"), {})
+        self.assertFalse(self.page.evaluate(f"document.querySelector(\"{ANSWER}\").readOnly"))
+        self.assertEqual(self.page.query_selector_all(".question[data-id='name'] .anno-shots img"), [])
 
     def test_standalone_page_says_images_need_the_server(self):
         self.open(self.write(PASTE_BODY, "paste-notice"))

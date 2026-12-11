@@ -5012,8 +5012,16 @@
         box.appendChild(ta);
       }
       /* Vim keys as in the comment box; the mode line shows only while its box has focus.
-         Cmd+Enter, or Esc in normal mode (or with Vim keys off), leaves the box so the single keys work again. */
-      [ta, otherBox].forEach(function (t) { if (t) attachBox(t); });
+         Cmd+Enter, or Esc in normal mode (or with Vim keys off), leaves the box so the single keys work again.
+         A free-text answer takes pasted and dropped images as a comment box does, their thumbnails under its
+         mode line (which must stay right after the box for its CSS). */
+      var shots = null;
+      if (ta) {
+        var taVim = attachBox(ta);
+        shots = pasteImages(ta, taVim.mode);
+        box.insertBefore(ui(shots.strip), ta.nextSibling.nextSibling);
+      }
+      if (otherBox) attachBox(otherBox);
       if (otherBox) { // Other's Vim line under its row
         otherBox.nextSibling.classList.add('q-row-foot');
         oli.insertBefore(otherBox.nextSibling, rows[OTHER].btn.nextSibling);
@@ -5034,6 +5042,7 @@
             v.normal(); t.blur();
           }
         });
+        return v;
       }
       function state() {
         var done = isAnswered(answers[id]);
@@ -5080,7 +5089,7 @@
       }
       q.load = function () {
         var a = answers[id] || {};
-        if (ta) ta.value = a.text || '';
+        if (ta) { shots.set(a.text || ''); shots.show(); } // Clear all and Restore drop an image still uploading
         added.slice().forEach(removeOwn);
         if (type !== 'text') (a.added || []).forEach(addOwn);
         inputs.forEach(function (i) { i.checked = !!(a.choice && a.choice.indexOf(i.value) !== -1); });
