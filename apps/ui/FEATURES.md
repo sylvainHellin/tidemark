@@ -129,7 +129,7 @@ plus a "Jobs" tab.
 18. Empty list how-to. **W+M**
 
 ## Page reader (`#/r/<url>` for every page; `#/l/<slug>` goes on to it)
-19. Every page, a lesson included, in an iframe of the page reader; a new url replaces the iframe location (no extra history entries). The lesson reader (`ReaderView.tsx`, its app bar and review bar) was merged into it on 2026-11-25. **M**
+19. Every page, a lesson included, in an iframe of the page reader; a route naming a page the frame does not already show gets a new iframe (no extra history entries), and a link followed in the page moves the route along in the same frame (28). The lesson reader (`ReaderView.tsx`, its app bar and review bar) was merged into it on 2026-11-25. **M**
 20. `reader.css` injected into the page (media-gated to phone widths); prose tables become one card per row in a narrow text column, done by the template (`report.js` + `report.css`) since 2026-11-28. **M**
 21. ~~"Opened" ping~~: removed with the one list; nothing showed it. **W+M**
 22. One bar, the page's own: Back, title, the actions this browser puts on the bar (Customize bar in the More menu; by default search, changes, Pick, Highlight and comments on a desktop, fewer on a tablet or phone), status, More menu. **W+M**
