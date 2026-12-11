@@ -780,9 +780,10 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .anno-foot { display: flex; align-items: center; gap: .5rem; margin: .35rem 0 0; min-height: 1.15rem; }
 .anno-foot .hint { font-size: .7rem; color: var(--muted); margin-left: auto; text-align: right; }
 .anno-foot .hint.warn { color: var(--accent); }
-/* A comment box or the general notes while a pasted image uploads: read-only and dimmed. */
-.anno-pop textarea[aria-busy="true"], .bn-dialog-notes textarea[aria-busy="true"] { opacity: .6; cursor: progress; }
-/* Thumbnails of the images pasted into a comment box or the general notes, under the box. */
+/* A comment box, the general notes or a free-text answer while a pasted image uploads: read-only and dimmed. */
+.anno-pop textarea[aria-busy="true"], .bn-dialog-notes textarea[aria-busy="true"],
+.question textarea.q-input[aria-busy="true"] { opacity: .6; cursor: progress; }
+/* Thumbnails of the images pasted into a comment box, the general notes or a free-text answer, under the box. */
 .anno-shots { display: flex; flex-wrap: wrap; gap: .4rem; margin: .45rem 0 0; }
 .anno-shots img { display: block; max-width: 8rem; max-height: 5.5rem; border: 1px solid var(--line);
                   border-radius: var(--r-s); background: var(--bg); }
