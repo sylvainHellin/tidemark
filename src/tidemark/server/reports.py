@@ -53,6 +53,7 @@ MISS_RESCAN_S = 10  # a 404 under a root triggers a rescan at most this often
 RACY_NS = 50_000_000  # file times tick coarser than the clock: an mtime this close to a scan's start is unsettled
 
 REF_RE = re.compile(r"""(?:src|href|poster|data)\s*=\s*["']([^"'#?]+)""", re.I)
+COMMENT_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.S)  # an HTML comment; one left open runs to the end
 CSS_URL_RE = re.compile(r"""url\(\s*["']?([^"')#?]+)""", re.I)
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 KIND_META = '<meta name="tidemark-kind" content="lesson">'
@@ -298,6 +299,7 @@ class Index:
         self.keys: dict[str, list[str]] = {}  # review key -> URLs of the listed pages carrying it
         self.reviews: dict[str, str] = {}  # review id of a report -> its key
         self.page_keys: dict[Path, tuple[str, str]] = {}  # resolved report file -> (its key, its URL)
+        self.ids: list[tuple[str, str, Path]] = []  # (key, URL, file) of every listed page and page part of one
         self.warned: set[str] = set()  # keys already reported as shared
         self.built = 0.0
         self.last_miss_scan = 0.0
@@ -318,6 +320,9 @@ class Index:
         reviews: dict[str, str] = {}
         page_keys: dict[Path, tuple[str, str]] = {}
         listed: set[Path] = set()  # a page reached through a symlink as well is listed once, under its target
+        found_pages: list[tuple[Path, dict, str | None, list]] = []  # listing candidates, in walk order
+        below_of: dict[Path, set[Path]] = {}  # page file -> the page files it links in a folder below its own
+        ids: list[tuple[str, str, Path]] = []  # (key, URL, file) of every listing candidate, part of a page or not
         for name, root in site.roots.items():
             if not root.is_dir():
                 continue
@@ -345,6 +350,20 @@ class Index:
                     allowed.add(real)
                     for ref in REF_RE.findall(text):
                         self._allow_asset(site.target(ref, p.parent), allowed)
+                    # Pages it links in a folder below its own are part of it, not listed. Its links are read
+                    # from the page's own folder, as the browser reads them at its URL, whichever path (the file
+                    # or a symlink to it) the walk meets first; a link inside an HTML comment does not count.
+                    below = below_of.setdefault(real, set())
+                    for ref in REF_RE.findall(COMMENT_RE.sub("", text)):
+                        target = site.target(ref, real.parent)
+                        if target is None or target.suffix.lower() not in PAGE_EXT:
+                            continue
+                        try:
+                            t = target.resolve()
+                        except (OSError, RuntimeError):  # a symlink loop (RuntimeError before Python 3.13)
+                            continue
+                        if t.parent != real.parent and t.parent.is_relative_to(real.parent):
+                            below.add(t)
                     if real in listed or not site.listed(real):
                         continue
                     listed.add(real)
@@ -362,18 +381,29 @@ class Index:
                     }
                     d = DOC_ID_RE.search(text[:KIND_HEAD])
                     doc_id = html.unescape(d.group(1)) if d else None
-                    key = review_key(doc_id, entry["url"])
-                    keys.setdefault(key, []).append(entry["url"])
-                    full = {**entry, "key": key, "doc_id": doc_id, "file": real, "slug": None,
-                            "sessions": page_sessions(text[:KIND_HEAD])}
-                    if entry["kind"] == "lesson":
-                        slug = full["slug"] = inplace_slug(entry["url"])
-                        lessons[slug] = {**entry, "slug": slug, "file": real, "doc_id": doc_id}
-                    else:
-                        pages.append(entry)
-                        reviews[review_id(key)] = key
-                        page_keys[real] = (key, entry["url"])
-                    entries.append(full)
+                    found_pages.append((real, entry, doc_id, page_sessions(text[:KIND_HEAD])))
+        # Listing is decided after the walk. A page linked from a listed page, in a folder below that page's, is
+        # part of it: served but not listed, though /p/<id> still opens it. A link always goes deeper, so the
+        # shallower pages settle first; a page hidden this way hides nothing.
+        part_of: set[Path] = set()
+        for real, *_ in sorted(found_pages, key=lambda f: len(f[0].parts)):
+            if real not in part_of:
+                part_of |= below_of[real]
+        for real, entry, doc_id, sessions in found_pages:
+            ids.append((review_key(doc_id, entry["url"]), entry["url"], real))
+            if real in part_of:
+                continue
+            key = review_key(doc_id, entry["url"])
+            keys.setdefault(key, []).append(entry["url"])
+            full = {**entry, "key": key, "doc_id": doc_id, "file": real, "slug": None, "sessions": sessions}
+            if entry["kind"] == "lesson":
+                slug = full["slug"] = inplace_slug(entry["url"])
+                lessons[slug] = {**entry, "slug": slug, "file": real, "doc_id": doc_id}
+            else:
+                pages.append(entry)
+                reviews[review_id(key)] = key
+                page_keys[real] = (key, entry["url"])
+            entries.append(full)
         pages.sort(key=lambda d: d["mtime"], reverse=True)
         shared = {k: sorted(u) for k, u in keys.items() if len(u) > 1}
         for k in sorted(set(shared) - self.warned):
@@ -383,6 +413,7 @@ class Index:
             self.pages, self.lessons, self.allowed, self.built = pages, lessons, allowed, time.time()
             self.entries, self.stamps, self.scan_started = entries, stamps, started
             self.keys, self.reviews, self.page_keys, self.warned = keys, reviews, page_keys, set(shared)
+            self.ids = ids
 
     def changed(self) -> bool:
         """Whether a folder or page under the roots changed since the last scan, judged by their mtimes. A stamp
@@ -478,7 +509,8 @@ class Index:
         return None
 
     def permalink(self, doc_id: str) -> list[str]:
-        """The URLs of the listed pages whose data-doc-id is doc_id (a marked page included), for /p/<id>.
+        """The URLs of the pages whose data-doc-id is doc_id, for /p/<id>: listed pages, marked or not, and pages
+        part of another.
         Any change under the roots since the last scan (a page written, moved, renamed or edited) rescans first,
         with no rate limit, since a stale answer would send the reader to the wrong page or hide a duplicate; and
         each page found must still carry the id when read now, else the index rescans again."""
@@ -487,7 +519,7 @@ class Index:
 
         def look() -> list[tuple[str, Path]]:
             with self.lock:
-                return [(e["url"], e["file"]) for e in self.entries if e["key"] == doc_id]
+                return [(url, file) for key, url, file in self.ids if key == doc_id]
 
         asked = time.time_ns()
         if self.changed():

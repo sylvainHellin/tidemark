@@ -116,6 +116,7 @@ The browser tests (`tests/test_browser.py`) open pages in headless Chromium thro
 
 The server publishes the configured roots, the lessons and the library app (the one list of pages); it has no login.
 Under a root it serves pages and the files they link, never hidden folders (`.git`, `.agents`, dotfiles) or build folders (`node_modules`, `dist`, ...), with one exception: a repo's `.sync/`, where agents save the pages a person reads.
+An HTML file that a listed page links, in a folder below that page's folder at any depth, is part of the page: served but not listed; a file linked only from such a file stays listed.
 A symlink is judged by the file it resolves to, so a link into a hidden folder or out of every root is refused, and a link to a servable page is listed once, under the target's own URL.
 
 `/p/<id>` is a page's permanent link: a 302, never cached, to the page whose `data-doc-id` is `<id>`, or to the tutor lesson whose slug it is, opened in the app's reader (`/#/r/<url>`) under the app's bar, as a link from the list opens it.

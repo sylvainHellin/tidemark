@@ -455,6 +455,86 @@ class ServerRoutes(unittest.TestCase):
                       (".syncthing", "x.html"), ("x", ".sync.bak", "y.html")):
             self.assertTrue(reports.hidden(parts), parts)
 
+    def test_linked_pages_below_a_page_are_part_of_it(self):
+        """An HTML file a listed page links to, in a folder below that page's folder (any depth), is part of the
+        page: served, but not listed. One nobody links to, or one linked from a page beside its folder, is listed."""
+        sync = self.home / "docs" / "area" / "repo" / ".sync"
+        (sync / "topic" / "designs" / "sub").mkdir(parents=True)
+        (sync / "topic" / "page.html").write_text(
+            '<title>Topic page</title><a href="designs/a.html">A</a> <a href="./designs/b.html#screen-2">B</a>'
+            ' <iframe src="designs/sub/c.html"></iframe>')
+        (sync / "topic" / "designs" / "a.html").write_text('<title>Design A</title><a href="../page.html">back</a>')
+        (sync / "topic" / "designs" / "b.html").write_text("<title>Design B</title>")
+        (sync / "topic" / "designs" / "sub" / "c.html").write_text("<title>Design C</title>")
+        (sync / "topic" / "designs" / "orphan.html").write_text("<title>Orphan design</title>")
+        # a sibling page linking into a folder that is not below its own: both stay listed
+        (sync / "other").mkdir()
+        (sync / "topic2").mkdir()
+        (sync / "other" / "page2.html").write_text('<title>Other page</title><a href="../topic2/x.html">X</a>')
+        (sync / "topic2" / "x.html").write_text("<title>Topic2 X</title>")
+        self.index.scan()
+        base = "/documents/area/repo/.sync/"
+        listed = {p["url"] for p in self.pages()}
+        items = self.items()
+        for rel in ("topic/page.html", "topic/designs/orphan.html", "other/page2.html", "topic2/x.html"):
+            self.assertIn(base + rel, listed, rel)
+            self.assertIn(base + rel, items, rel)
+        for rel in ("topic/designs/a.html", "topic/designs/b.html", "topic/designs/sub/c.html"):
+            self.assertNotIn(base + rel, listed, rel)
+            self.assertNotIn(base + rel, items, rel)
+            self.assertEqual(self.get(base + rel)[0], 200, rel)
+
+    def test_a_symlink_to_a_page_does_not_change_which_pages_are_part_of_it(self):
+        """A page reached first through a symlink in a shallower folder still owns the pages it links below its own
+        folder: links resolve from the page's own folder, whichever path the walk meets first."""
+        docs = self.home / "docs"
+        (docs / "area" / "deep" / "topic" / "designs").mkdir(parents=True)
+        (docs / "area" / "deep" / "topic" / "page.html").write_text('<title>Deep page</title><a href="designs/m.html">M</a>')
+        (docs / "area" / "deep" / "topic" / "designs" / "m.html").write_text("<title>Mockup M</title>")
+        (docs / "area" / "alias.html").symlink_to("deep/topic/page.html")  # area/ is walked before area/deep/
+        self.index.scan()
+        listed = {p["url"] for p in self.pages()}
+        self.assertIn("/documents/area/deep/topic/page.html", listed)
+        self.assertNotIn("/documents/area/deep/topic/designs/m.html", listed)
+        self.assertNotIn("/documents/area/deep/topic/designs/m.html", self.items())
+        self.assertEqual(self.get("/documents/area/deep/topic/designs/m.html")[0], 200)
+
+    def test_a_link_to_a_symlink_loop_is_skipped(self):
+        """A page linking an HTML symlink that points at itself is listed; the loop does not break the scan."""
+        topic = self.home / "docs" / "area" / "loopy"
+        (topic / "parts").mkdir(parents=True)
+        (topic / "parts" / "loop.html").symlink_to("loop.html")
+        (topic / "page.html").write_text('<title>Loopy page</title><a href="parts/loop.html">loop</a>')
+        self.index.scan()
+        self.assertIn("/documents/area/loopy/page.html", {p["url"] for p in self.pages()})
+
+    def test_a_page_part_of_another_keeps_its_permalink(self):
+        """A page part of another, with its own data-doc-id, is not listed and has no review key of its own, but
+        /p/<id> still opens it."""
+        topic = self.home / "docs" / "area" / "permtopic"
+        (topic / "designs").mkdir(parents=True)
+        (topic / "page.html").write_text('<title>Owner</title><a href="designs/a.html">A</a>')
+        (topic / "designs" / "a.html").write_text(REVIEW_PAGE.format(id="part-own-id"))
+        self.index.scan()
+        url = "/documents/area/permtopic/designs/a.html"
+        self.assertNotIn(url, {p["url"] for p in self.pages()})
+        self.assertNotIn(url, self.items())
+        self.assertNotIn(reports.review_id("part-own-id"), self.index.reviews)
+        self.assertNotIn("part-own-id", self.index.keys)
+        self.assertEqual(self.landing("/p/part-own-id"), url)
+
+    def test_a_link_inside_an_html_comment_does_not_make_a_page_part_of_another(self):
+        topic = self.home / "docs" / "area" / "commented"
+        (topic / "designs").mkdir(parents=True)
+        (topic / "page.html").write_text('<title>Commented</title><!-- <a href="designs/a.html">A</a> -->'
+                                         '<!--\n<iframe src="designs/b.html"></iframe>\n-->')
+        (topic / "designs" / "a.html").write_text("<title>Design A</title>")
+        (topic / "designs" / "b.html").write_text("<title>Design B</title>")
+        self.index.scan()
+        listed = {p["url"] for p in self.pages()}
+        for rel in ("designs/a.html", "designs/b.html"):
+            self.assertIn("/documents/area/commented/" + rel, listed, rel)
+
     # ---- symlinks: what is served is decided by the file a link resolves to ----
     def refused(self, url: str) -> None:
         self.assertEqual(self.get(url)[0], 404, url)
