@@ -2292,11 +2292,29 @@ class Leader(Browser):
         self.page_with("leader-revised", revised=True)
         self.page.keyboard.press(" ")
         items = self.hint()
-        self.assertEqual(items["r"], "Mark as read")
+        self.assertNotIn("r", items, "Space r is the app's reading list, not the page's")
         self.assertEqual(items["d"], "Show or hide changes")
+        self.assertIn("Mark", items["m"])
         self.assertGreater(self.marks(), 0)
+        self.page.keyboard.press("m")
+        self.assertEqual(self.hint(), {"r": "Mark as read"}, "outside the app the group m holds Mark as read alone")
         self.page.keyboard.press("r")
-        self.assertEqual(self.marks(), 0, "Space r marks the page read")
+        self.assertEqual(self.marks(), 0, "Space m r marks the page read")
+
+    def test_a_page_command_keeps_its_key_from_an_added_one(self):
+        self.page_with("leader-clash", revised=True)
+        # order 2000 puts them after the page's own in the list, where the later of two on one key used to win
+        self.page.evaluate("""() => ['c', 'mr'].forEach(l => bn.addCommand({ id: 'test.' + l, name: 'Clash ' + l,
+          leader: l, order: 2000, run: () => { document.body.dataset.clash = l; } }))""")
+        self.page.keyboard.press(" ")
+        self.assertEqual(self.hint()["c"], "Comments panel")
+        self.page.keyboard.press("m")
+        self.assertEqual(self.hint()["r"], "Mark as read")
+        self.page.keyboard.press("r")
+        self.assertEqual(self.marks(), 0, "Space m r stays Mark as read")
+        self.page.keyboard.press(" ")
+        self.page.keyboard.press("c")
+        self.assertIsNone(self.page.evaluate("document.body.dataset.clash || null"), "an added command on a taken key never runs")
 
     def test_a_group_shows_only_when_the_app_commands_are_there(self):
         self.page_with("leader-group")
@@ -2308,7 +2326,7 @@ class Leader(Browser):
           run: () => { document.body.dataset.status = s; } }))""")
         self.page.keyboard.press(" ")
         group = self.hint()["m"]
-        self.assertIn("Status", group)
+        self.assertIn("Mark", group)
         self.assertEqual(self.page.evaluate("""() => [...document.querySelectorAll('.bn-lead-item')]
           .find(i => i.querySelector('kbd').textContent === 'm').querySelectorAll('.bn-lead-sub kbd').length"""), 2,
                          "the group shows its two available sub-keys")
@@ -2328,14 +2346,17 @@ class Leader(Browser):
         self.hint()
         kb.press("Escape")
         self.assertFalse(self.page.evaluate(self.LIVE), "Esc closes the hint")
+        kb.press("m")
         kb.press("r")
         self.assertGreater(self.marks(), 0, "a key after Esc is no leader key")
         kb.press(" ")
         kb.press("z")
         self.assertFalse(self.hint_shown(), "an unbound key closes the hint")
+        kb.press("m")
         kb.press("r")
         self.assertGreater(self.marks(), 0)
         kb.press(" ")
+        kb.press("m")
         kb.press("r")
         self.assertEqual(self.marks(), 0)
 
@@ -2373,15 +2394,16 @@ class Leader(Browser):
         kb = self.page.keyboard
         kb.press(" ")
         kb.press("n")
-        kb.type(" r")
-        self.assertEqual(self.page.evaluate("bn.review.notes()"), " r")
+        kb.type(" mr")
+        self.assertEqual(self.page.evaluate("bn.review.notes()"), " mr")
         self.assertGreater(self.marks(), 0)
         self.page.evaluate("bn.review.closeNotes()")
-        self.page.evaluate("""() => [[' ', true], ['r', false]].forEach(([key, isComposing]) => document.body.dispatchEvent(
-          new KeyboardEvent('keydown', { key, isComposing, bubbles: true, cancelable: true })))""")
+        self.page.evaluate("""() => [[' ', true], ['m', false], ['r', false]].forEach(([key, isComposing]) =>
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing, bubbles: true, cancelable: true })))""")
         self.assertGreater(self.marks(), 0, "a Space an input method composes starts nothing")
         self.assertFalse(self.hint_shown())
         kb.press(" ")
+        kb.press("m")
         kb.press("r")
         self.assertEqual(self.marks(), 0, "the same keys outside the box and the input method run Mark as read")
 
@@ -3794,6 +3816,134 @@ class AppRowStatus(InApp):
         self.target(393)
 
 
+class AppReadingList(InApp):
+    """The reading list: the pages with the tag reading-list, at #/reading below All pages; a page's More menu and a
+    row's status menu put the page on it and take it off."""
+
+    DOC_ID = "reading-list"
+    PAGE = re.compile(r"^Page\b")
+
+    def tags(self) -> list[str]:
+        with urllib.request.urlopen(self.base + "/api/items") as r:
+            items = json.loads(r.read())["items"]
+        return next(i["tags"] for i in items if i["url"] == "/documents/page.html")
+
+    def more_item(self):
+        self.frame.locator("#bn-more").click()
+        return self.frame.locator(".bn-app-reading")
+
+    def test_more_menu_adds_the_page_and_the_list_shows_it(self):
+        self.page.goto(self.base + "/#/reading")
+        expect(self.page.get_by_text("Nothing on the reading list")).to_be_visible()
+        self.assertEqual(self.page.title(), "Reading list · Tidemark")
+        nav = self.page.locator("aside").get_by_role("link", name=re.compile("^Reading list"))
+        expect(nav).to_have_attribute("aria-current", "page")
+        self.open_app()
+        item = self.more_item()
+        expect(item).to_have_text("Add to reading list")
+        with self.page.expect_request(lambda r: r.method == "PATCH" and "/api/items/" in r.url):
+            item.click()
+        expect(self.page.get_by_text("Added to reading list")).to_be_visible()
+        self.assertIn("reading-list", self.tags())
+        expect(self.more_item()).to_have_text("Remove from reading list")
+        self.page.goto(self.base + "/#/reading")
+        expect(self.page.get_by_role("link", name=self.PAGE)).to_have_count(1)
+        expect(self.page.locator("aside").get_by_role("link", name=re.compile("^Reading list"))).to_have_text(re.compile(r"Reading list\s*1"))
+
+    def test_row_menu_takes_the_page_off_and_undo_puts_it_back(self):
+        self.page.goto(self.base + "/#/reading")
+        expect(self.page.get_by_text("Nothing on the reading list")).to_be_visible()
+        self.page.goto(self.base + "/#/")
+        row = self.page.locator("li", has=self.page.get_by_role("link", name=self.PAGE))
+        row.get_by_role("button", name="Status: Open").click()
+        self.page.get_by_role("menuitem", name="Add to reading list").click()
+        expect(self.page.get_by_text("Added to reading list")).to_be_visible()
+        self.assertEqual(self.tags(), ["reading-list"])
+        self.page.goto(self.base + "/#/reading")
+        row = self.page.locator("li", has=self.page.get_by_role("link", name=self.PAGE))
+        row.get_by_role("button", name="Status: Open").click()
+        self.page.get_by_role("menuitem", name="Remove from reading list").click()
+        expect(self.page.get_by_text("Removed from reading list")).to_be_visible()
+        expect(self.page.get_by_text("Nothing on the reading list")).to_be_visible()
+        self.assertEqual(self.tags(), [])
+        self.page.locator("[data-sonner-toast]", has_text="Removed from reading list").get_by_role("button", name="Undo").click()
+        expect(self.page.get_by_role("link", name=self.PAGE)).to_have_count(1)
+        self.assertEqual(self.tags(), ["reading-list"])
+
+    def test_phone_header_picks_the_reading_list(self):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.page.goto(self.base + "/#/")
+        self.page.get_by_role("button", name="All pages").click()
+        self.page.get_by_role("menuitem", name=re.compile("^Reading list")).click()
+        self.page.wait_for_url(re.compile(r"#/reading$"))
+        expect(self.page.get_by_role("button", name="Reading list")).to_be_visible()
+
+    def test_undo_held_back_keeps_a_tag_added_meanwhile(self):
+        """Tag edits on one page run in turn, each from the tags the one before left: an Undo the network holds back,
+        then Tag as lesson, ends with the lesson tag and its marker in the file, off the reading list."""
+        self.open_app()
+        self.more_item().click()
+        expect(self.page.get_by_text("Added to reading list")).to_be_visible()
+        self.assertEqual(self.tags(), ["reading-list"])
+        held, patches = [], []
+
+        def hold(route):  # the first PATCH waits, the others go through
+            if route.request.method == "PATCH":
+                patches.append(route.request.post_data)
+                if len(patches) == 1:
+                    return held.append(route)
+            route.continue_()
+
+        self.ctx.route(lambda url: "/api/items/" in url, hold)
+        with self.page.expect_request(lambda r: r.method == "PATCH" and "/api/items/" in r.url):
+            self.page.locator("[data-sonner-toast]", has_text="Added to reading list").get_by_role("button", name="Undo").click()
+        for _ in range(50):
+            if held:
+                break
+            self.page.wait_for_timeout(20)
+        self.assertEqual(len(held), 1, "the Undo is held back")
+        self.frame.locator("#bn-more").click()
+        self.frame.locator(".bn-app-tags").click()
+        self.page.get_by_role("button", name=re.compile("^Tag as lesson")).click()
+        self.page.wait_for_timeout(300)
+        held.pop().continue_()
+        deadline = time.time() + 5
+        while time.time() < deadline and self.tags() != ["lesson"]:
+            self.page.wait_for_timeout(100)
+        self.assertEqual(self.tags(), ["lesson"], "the Undo took reading-list off and kept lesson")
+        self.assertIn('name="tidemark-kind" content="lesson"', (self.dir / "docs" / "page.html").read_text(), "the marker stays")
+
+
+class AppReadingListLesson(InApp):
+    """A page with the lesson marker goes on the reading list and off it with its lesson tag and its marker kept."""
+
+    DOC_ID = "reading-lesson"
+    MARKER = '<meta name="tidemark-kind" content="lesson">'
+    EXTRA = {"page.html": f'<!DOCTYPE html><html lang="en" data-doc-id="{DOC_ID}"><head><meta charset="utf-8">\n{MARKER}'
+             '<title>Page</title><link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js"></script>'
+             '</head><body><main><h1>Page</h1><p>Text.</p></main></body></html>'}  # the page with the marker, before the server scans
+
+    def tags(self) -> list[str]:
+        with urllib.request.urlopen(self.base + "/api/items") as r:
+            items = json.loads(r.read())["items"]
+        return sorted(next(i["tags"] for i in items if i["url"] == "/documents/page.html"))
+
+    def test_add_and_remove_keep_the_lesson_tag_and_the_marker(self):
+        self.assertEqual(self.tags(), ["lesson"])
+        self.page.goto(self.base + "/#/")
+        row = self.page.locator("li", has=self.page.get_by_role("link", name=re.compile(r"^Page\b")))
+        row.get_by_role("button", name="Status: Open").click()
+        self.page.get_by_role("menuitem", name="Add to reading list").click()
+        expect(self.page.get_by_text("Added to reading list")).to_be_visible()
+        self.assertEqual(self.tags(), ["lesson", "reading-list"])
+        self.assertIn(self.MARKER, (self.dir / "docs" / "page.html").read_text())
+        row.get_by_role("button", name="Status: Open").click()
+        self.page.get_by_role("menuitem", name="Remove from reading list").click()
+        expect(self.page.get_by_text("Removed from reading list")).to_be_visible()
+        self.assertEqual(self.tags(), ["lesson"])
+        self.assertIn(self.MARKER, (self.dir / "docs" / "page.html").read_text())
+
+
 class Palette(Browser):
     """Cmd+K (Ctrl+K) or, with Vim keys, `:` opens a palette of the commands the page offers now; bn.addCommand adds
     commands to the same list (the app adds its page-bar actions this way)."""
@@ -5186,7 +5336,7 @@ class AppLeader(InApp):
         items = dict(inner.evaluate("""() => [...document.querySelectorAll('.bn-lead-item')].map(i =>
           [i.querySelector('kbd').textContent, i.querySelector('.bn-lead-name').textContent.trim()])"""))
         self.assertEqual(items["b"], "Back to the list")
-        self.assertIn("Status", items["m"])
+        self.assertIn("Mark", items["m"])
         self.page.wait_for_timeout(400)  # past the click's tap timer
         self.assertFalse(self.page.evaluate(self.HIDDEN), "the bar is shown")
         kb.press("Escape")
@@ -5198,6 +5348,23 @@ class AppLeader(InApp):
             kb.press("m")
             kb.press("d")
         expect(self.status).to_have_attribute("aria-label", "Status: Done")
+
+    def test_space_r_adds_the_page_to_the_reading_list(self):
+        self.open_app()
+        inner = self.page.frames[1]
+        inner.evaluate("bn.review.vim(true)")
+        self.frame.locator("main p").click()
+        kb = self.page.keyboard
+        kb.press(" ")
+        inner.wait_for_selector(".bn-lead-item")
+        items = dict(inner.evaluate("""() => [...document.querySelectorAll('.bn-lead-item')].map(i =>
+          [i.querySelector('kbd').textContent, i.querySelector('.bn-lead-name').textContent.trim()])"""))
+        self.assertEqual(items["r"], "Add to reading list")
+        self.assertIn("Mark", items["m"])
+        with self.page.expect_request(lambda r: r.method == "PATCH" and "/api/items/" in r.url) as req:
+            kb.press("r")
+        self.assertIn("reading-list", json.loads(req.value.post_data)["tags"])
+        expect(self.page.get_by_text("Added to reading list")).to_be_visible()
 
     def test_space_works_before_the_page_has_the_focus(self):
         self.open_app()
@@ -5330,6 +5497,71 @@ def _extra_page(doc_id: str, title: str) -> str:
     return (f'<!DOCTYPE html><html lang="en" data-doc-id="{doc_id}"><head><meta charset="utf-8"><title>{title}</title>'
             '<link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js"></script>'
             f'</head><body><main><h1>{title}</h1><p>Text.</p></main></body></html>')
+
+
+class AppReadingListSelect(InApp):
+    """The select bar's Reading list adds every selected page to the reading list with its other tags kept, in one
+    toast; a page whose change fails stays selected and the toast says how many were added."""
+
+    DOC_ID = "reading-select"
+    EXTRA = {"alpha.html": _extra_page("reading-sel-alpha", "Alpha"), "beta.html": _extra_page("reading-sel-beta", "Beta")}
+    START = {"/documents/page.html": ["paper"], "/documents/alpha.html": ["llm", "reading-list"], "/documents/beta.html": []}
+
+    def items(self) -> dict[str, dict]:
+        with urllib.request.urlopen(self.base + "/api/items") as r:
+            return {i["url"]: i for i in json.loads(r.read())["items"]}
+
+    def setUp(self):
+        super().setUp()
+        for url, item in self.items().items():
+            req = urllib.request.Request(self.base + "/api/items/" + item["id"], method="PATCH",
+                                         data=json.dumps({"tags": self.START[url]}).encode(), headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req).close()
+
+    def select(self, *titles):
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main a[href^='#/r/']").nth(2).wait_for()
+        self.page.get_by_role("button", name="Select", exact=True).click()
+        for t in titles:
+            self.page.get_by_label(f"Select {t}").click()
+        self.bar = self.page.get_by_role("toolbar", name="Selection")
+        expect(self.bar.get_by_text(f"{len(titles)} selected")).to_be_visible()
+
+    def test_adds_the_selected_pages_and_keeps_their_tags(self):
+        self.select("Page", "Alpha", "Beta")
+        self.bar.get_by_role("button", name="Reading list").click()
+        expect(self.page.get_by_text("2 pages added to reading list")).to_be_visible()
+        expect(self.bar.get_by_text("0 selected")).to_be_visible()
+        tags = {url: i["tags"] for url, i in self.items().items()}
+        self.assertEqual(tags, {"/documents/page.html": ["paper", "reading-list"], "/documents/alpha.html": ["llm", "reading-list"],
+                                "/documents/beta.html": ["reading-list"]})
+
+    def test_a_page_that_fails_stays_selected(self):
+        beta = "/api/items/" + self.items()["/documents/beta.html"]["id"]
+        self.ctx.route(lambda url: beta in url,
+                       lambda route: route.fulfill(status=404, content_type="application/json", body='{"error": "no such page"}')
+                       if route.request.method == "PATCH" else route.continue_())
+        self.select("Page", "Alpha", "Beta")
+        self.bar.get_by_role("button", name="Reading list").click()
+        expect(self.page.get_by_text("Added 1 of 2 to the reading list; 1 failed")).to_be_visible()
+        expect(self.bar.get_by_text("1 selected")).to_be_visible()
+        expect(self.page.get_by_label("Select Beta")).to_be_checked()
+        expect(self.page.get_by_label("Select Page")).not_to_be_checked()
+        tags = {url: i["tags"] for url, i in self.items().items()}
+        self.assertEqual(tags["/documents/page.html"], ["paper", "reading-list"])
+        self.assertEqual(tags["/documents/beta.html"], [])
+
+    def test_the_bar_fits_a_phone(self):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.select("Page")
+        for width in (390, 320):
+            self.page.set_viewport_size({"width": width, "height": 640})
+            # a button's text fits in it (the icon-only × has a wider touch area than its box) and every button in the bar
+            clipped = self.bar.evaluate("""bar => { const r = bar.getBoundingClientRect();
+              return [...bar.querySelectorAll('button')].filter(b => { const c = b.getBoundingClientRect();
+                return (b.textContent.trim() && b.scrollWidth > b.clientWidth + 1) || c.right > r.right + 0.5 || c.left < r.left - 0.5; })
+                .map(b => b.textContent.trim() || b.getAttribute('aria-label')); }""")
+            self.assertEqual(clipped, [], f"every button of the select bar shows whole at {width} px")
 
 
 class AppListVim(InApp):

@@ -2,6 +2,7 @@
      #/                 the one list: every page, the tutor's lessons and the pages under the roots, by status and tag
      #/p/<id>           the list of one registry project
      #/unlinked         the list of pages without a project
+     #/reading          the reading list: the pages with the tag reading-list
      #/reports[?area=a]  the list of one area (first folders under a root); without an area, the whole list
      #/l/<slug>         a lesson by its slug (a tutor lesson, or a page with the lesson tag: page-<hash>); goes on to #/r/<url>
      #/r/<url>          read one page in the app, a lesson included (url: its server path, encoded)
@@ -15,6 +16,7 @@ export type Route =
   | { name: 'home' }
   | { name: 'project'; id: string }
   | { name: 'unlinked' }
+  | { name: 'reading' }
   | { name: 'lesson'; slug: string }
   | { name: 'new' }
   | { name: 'jobs' }
@@ -37,6 +39,7 @@ export function parse(hash: string): Route {
   if (parts[0] === 'p' && parts[1]) return { name: 'project', id: dec(parts[1]) }
   if (parts[0] === 'r' && parts[1]) return { name: 'page', url: '/' + dec(parts[1]) }
   if (parts[0] === 'unlinked') return { name: 'unlinked' }
+  if (parts[0] === 'reading') return { name: 'reading' }
   if (parts[0] === 'new' || parts[0] === 'links') return { name: 'new' }
   if (parts[0] === 'jobs') return { name: 'jobs' }
   if (parts[0] === 'reports') {
@@ -77,6 +80,7 @@ export function navigate(hash: string, opts: { replace?: boolean } = {}) {
 export const lessonHash = (slug: string) => `#/l/${encodeURIComponent(slug)}`
 export const projectHash = (id: string) => `#/p/${encodeURIComponent(id)}`
 export const pageHash = (url: string) => `#/r/${encodeURIComponent(url.replace(/^\//, ''))}`
+export const readingHash = '#/reading'
 export const areaHash = (area = '') => (area ? `#/reports?area=${encodeURIComponent(area)}` : '#/')
 /** Where a page of the list opens: the page reader, for a lesson too. */
 export const itemHash = (i: Pick<Item, 'url'>) => pageHash(i.url)

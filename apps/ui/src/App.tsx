@@ -83,7 +83,9 @@ export default function App() {
             ? 'Jobs · Tidemark'
             : route.name === 'area'
               ? `${route.area} · Tidemark`
-              : 'Tidemark'
+              : route.name === 'reading'
+                ? 'Reading list · Tidemark'
+                : 'Tidemark'
     window.scrollTo(0, 0)
   }, [hash]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -97,6 +99,9 @@ export default function App() {
       break
     case 'unlinked':
       view = <ListView scope={{ kind: 'unlinked' }} />
+      break
+    case 'reading':
+      view = <ListView scope={{ kind: 'reading' }} />
       break
     case 'area':
       view = <ListView scope={{ kind: 'area', area: route.area }} />

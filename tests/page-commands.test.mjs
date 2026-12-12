@@ -2,6 +2,7 @@
 //     node --test tests/*.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { barCommands } from '../apps/ui/src/lib/page-commands.ts'
 
 const LABEL = { open: 'Open', sent: 'Sent', done: 'Done', archived: 'Archived' }
@@ -17,6 +18,7 @@ function actions(over = {}) {
     download: () => log.push('download'),
     alone: () => log.push('alone'),
     status: { now: 'done', settable: ['open', 'done', 'archived'], label: LABEL, set: (s) => log.push(`status ${s}`) },
+    reading: { on: false, toggle: () => log.push('reading') },
     ...over,
   }
   return { a, log, setSize: (v) => { size = v } }
@@ -28,7 +30,7 @@ test('every bar action is a command, and a lesson step only where there is one',
   const { a } = actions()
   assert.deepEqual(barCommands(a).map((c) => c.name), [
     'Back to the list', 'Copy link', 'Larger text', 'Smaller text', 'Later lesson', 'Download for offline',
-    'Open the page alone', 'Status: Open', 'Status: Done', 'Status: Archived',
+    'Open the page alone', 'Status: Open', 'Status: Done', 'Status: Archived', 'Add to reading list',
   ])
   assert.equal(byId(barCommands(a))['app.later'].help, 'Lesson 3', 'the lesson title is searchable')
 })
@@ -65,11 +67,36 @@ test('a page without a list entry has no status commands', () => {
   assert.ok(!ids.includes('app.later'))
 })
 
+test('the reading list command is named by the state and toggles it', () => {
+  const { a, log } = actions()
+  const add = byId(barCommands(a))['app.reading']
+  assert.equal(add.name, 'Add to reading list')
+  add.run()
+  assert.deepEqual(log, ['reading'])
+  const remove = byId(barCommands({ ...a, reading: { on: true, toggle: a.reading.toggle } }))['app.reading']
+  assert.equal(remove.name, 'Remove from reading list')
+  assert.equal(byId(barCommands({ ...a, reading: undefined }))['app.reading'], undefined, 'no command for a page the list does not have')
+})
+
 test('the bar commands carry the leader keys of the key map', () => {
   const { a } = actions()
   const leader = Object.fromEntries(barCommands(a).filter((c) => c.leader).map((c) => [c.id, c.leader]))
   assert.deepEqual(leader, {
     'app.back': 'b', 'app.copy': 'l', 'app.text.larger': '+', 'app.text.smaller': '-',
-    'app.status.open': 'mo', 'app.status.done': 'md', 'app.status.archived': 'ma',
+    'app.status.open': 'mo', 'app.status.done': 'md', 'app.status.archived': 'ma', 'app.reading': 'r',
   })
+})
+
+test("the app's leader keys take no key of the page's own commands", () => {
+  // every `leader: '…'` of template/report.js's own commands; a key both claim would run only one of them
+  const src = readFileSync(new URL('../template/report.js', import.meta.url), 'utf8')
+  const page = [...src.matchAll(/\bleader: '([^']+)'/g)].map((m) => m[1])
+  assert.ok(page.includes('mr') && !page.includes('r'), 'Mark as read is Space m r, so Space r is free')
+  const { a } = actions()
+  for (const c of barCommands(a).filter((c) => c.leader)) {
+    for (const p of page) {
+      assert.ok(c.leader !== p && !c.leader.startsWith(p) && !p.startsWith(c.leader),
+        `${c.id} on Space ${c.leader} clashes with the page's Space ${p}`)
+    }
+  }
 })

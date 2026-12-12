@@ -2,7 +2,7 @@
 //     node --test tests/*.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rankTags } from '../apps/ui/src/lib/tags.ts'
+import { rankTags, READING_TAG, onReadingList, withReading } from '../apps/ui/src/lib/tags.ts'
 
 const items = [{ tags: ['lesson', 'llm'] }, { tags: ['lesson', 'rope'] }, { tags: ['lesson', 'llm', 'attention'] }, { tags: [] }]
 
@@ -23,4 +23,21 @@ test('picked tags come first, kept even when no page in view carries them', () =
     { tag: 'llm', count: 2 },
     { tag: 'attention', count: 1 },
   ])
+})
+
+test('a page is on the reading list when it carries the tag reading-list', () => {
+  assert.equal(READING_TAG, 'reading-list')
+  assert.equal(onReadingList({ tags: ['lesson', 'reading-list'] }), true)
+  assert.equal(onReadingList({ tags: ['reading', 'list', 'Reading-List'] }), false, 'only the exact lower-case tag counts')
+  assert.equal(onReadingList({ tags: [] }), false)
+})
+
+test('withReading adds or takes away the tag and keeps the others in their order', () => {
+  assert.deepEqual(withReading(['lesson', 'llm'], true), ['lesson', 'llm', 'reading-list'])
+  assert.deepEqual(withReading(['reading-list', 'lesson', 'llm'], false), ['lesson', 'llm'])
+  assert.deepEqual(withReading(['lesson', 'reading-list'], true), ['lesson', 'reading-list'], 'no second copy')
+  assert.deepEqual(withReading(['lesson'], false), ['lesson'])
+  const tags = ['a']
+  withReading(tags, true)
+  assert.deepEqual(tags, ['a'], 'the list it was given is left alone')
 })

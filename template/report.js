@@ -410,13 +410,14 @@
   });
 
   /* ---------- Leader keys: with Vim keys, Space outside a text box, then the keys of a command's `leader` ----------
-     After a short pause a hint lists the next keys of the commands the page offers now (when() true); a group (m in
-     the app) shows its own keys and opens on its key. The last key runs the command; Esc, an unbound key, a Cmd, Ctrl
-     or Alt key, or a click cancels. With Vim keys Ctrl+D, Ctrl+U and Ctrl+F also scroll down half a page, up half a
-     page and down a page, carrying the page cursor (Page cursor in setupPage). The listener
-     sits on window in the capture phase, so a leader's keys reach no other handler (the app's Esc among them). */
-  var LEAD_GROUPS = { m: 'Status' }, lead = null;
-  /* The keys that can follow seq: { key, cmd } for a command, { key, subs } for a group; letters first. */
+     After a short pause a hint lists the next keys of the commands the page offers now (when() true); a group (m:
+     Mark as read, and the app's status keys) shows its own keys and opens on its key. The last key runs the command;
+     Esc, an unbound key, a Cmd, Ctrl or Alt key, or a click cancels. With Vim keys Ctrl+D, Ctrl+U and Ctrl+F also
+     scroll down half a page, up half a page and down a page, carrying the page cursor (Page cursor in setupPage). The
+     listener sits on window in the capture phase, so a leader's keys reach no other handler (the app's Esc among them). */
+  var LEAD_GROUPS = { m: 'Mark' }, lead = null;
+  /* The keys that can follow seq: { key, cmd } for a command, { key, subs } for a group; letters first. Of two
+     commands offered on one sequence the page's own keeps it over one bn.addCommand added, then the first in order. */
   function leadNext(seq) {
     var out = [], at = {};
     commands.forEach(function (c) {
@@ -424,7 +425,7 @@
       if (!l || l.length <= seq.length || l.slice(0, seq.length) !== seq || !c.when()) return;
       var k = l.charAt(seq.length), x = at[k];
       if (!x) { x = at[k] = { key: k, cmd: null, subs: [] }; out.push(x); }
-      if (l.length === seq.length + 1) x.cmd = c;
+      if (l.length === seq.length + 1) { if (!x.cmd || (x.cmd.ext && !c.ext)) x.cmd = c; }
       else x.subs.push(l.charAt(seq.length + 1));
     });
     function letter(k) { return /[a-z]/i.test(k) ? 0 : 1; }
@@ -1584,7 +1585,7 @@
     /* Mark as read runs wherever its button sits (the bar or the More menu), unless a dialog or a figure covers the page;
        the compare view has nothing to mark read */
     function uncovered() { var lb = $('bn-lightbox'); return !modal && !(lb && !lb.hidden); }
-    command({ id: 'changes.read', leader: 'r', name: 'Mark as read', when: function () { return !cmp && changed() && uncovered(); },
+    command({ id: 'changes.read', leader: 'mr', name: 'Mark as read', when: function () { return !cmp && changed() && uncovered(); },
               help: 'Mark this version as read: the change marks go away', run: function () { api.markRead(); } });
     listen(document, 'keydown', function (e) {
       if (!stops.length || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || editable(e.target)) return;

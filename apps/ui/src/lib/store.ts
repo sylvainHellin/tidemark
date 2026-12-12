@@ -8,6 +8,8 @@ import { api, isActive, type InboxItem, type Item, type Job, type Project, type 
 import { useDraft } from './draft'
 import { setProjectOrder } from './format'
 import { lessonHash, navigate } from './router'
+import { serialByKey } from './serial'
+import { withReading } from './tags'
 
 const LS_VIEW = 'ap-view'
 
@@ -52,6 +54,15 @@ interface State {
   patchItem(id: string, body: ItemPatch): Promise<Item>
   /** PATCH api/items {ids, status}: one status for several pages, all or none. */
   patchMany(ids: string[], status: Status): Promise<Item[]>
+  /** Change a page's tags: the edits of one page run one after the other, each on the tags the one before left (the
+      page's tags in the list when it runs), so an edit never sends tags another one has changed meanwhile. Null when
+      the edit changes nothing (no PATCH); quiet: a failure shows no toast. */
+  editTags(id: string, edit: (tags: string[]) => string[], quiet?: boolean): Promise<Item | null>
+  /** Add a page to the reading list or take it off (its tag reading-list), with Undo in the toast; quiet: no toast. */
+  setReading(id: string, on: boolean, quiet?: boolean): Promise<void>
+  /** Add several pages to the reading list in turn (one PATCH each, as the tags differ), every one tried: how many
+      were added, how many were on it already, and the ids of those that failed. */
+  addManyToReading(ids: string[]): Promise<{ added: number; already: number; failed: string[] }>
   linkProject(id: string, project: string): Promise<void>
   unlinkProject(id: string, project: string): Promise<void>
   addLinks(text: string, note: string): Promise<InboxItem[]>
@@ -82,6 +93,17 @@ export const useStore = create<State>()((set, get) => {
     const known = new Set(get().projects.map((p) => p.id))
     return { ...i, unknown_projects: get().projects.length ? i.projects.filter((p) => !known.has(p)) : i.unknown_projects || [] }
   }
+
+  /** PATCH api/items/<id> and put the page the server sends back into the list; no toast. */
+  async function sendPatch(id: string, body: ItemPatch): Promise<Item> {
+    const m = await api<Item>(`items/${encodeURIComponent(id)}`, { method: 'PATCH', body })
+    const next = withUnknown(m)
+    set({ pages: newestFirst(get().pages.map((i) => (i.url === next.url ? next : i))) })
+    return next
+  }
+
+  /** the tag edits, one queue per page (editTags) */
+  const tagEdits = serialByKey()
 
   return {
     pages: [],
@@ -159,10 +181,7 @@ export const useStore = create<State>()((set, get) => {
 
     async patchItem(id, body) {
       try {
-        const m = await api<Item>(`items/${encodeURIComponent(id)}`, { method: 'PATCH', body })
-        const next = withUnknown(m)
-        set({ pages: newestFirst(get().pages.map((i) => (i.url === next.url ? next : i))) })
-        return next
+        return await sendPatch(id, body)
       } catch (e) {
         toast.error((e as Error).message)
         throw e
@@ -179,6 +198,42 @@ export const useStore = create<State>()((set, get) => {
         toast.error((e as Error).message)
         throw e
       }
+    },
+
+    editTags(id, edit, quiet) {
+      return tagEdits(id, async () => {
+        const i = get().pages.find((x) => x.id === id)
+        if (!i) throw new Error('This page is no longer in the list')
+        const tags = edit(i.tags)
+        if (tags.length === i.tags.length && tags.every((t, n) => t === i.tags[n])) return null
+        return quiet ? sendPatch(id, { tags }) : get().patchItem(id, { tags })
+      })
+    },
+
+    async setReading(id, on, quiet) {
+      const i = get().pages.find((x) => x.id === id)
+      if (!i) return
+      await get().editTags(id, (tags) => withReading(tags, on))
+      if (!quiet)
+        toast.success(on ? 'Added to reading list' : 'Removed from reading list', {
+          description: i.title,
+          action: { label: 'Undo', onClick: () => void get().setReading(id, !on, true).catch(() => {}) },
+        })
+    },
+
+    async addManyToReading(ids) {
+      let added = 0
+      let already = 0
+      const failed: string[] = []
+      for (const id of ids) {
+        try {
+          if (await get().editTags(id, (tags) => withReading(tags, true), true)) added++
+          else already++
+        } catch {
+          failed.push(id)
+        }
+      }
+      return { added, already, failed }
     },
 
     async linkProject(id, project) {

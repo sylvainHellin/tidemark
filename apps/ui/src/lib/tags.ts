@@ -15,3 +15,15 @@ export function rankTags(items: { tags: string[] }[], picked: string[]): TagCoun
     .map(([tag, count]) => ({ tag, count }))
   return [...picked.map((tag) => ({ tag, count: counts.get(tag) || 0 })), ...rest]
 }
+
+/** The reading list is the pages that carry this tag: it goes through PATCH api/items like any tag, so it syncs,
+    filters and searches as one, and the edit moves the page's change time, which orders the list. */
+export const READING_TAG = 'reading-list'
+
+export const onReadingList = (i: { tags: string[] }) => i.tags.includes(READING_TAG)
+
+/** The tags with the reading list's tag added (at the end) or taken away, the others kept in their order. */
+export function withReading(tags: string[], on: boolean): string[] {
+  if (!on) return tags.filter((t) => t !== READING_TAG)
+  return tags.includes(READING_TAG) ? [...tags] : [...tags, READING_TAG]
+}

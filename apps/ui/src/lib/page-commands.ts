@@ -22,6 +22,8 @@ export interface BarCommandActions {
   alone: () => void
   /** the page's status now, the statuses a person sets (with their labels) and how to set one */
   status?: { now: string; settable: readonly string[]; label: Record<string, string>; set: (s: string) => void }
+  /** whether the page is on the reading list, and how to add it or take it off */
+  reading?: { on: boolean; toggle: () => void }
 }
 
 export function barCommands(a: BarCommandActions): PageCommand[] {
@@ -42,5 +44,7 @@ export function barCommands(a: BarCommandActions): PageCommand[] {
       out.push({ id: `app.status.${v}`, name: `Status: ${st.label[v]}`, leader: `m${v[0]}`, help: `Set the page's status to ${st.label[v]}`, when: () => st.now !== v, run: () => st.set(v) })
     }
   }
+  const r = a.reading
+  if (r) out.push({ id: 'app.reading', name: r.on ? 'Remove from reading list' : 'Add to reading list', leader: 'r', help: 'The reading list: the pages put aside to read', run: r.toggle })
   return out
 }

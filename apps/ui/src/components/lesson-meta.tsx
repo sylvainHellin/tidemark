@@ -86,19 +86,20 @@ export const normTag = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase(
 /** The tags of a page: × removes one, the field adds one (Enter or comma), Backspace in an empty field takes the last.
     The lesson tag of a tutor lesson stays. */
 export function TagEditor({ item, autoFocus, onKindChange }: { item: Item; autoFocus?: boolean; onKindChange?: () => void }) {
-  const patch = useStore((s) => s.patchItem)
+  const editTags = useStore((s) => s.editTags)
   const all = useStore((s) => s.pages)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const known = useMemo(() => [...new Set(all.flatMap((i) => i.tags))].filter((t) => !item.tags.includes(t)).sort(), [all, item.tags])
   const locked = (t: string) => t === LESSON_TAG && item.origin === 'tutor'
-  const save = async (tags: string[]) => {
+  /* each change applies to the tags the page has when its turn comes (store.editTags), not to those shown now */
+  const save = async (edit: (tags: string[]) => string[]) => {
     if (busy) return
     setBusy(true)
     try {
-      const next = await patch(item.id, { tags })
-      if (!!next.slug !== !!item.slug) {
+      const next = await editTags(item.id, edit)
+      if (next && !!next.slug !== !!item.slug) {
         setBusy(false)
         onKindChange?.() // the page moves to the other reader: the dialog closes first
         return
@@ -112,15 +113,16 @@ export function TagEditor({ item, autoFocus, onKindChange }: { item: Item; autoF
   const add = (raw: string) => {
     const fresh = raw.split(',').map(normTag).filter((t) => t && !item.tags.includes(t))
     setText('')
-    if (fresh.length) save([...item.tags, ...new Set(fresh)])
+    if (fresh.length) save((tags) => [...tags, ...[...new Set(fresh)].filter((t) => !tags.includes(t))])
   }
+  const remove = (t: string) => save((tags) => tags.filter((x) => x !== t))
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault()
       add(text)
     } else if (e.key === 'Backspace' && !text) {
       const last = [...item.tags].reverse().find((t) => !locked(t))
-      if (last) save(item.tags.filter((t) => t !== last))
+      if (last) remove(last)
     }
   }
   const listId = `tags-${item.id}`
@@ -140,7 +142,7 @@ export function TagEditor({ item, autoFocus, onKindChange }: { item: Item; autoF
                 disabled={busy}
                 aria-label={`Remove tag ${t}`}
                 title={t === LESSON_TAG ? 'Remove the lesson tag (and the lesson marker in the file)' : `Remove ${t}`}
-                onClick={() => save(item.tags.filter((x) => x !== t))}
+                onClick={() => remove(t)}
                 className="grid size-4 place-items-center rounded-[4px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
               >
                 <XIcon className="size-3" />
@@ -175,7 +177,7 @@ export function TagEditor({ item, autoFocus, onKindChange }: { item: Item; autoF
         </datalist>
       </div>
       {item.origin === 'report' && !item.tags.includes(LESSON_TAG) ? (
-        <button type="button" disabled={busy} onClick={() => save([...item.tags, LESSON_TAG])} className="self-start text-xs text-muted-foreground underline decoration-border underline-offset-[3px] hover:text-primary">
+        <button type="button" disabled={busy} onClick={() => save((tags) => (tags.includes(LESSON_TAG) ? tags : [...tags, LESSON_TAG]))} className="self-start text-xs text-muted-foreground underline decoration-border underline-offset-[3px] hover:text-primary">
           Tag as lesson (writes the lesson marker into the page file)
         </button>
       ) : null}

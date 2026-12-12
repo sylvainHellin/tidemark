@@ -1,7 +1,7 @@
 /* #/r/<url>: every page inside the app, a lesson (a page with the lesson tag, or a tutor lesson) included.
    The app puts Back and the page's status into the page's own top bar (same origin), and its own items into that
-   bar's More menu (text size, Hide the bar, Earlier and Later lesson on a lesson, Copy link, Download for offline,
-   Open the page alone), so one bar carries the title; a page without that bar (no report.js) gets the app's bar.
+   bar's More menu (Add to reading list or Remove from reading list, text size, Hide the bar, Earlier and Later lesson
+   on a lesson, Copy link, Download for offline, Open the page alone), so one bar carries the title; a page without that bar (no report.js) gets the app's bar.
    The status button opens a menu of the other statuses (PATCH api/items/<id>) and Tags and projects…, which opens
    the details dialog (status, tags, projects), as does the same item in the More menu.
    The same actions, and one per status to set, join the page's command list (bn.addCommand in report.js), so the
@@ -18,7 +18,7 @@
    #/l/<slug>, the old lesson reader's route, goes on to the page (LessonRedirect).
    "Download for offline" saves the page with its template files and images in the service worker's cache. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRightIcon, CloudDownloadIcon, HouseIcon, LinkIcon, MoreHorizontalIcon } from 'lucide-react'
+import { ArrowUpRightIcon, BookmarkMinusIcon, BookmarkPlusIcon, CloudDownloadIcon, HouseIcon, LinkIcon, MoreHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { rootUrl, SETTABLE, STATUSES, type Item, type Status } from '@/lib/api'
 import { copyText, useIsDesktop } from '@/lib/hooks'
@@ -29,6 +29,7 @@ import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, setPageFocus, 
 import { bindPageTheme, borrowPageTokens } from '@/lib/theme'
 import { framePage, hereUrl, navigate, pageHash, showsPage } from '@/lib/router'
 import { useStore } from '@/lib/store'
+import { onReadingList } from '@/lib/tags'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -45,6 +46,8 @@ const ICON = {
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   earlier: '<path d="m15 18-6-6 6-6"/>',
   later: '<path d="m9 18 6-6-6-6"/>',
+  readOn: '<path d="M12 7v6"/><path d="M15 10H9"/><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"/>', // lucide bookmark-plus
+  readOff: '<path d="M15 10H9"/><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"/>', // lucide bookmark-minus
   tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
 }
 
@@ -98,6 +101,7 @@ interface BarActions {
   status?: Status
   setStatus?: (s: Status) => void
   details?: () => void
+  reading?: { on: boolean; toggle: () => void }
   download?: () => void
   copy?: () => void
   hide?: () => void
@@ -251,6 +255,7 @@ function addCommands(d: Document, a: BarActions) {
     download: a.download,
     alone: () => window.open(a.alone, '_blank', 'noopener'),
     status: status && a.setStatus ? { now: status, settable: SETTABLE, label: STATUS_LABEL, set: a.setStatus as (s: string) => void } : undefined,
+    reading: a.reading,
   })
   added.set(d, list.map((c) => bn.addCommand!(c)))
 }
@@ -313,6 +318,12 @@ function mountBar(d: Document, a: BarActions): boolean {
     const tp = item('button', 'bn-app-tags', 'Tags and projects…', ICON.tag)
     tp.addEventListener('click', a.details)
     add(tp)
+  }
+  if (menu && a.reading) {
+    const r = a.reading
+    const rl = item('button', 'bn-app-reading', r.on ? 'Remove from reading list' : 'Add to reading list', r.on ? ICON.readOff : ICON.readOn)
+    rl.addEventListener('click', r.toggle)
+    add(rl)
   }
   if (menu && a.scale) {
     const set = a.scale
@@ -671,6 +682,10 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
   useEffect(() => () => borrowPageTokens(null), [])
 
   /* the page's bar learns the path, the status and the tags once the list has loaded, and follows their changes */
+  const reading = !!page && onReadingList(page)
+  const toggleReading = () => {
+    if (page) void useStore.getState().setReading(page.id, !onReadingList(page)).catch(() => {})
+  }
   const copy = async () => ((await copyText(hereUrl(pageHash(url)))) ? toast.success('Link copied') : toast.error('Could not copy'))
   const actions: BarActions = {
     back: backHash,
@@ -679,6 +694,7 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
     status: page?.status,
     setStatus: page ? (s) => void patchItem(page.id, { status: s }).catch(() => {}) : undefined,
     details: page ? () => setDetails(true) : undefined,
+    reading: page ? { on: reading, toggle: toggleReading } : undefined,
     download: () => downloadForOffline(url),
     copy,
     hide: () => setFocus(true),
@@ -693,7 +709,7 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
     const d = frameRef.current?.contentDocument
     if (merged && d) mountBar(d, actionsRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [merged, url, page?.path, page?.status, backHash, earlier?.url, later?.url])
+  }, [merged, url, page?.path, page?.status, reading, backHash, earlier?.url, later?.url])
 
   return (
     <div className="fixed inset-0 flex flex-col bg-background pt-[var(--safe-top)]">
@@ -743,6 +759,11 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
             <DropdownMenuContent align="end" className="w-56">
               <ThemeMenuItem />
               <DropdownMenuSeparator />
+              {page ? (
+                <DropdownMenuItem onSelect={toggleReading}>
+                  {reading ? <BookmarkMinusIcon /> : <BookmarkPlusIcon />} {reading ? 'Remove from reading list' : 'Add to reading list'}
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem onSelect={copy}>
                 <LinkIcon /> Copy link
               </DropdownMenuItem>
