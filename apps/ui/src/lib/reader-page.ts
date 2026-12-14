@@ -152,17 +152,32 @@ export function dressPage(d: Document, hooks: PageHooks) {
   bindPageTheme(d)
   h.classList.toggle('tl-focus', hooks.focus())
   h.classList.add('tl-app')
-  if (d.head && !d.getElementById('tutor-app-css')) {
-    const link = d.createElement('link')
-    link.id = 'tutor-app-css'
-    link.rel = 'stylesheet'
-    link.href = READER_CSS
-    d.head.append(link)
+  if (d.head) {
+    const link = d.getElementById('tutor-app-css')
+    if (!link) {
+      const added = d.createElement('link')
+      added.id = 'tutor-app-css'
+      added.rel = 'stylesheet'
+      added.href = READER_CSS
+      d.head.append(added)
+    } else if (pageStyleAfter(link)) {
+      /* dressed while the head was still being parsed: the page's own stylesheets came in after reader.css and
+         would win over its rules of the same weight (a phone's smaller table text), so it moves back to the end */
+      d.head.append(link)
+    }
   }
   if (!wired.has(d) && d.defaultView) {
     wired.add(d)
     wire(d, d.defaultView, hooks)
   }
+}
+
+/** Whether a stylesheet of the page itself (not the app's bar styles) follows `link` in the head. */
+function pageStyleAfter(link: Element): boolean {
+  for (let n = link.nextElementSibling; n; n = n.nextElementSibling) {
+    if (n.id !== 'bn-app-css' && n.matches('link[rel~="stylesheet"], style')) return true
+  }
+  return false
 }
 
 /** Focus mode as the page shows it (its own top bar). */

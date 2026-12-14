@@ -3459,6 +3459,62 @@ class InApp(Browser):
         self.status.wait_for()
 
 
+class AppReaderCss(InApp):
+    """The app's reader.css on a phone, in WebKit (every iPhone browser)."""
+
+    DOC_ID = "reader-css"
+
+    @classmethod
+    def setUpClass(cls):
+        if sync_playwright is None:
+            raise unittest.SkipTest("playwright is not installed (uv sync installs the dev dependencies)")
+        cls._pw = sync_playwright().start()
+        try:
+            cls.browser = cls._pw.webkit.launch()
+        except PlaywrightError as e:
+            cls._pw.stop()
+            raise unittest.SkipTest(f"no Playwright WebKit; run `uv run playwright install webkit` ({e})")
+
+    def setUp(self):
+        super().setUp()
+        rows = "".join(f"<tr><td>Author {r}, <em>A title</em></td><td>Publisher paperback</td>"
+                       f'<td class="num">{100 + r}</td><td class="num">{10 + r} €</td></tr>' for r in range(4))
+        (self.dir / "docs" / "page.html").write_text(
+            f'<!DOCTYPE html><html lang="en" data-doc-id="{self.DOC_ID}"><head><meta charset="utf-8"><title>Page</title>'
+            '<script src="/hold.js"></script>'
+            '<link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js"></script>'
+            '</head><body><main><h1>Page</h1><h2>Books</h2><table><tr><th>Book</th><th>Format</th>'
+            f'<th class="num">Pages</th><th class="num">Price</th></tr>{rows}</table>{FILLER}</main></body></html>')
+        self.ctx.close()
+        self.ctx = self.browser.new_context(viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True)
+        self.page = self.ctx.new_page()
+
+    def test_reader_css_comes_after_the_page_styles(self):
+        """reader.css overrides the page's own rules of the same weight (a phone's smaller table text, among others),
+        so it comes after every stylesheet of the page, even when the app dresses the page while it is still being
+        parsed, before the page's own stylesheet links."""
+        held = []
+        self.page.route("**/hold.js", lambda route: held.append(route))
+        self.page.goto(self.base + "/#/r/documents%2Fpage.html")
+        frame = None
+        for _ in range(200):  # the parser waits on hold.js, above the page's stylesheet, until the app dresses the head
+            frame = next((f for f in self.page.frames if f.url.endswith("/page.html")), None)
+            if held and frame and frame.evaluate("() => !!document.getElementById('tutor-app-css')"):
+                break
+            self.page.wait_for_timeout(50)
+        else:
+            self.fail("the app dresses the page's head before the page's stylesheet is parsed")
+        held[0].fulfill(content_type="text/javascript", body="")
+        self.frame = self.page.frame_locator("iframe")
+        self.frame.locator(".bn-app-status").wait_for()
+        order = frame.evaluate("""() => [...document.querySelectorAll('link[rel~=stylesheet]')]
+          .map(l => l.id === 'tutor-app-css' ? 'reader' : l.getAttribute('href'))""")
+        self.assertEqual(order[-1], "reader", f"reader.css is the page's last stylesheet, got {order}")
+        size = frame.evaluate("""() => parseFloat(getComputedStyle(document.querySelector('main table')).fontSize)
+          / parseFloat(getComputedStyle(document.documentElement).fontSize)""")
+        self.assertAlmostEqual(size, 0.82, places=2, msg="a table's text takes reader.css's phone size")
+
+
 class AppStatusMenu(InApp):
     """The status button the app puts into a page's bar."""
 
