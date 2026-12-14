@@ -164,6 +164,77 @@ class StickyTableHeader(Browser):
                 self.check(self.header_state(), wide=wide, new=False)
 
 
+class PhoneAppTableHeader(StickyTableHeader):
+    """The same sticky header in WebKit (every iPhone browser), inside the app's reader.css: WebKit makes a frame with
+    overflow-x: auto scroll vertically too, where Chromium keeps it clipped and hides the bug."""
+
+    @classmethod
+    def setUpClass(cls):
+        if sync_playwright is None:
+            raise unittest.SkipTest("playwright is not installed (uv sync installs the dev dependencies)")
+        cls._pw = sync_playwright().start()
+        try:
+            cls.browser = cls._pw.webkit.launch()
+        except PlaywrightError as e:
+            cls._pw.stop()
+            raise unittest.SkipTest(f"no Playwright WebKit; run `uv run playwright install webkit` ({e})")
+
+    test_revised_page_header_stays_opaque = None
+    test_unchanged_page_header_is_opaque = None
+
+    def test_phone_app_header_sits_on_its_table_until_it_sticks(self):
+        """In the app on a phone (reader.css, html.tl-app), a table's header starts at the top of its frame, not a
+        bar's height down inside it over the first row, then sticks under the bar (a narrow table) or at the top of
+        its own frame (a wide one, which scrolls sideways there and never widens the page)."""
+        reader = (Path(UI_DIST).parent / "public" / "reader.css").as_uri()
+        self.page.set_viewport_size({"width": 390, "height": 800})
+        for wide, cols in ((False, 3), (True, 14)):
+            with self.subTest(wide=wide):
+                html = page_html(sections(table(cols=cols)), f"sticky-phone-{cols}").replace(
+                    '<html lang="en"', '<html class="tl-app" lang="en"').replace(
+                    "</head>", f'<link rel="stylesheet" href="{reader}"></head>')
+                p = self.dir / f"phone-{cols}.html"
+                p.write_text(html)
+                self.open(p)
+                self.assertEqual(self.page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bar-h').trim()"),
+                                 "52px", "reader.css is loaded (it sets the phone bar height)")
+                gap = self.page.evaluate("""() => { const w = document.querySelector('main .bn-table');
+                  return w.querySelector('thead th').getBoundingClientRect().top - w.getBoundingClientRect().top - w.clientTop; }""")
+                self.assertLess(abs(gap), 1.5, f"the header starts at the top of its table, got {gap}px below it")
+                self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 390)
+                if wide:
+                    self.assertTrue(self.swipes_sideways(), "a wide table's last columns are reachable in its frame")
+                self.check(self.header_state(), wide=wide, new=False)
+
+    def swipes_sideways(self) -> bool:
+        """Whether the reader can swipe the first table's frame sideways (and the page stays put): it scrolls (auto or
+        scroll; a hidden frame moves from code but not under a finger) and has columns past its right edge."""
+        return self.page.evaluate("""() => { const w = document.querySelector('main .bn-table');
+          const swipable = ['auto', 'scroll'].includes(getComputedStyle(w).overflowX);
+          w.scrollLeft = 10000; const moved = w.scrollLeft > 0; w.scrollLeft = 0;
+          return swipable && moved && document.documentElement.scrollWidth <= innerWidth; }""")
+
+    def test_text_made_larger_after_load_keeps_every_column_reachable(self):
+        """A+ or a pinch in the app sets --tl-fs on <html> after the page has measured its tables: a table that grows
+        wider than its frame then scrolls sideways in it instead of clipping its last columns."""
+        reader = (Path(UI_DIST).parent / "public" / "reader.css").as_uri()
+        self.page.set_viewport_size({"width": 390, "height": 800})
+        html = page_html(sections(table(cols=3)), "sticky-phone-grow").replace(
+            '<html lang="en"', '<html class="tl-app" lang="en"').replace(
+            "</head>", f'<link rel="stylesheet" href="{reader}"></head>')
+        p = self.dir / "phone-grow.html"
+        p.write_text(html)
+        self.open(p)
+        self.assertFalse(self.swipes_sideways(), "at the normal size the table fits its frame")
+        self.page.evaluate("""() => { const h = document.documentElement;
+          h.style.setProperty('--tl-fs', '2'); h.style.setProperty('--tl-fs-inv', '0.5'); }""")
+        self.page.wait_for_timeout(300)
+        self.assertGreater(self.page.evaluate("document.querySelector('main table').scrollWidth"),
+                           self.page.evaluate("document.querySelector('main .bn-table').clientWidth"),
+                           "at twice the text size the table is wider than its frame")
+        self.assertTrue(self.swipes_sideways(), "its last columns are reachable in its frame")
+
+
 class NarrowColumn(Browser):
     """Prose in tables and label/value lists stays inside the text column at every width."""
 

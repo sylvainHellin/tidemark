@@ -1877,6 +1877,16 @@
     measure();
     listen(window, 'resize', measure);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
+    /* Measured again when a table or its frame changes size without the window doing so: the app's text size
+       (A+, a pinch) grows a table past its frame, which then scrolls sideways instead of clipping its last columns. */
+    if (window.ResizeObserver && wraps.length) {
+      var measureQueued = false, tableRo = track(new ResizeObserver(function () {
+        if (measureQueued) return;
+        measureQueued = true;
+        requestAnimationFrame(function () { measureQueued = false; measure(); });
+      }));
+      wraps.forEach(function (w) { tableRo.observe(w); var t = w.querySelector('table'); if (t) tableRo.observe(t); });
+    }
 
     /* Code blocks: copy button */
     [].slice.call(main.querySelectorAll('pre')).forEach(function (pre) {
