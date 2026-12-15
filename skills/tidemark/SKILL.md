@@ -47,6 +47,7 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
   A table with a sentence in some cells is still fine for up to three or four columns: on a phone or a narrow window it turns into one card per row on its own, the column names above the values.
 - A hierarchy (a taxonomy, a class tree, a folder tree) is a `ul.tree` of nested lists, or a `table.tree` with `data-level` on each row when every node carries columns (counts, labels); never box-drawing characters or a `<style>` of the page's own.
 - Label and value pairs (target, evidence, rationale) are a `dl.fields`; a value may hold a code block or a list.
+- A formula is MathML Core written into the page (`<math display="block">` or inline `<math>`, with `mi mn mo mfrac msub msup msubsup munder mover msqrt mrow mtext`), never LaTeX source, a `<pre>` block or a script; a fence such as `idf(t)` goes in its own `mrow`, else its brackets stretch to the height of the fraction beside it.
 - A screenshot, render or figure the text mentions is displayed on the page, with its source path in the caption.
 - Claims carry their source: a link, `p.src` under the block, or a `blockquote` ending in `span.src`.
 

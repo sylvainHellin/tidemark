@@ -1,5 +1,13 @@
 # Decision log
 
+## 2026-12-15 - Formulas are native MathML in the page, laid out by the browser
+Why: Sylvain asked whether LaTeX renders in tidemark pages, after a lesson showed the BM25F formula as plain text in a `<pre>` block; Chrome 109+, Safari and Firefox lay out MathML Core natively, and his iPhone, iPad and Mac ship the STIX Two Math font.
+Rule: an agent writes a formula as MathML Core elements in `<main>`, `<math display="block">` for a display formula and `<math>` inline; `report.css` sets a math font stack (STIX Two Math, Latin Modern Math, Cambria Math, DejaVu Math TeX Gyre, Noto Sans Math, `math`) at 1.1em in the text colour, gives a display formula vertical room, and lets it scroll sideways when wider than the column, in the page and in the library app reader.
+Rule: no HTML element goes inside a `<math>`: a comment or a changed-block mark touching a formula marks the whole formula, the element picker can pick it, and the Markdown export writes it as linear text (`tf~/(k_1 + tf~)`).
+Rejected: KaTeX and MathJax, because they add a JS library and a font set to every page; LaTeX source in the page, because the browser cannot render it without one; vendoring a math font file, because the reader's devices already have one.
+Source: Sylvain's comment on the search-engine lesson, 2026-12-15.
+Status: accepted
+
 ## 2026-12-15 - Start a new agent can open a pi session in a Rex block, with a session id the server picks
 Why: Sylvain's night jobs now run as a pi orchestrator in a Rex block on the home server; when the session a page names is gone, the new agent should be a pi session there too, not an Amp thread.
 Rule: `[harness] new_agent = "pi"` runs `[harness.pi] new`, by default `rex run -s agents --focus=false --keep-open --label tidemark-{page}-{session} -c {cwd} -- pi --session-id {session} --name 'Tidemark {page}' {prompt}`, in the page's folder, with the same one-line prompt as Amp's (the page path and the export file, far below any argv limit).

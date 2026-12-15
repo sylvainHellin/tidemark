@@ -18,7 +18,8 @@
   html.tl-app .bn-main img, html.tl-app .bn-main video { height: auto; }
   html.tl-app .bn-main svg { max-width: 100%; }
   html.tl-app .bn-main pre { max-width: 100%; overflow-x: auto; }
-  html.tl-app .bn-main .katex-display, html.tl-app .bn-main mjx-container[display="true"] { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+  html.tl-app .bn-main .katex-display, html.tl-app .bn-main mjx-container[display="true"],
+  html.tl-app .bn-main math[display="block"] { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
   /* rows that would run off a narrow screen at a large text size wrap instead */
   html.tl-app .q-meta { flex-wrap: wrap; row-gap: .3rem; }
   html.tl-app .bn-main .badge { max-width: 100%; white-space: normal; }

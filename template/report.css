@@ -487,6 +487,19 @@ pre[data-lang]::before { content: attr(data-lang); position: absolute; top: .5re
            height: 1.75rem; padding: 0 .5rem; font-size: .74rem; background: var(--surface); border-color: var(--line); }
 .bn-code:hover .bn-copy, .bn-copy:focus { opacity: 1; }
 
+/* ============ Formulas: MathML Core, laid out by the browser ============ */
+/* The system's math font (STIX Two Math on Apple devices, Cambria Math on Windows, DejaVu Math on Linux), a little
+   larger than the text so its x-height matches Inter's; a display formula gets room above and below and scrolls
+   sideways when wider than the column. */
+main math { font-family: 'STIX Two Math', 'Latin Modern Math', 'Cambria Math', 'DejaVu Math TeX Gyre', 'Noto Sans Math', math;
+            font-size: 1.1em; color: inherit; }
+main math[display="block"] { margin: 1.1rem 0 1.3rem; padding: .2rem 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+/* A comment or a change inside a formula marks the whole <math> (report.js puts no HTML inside it). */
+mark.anno.anno-block { display: block; position: relative; padding: 0; }
+mark.anno.anno-block[data-first="1"]::before { position: absolute; top: .3rem; left: .2rem; }
+math.bn-chg-math { background: var(--accent-bg); box-shadow: inset 0 -2px 0 var(--accent); border-radius: 2px; }
+body.bn-diff-off math.bn-chg-math { background: none; box-shadow: none; }
+
 /* ============ Figures ============ */
 figure { margin: 1.5rem 0 1.75rem; }
 /* Safety net: an image outside figure.fig never runs past the column. */
@@ -946,7 +959,8 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
   .bn-bar, .bn-toc, .bn-lightbox, .bn-copy, .bn-skip, .anno-add, .anno-drawer, .anno-pop, .bn-pins,
   .bn-pick-hl, .bn-pick-hint, .bn-hl-live, .bn-modal, .bn-notices, .bn-fold, del.bn-del, .bn-chgbars, .bn-chg-pop, .q-foot,
   .bn-cursor, .bn-notes-park { display: none !important; }
-  mark.bn-ins { background: none; box-shadow: none; }
+  mark.bn-ins, math.bn-chg-math { background: none; box-shadow: none; }
+  main math[display="block"] { overflow: visible; }
   .bn-chg-new:not(tr), .bn-chg-new > td, .bn-chg-new > th { background-color: transparent !important; box-shadow: none !important; }
   mark.anno { background: none; box-shadow: none; padding: 0; }
   mark.anno[data-first="1"]::before { content: none; }

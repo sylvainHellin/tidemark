@@ -115,6 +115,9 @@ The sync module in <code>src/sync/</code> still follows the design of 11 Septemb
   <li>Field naming: <code>has</code> plus a role noun is fine (<code>hasReviewer</code>), <code>has</code> plus a type name reads as ownership and takes a verb instead (<code>involvesPerson</code>).</li>
   <li>A note kind says what the note is, never its subject, author, status or project.</li>
   <li>The phone's GPS has no altitude field indoors, contrary to what the docs claimed.</li>
+  <li>A charge lasts, measured on the test phones with <math><mi>n</mi></math> photos an hour,
+    <math display="block"><mi>h</mi><mo>=</mo><mfrac><msub><mi>E</mi><mtext>battery</mtext></msub><mrow><msub><mi>P</mi><mtext>idle</mtext></msub><mo>+</mo><mi>n</mi><mo>⋅</mo><msub><mi>E</mi><mtext>photo</mtext></msub></mrow></mfrac></math>
+    hours, nine hours at 40 photos an hour: one field day.</li>
   <li>Code <code>C</code> means cloudy in one template and coastal in another and already misfiles nine notes.</li>
   <li>The ten onboarding questions were reworded in the tester's voice (13 October).</li>
 </ul>

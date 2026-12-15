@@ -6225,10 +6225,10 @@ WEIGHT = "<p>Each field weight <math><msub><mi>w</mi><mi>f</mi></msub></math> co
 MATHML = "http://www.w3.org/1998/Math/MathML"
 # Every element inside a <math> is MathML: an HTML mark or del there breaks the formula's layout.
 ONLY_MATHML = f"() => [...document.querySelectorAll('main math *')].every(e => e.namespaceURI === '{MATHML}')"
-# A range from the start of the text node holding `first` to the end of the one holding `last`.
+# A comment on the range from `first` in one text node to `last` in a later one.
 SPAN = """([first, last, body]) => { const w = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
-  let n, a = null, b = null; while ((n = w.nextNode())) { if (!a && n.nodeValue.includes(first)) a = n;
-    if (a && n.nodeValue.includes(last)) { b = n; break; } }
+  let n, a = null, b = null; while ((n = w.nextNode())) { if (a && n.nodeValue.includes(last)) { b = n; break; }
+    if (!a && n.nodeValue.includes(first)) a = n; }
   const r = document.createRange(); r.setStart(a, a.nodeValue.indexOf(first)); r.setEnd(b, b.nodeValue.indexOf(last) + last.length);
   return bn.review.addForRange(r, body).id; }"""
 

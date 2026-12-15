@@ -39,6 +39,47 @@
   function $(id) { return document.getElementById(id); }
   function norm(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
   function clip(s, n) { return s.length > n ? s.slice(0, n - 1) + '\u2026' : s; }
+  /* ---------- Formulas: a MathML element written out as linear text for the export ----------
+     score = ∑_(t ∈ q) idf(t) ⋅ tf~/(k_1 + tf~): scripts with _ and ^, fractions with /, an accent after its base,
+     a part of several tokens in parentheses, spaces around relations and binary operators. */
+  var MATH_OPS = /^(=|\+|-|\u2212|\u00b1|\u2213|\u00d7|\u00f7|\u00b7|\u22c5|\u2217|<|>|\u2264|\u2265|\u2260|\u2248|\u2261|\u221d|\u223c|\u2208|\u2209|\u2282|\u2286|\u2283|\u2287|\u222a|\u2229|\u2227|\u2228|\u2192|\u2190|\u2194|\u21d2|\u21d0|\u21d4|\u21a6|:=)$/;
+  var MATH_BIG = /^[\u2211\u220f\u2210\u222b\u222c\u222d\u222e\u22c0\u22c1\u22c2\u22c3]$/;
+  function isMath(n) { return !!n && n.nodeType === 1 && n.namespaceURI === 'http://www.w3.org/1998/Math/MathML'; }
+  /* The <math> element holding node n, or null. */
+  function outerMath(n) {
+    var e = n && (n.nodeType === 1 ? n : n.parentNode), m = null;
+    for (; e && e.nodeType === 1; e = e.parentNode) { if (isMath(e) && e.localName === 'math') m = e; }
+    return m;
+  }
+  function mathText(n) {
+    function kids(e) { return [].filter.call(e.children, function (c) { return isMath(c); }); }
+    function row(es) { return es.map(lin).join(''); }
+    function wrap(s) { s = norm(s); return /[\s\/]/.test(s) ? '(' + s + ')' : s; }
+    function part(e) { return wrap(e ? lin(e) : ''); }
+    function big(e) { return !!e && MATH_BIG.test(norm(e.textContent)); }
+    function lin(e) {
+      var k = kids(e), t = e.localName, s;
+      switch (t) {
+        case 'mi': case 'mn': case 'mtext': case 'ms': return norm(e.textContent);
+        case 'mo': s = norm(e.textContent); return MATH_OPS.test(s) ? ' ' + s + ' ' : s;
+        case 'mspace': return ' ';
+        case 'annotation': case 'annotation-xml': case 'mprescripts': case 'none': return '';
+        case 'semantics': return k.length ? lin(k[0]) : '';
+        case 'mfrac': return part(k[0]) + '/' + part(k[1]);
+        case 'msqrt': return '\u221a' + wrap(row(k));
+        case 'mroot': return '\u221a[' + norm(k[1] ? lin(k[1]) : '') + ']' + part(k[0]);
+        case 'msub': case 'munder': s = part(k[0]) + '_' + part(k[1]); return big(k[0]) ? s + ' ' : s;
+        case 'msup': s = part(k[0]) + '^' + part(k[1]); return big(k[0]) ? s + ' ' : s;
+        case 'msubsup': case 'munderover': s = part(k[0]) + '_' + part(k[1]) + '^' + part(k[2]); return big(k[0]) ? s + ' ' : s;
+        case 'mover':
+          s = norm(k[1] ? lin(k[1]) : '');
+          return (e.getAttribute('accent') === 'true' || s.length === 1 && !/[\p{L}\p{N}]/u.test(s)) ? part(k[0]) + s : part(k[0]) + '^' + part(k[1]);
+        case 'mtable': return '[' + k.map(function (r) { return kids(r).map(function (c) { return norm(lin(c)); }).join(', '); }).join('; ') + ']';
+        default: return row(k);
+      }
+    }
+    return norm(lin(n)).replace(/\( /g, '(').replace(/ \)/g, ')');
+  }
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -1158,7 +1199,7 @@
      export still see the page as written. Runs on the clean page, before setupPage adds wrappers and controls. */
   function setupChanges(main, rev, links, nav) {
     var BLOCK = 'h1, h2, h3, h4, h5, h6, p, li, dt, dd, tr, pre, blockquote, figcaption, summary, caption, label, ' +
-      '.kpi, .callout, .card, div, section, details, figure';
+      '.kpi, .callout, .card, div, section, details, figure, math[display="block"]';
     var SKIPTXT = 'script, style, svg, textarea, noscript, [data-bn-ui], .bn-del';
     var BKEY = 'bn-read:' + docIdOf(), LKEY = 'bn-read-lru', KEEP = 40;
     var WORD = /[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu, WORDONLY = /[\p{L}\p{N}_]+/gu;
@@ -1400,11 +1441,17 @@
     }
 
     /* ---------- Decoration ---------- */
+    /* An HTML mark or del inside a formula breaks its layout: a change inside a <math> marks the whole formula. */
+    function inMath(n) {
+      var f = outerMath(n);
+      if (f) f.classList.add('bn-chg-math');
+      return !!f;
+    }
     function wrapIns(m, s, e) {
       var segs = [], j = s;
       while (j < e) {
         var n = m.nodes[j];
-        if (!n) { j++; continue; }
+        if (!n || inMath(n)) { j++; continue; }
         var a = m.offs[j], z = a;
         while (j + 1 < e && m.nodes[j + 1] === n) { j++; z = m.offs[j]; }
         segs.push([n, a, z + 1]); j++;
@@ -1429,6 +1476,7 @@
         for (k = p; k < m.nodes.length && !t; k++) { if (m.nodes[k]) { t = m.nodes[k]; o = m.offs[k]; } }
       }
       if (!t) { m.el.appendChild(d); return; }
+      if (inMath(t)) return;
       var par = t.parentNode;
       if (o <= 0) {
         /* the node itself moved into an insertion mark: the deletion goes before that mark */
@@ -1559,7 +1607,7 @@
         while (mk.firstChild) p.insertBefore(mk.firstChild, mk);
         p.removeChild(mk);
       });
-      [].slice.call(main.querySelectorAll('.bn-chg-mod, .bn-chg-new')).forEach(function (e) { e.classList.remove('bn-chg-mod', 'bn-chg-new'); });
+      [].slice.call(main.querySelectorAll('.bn-chg-mod, .bn-chg-new, .bn-chg-math')).forEach(function (e) { e.classList.remove('bn-chg-mod', 'bn-chg-new', 'bn-chg-math'); });
       gutter.textContent = '';
       items = []; marked = []; stops = []; cur = -1; collapse = false;
       on = pref();
@@ -3047,7 +3095,7 @@
     var docId = docIdOf();
     var KEY = 'anno:' + docId, AKEY = KEY + ':answers', NKEY = KEY + ':notes', VKEY = 'bn-vim';
     var FILE = base + '-comments.md', MAXQ = 400, SNIP = 120;
-    var PICK = 'p, li, td, th, tr, table, h1, h2, h3, h4, h5, h6, figure, img, pre, blockquote, dt, dd, dl, details, .callout, .card, .kpi, .kpis, .question';
+    var PICK = 'p, li, td, th, tr, table, h1, h2, h3, h4, h5, h6, figure, img, math, pre, blockquote, dt, dd, dl, details, .callout, .card, .kpi, .kpis, .question';
 
     var ls = null;
     try { ls = window.localStorage; ls.getItem(KEY); } catch (e) { ls = null; }
@@ -3239,9 +3287,21 @@
         while ((t = w.nextNode())) { if (range.intersectsNode(t)) list.push(t); }
       }
       var sc = range.startContainer, so = range.startOffset, ec = range.endContainer, eo = range.endOffset;
-      var made = [];
+      var made = [], maths = [];
       list.forEach(function (tn) {
         if (!tn.parentNode || (tn.parentNode.closest && tn.parentNode.closest('textarea, .bn-copy, .bn-del'))) return;
+        /* An HTML mark inside a formula breaks its layout: the mark holds the whole <math> instead. */
+        var mth = outerMath(tn);
+        if (mth) {
+          if (maths.indexOf(mth) !== -1) return;
+          maths.push(mth);
+          var mm = el('mark', 'anno anno-math' + (mth.getAttribute('display') === 'block' ? ' anno-block' : ''));
+          mm.setAttribute('data-anno', id);
+          mth.parentNode.insertBefore(mm, mth);
+          mm.appendChild(mth);
+          made.push(mm);
+          return;
+        }
         var s = (tn === sc) ? so : 0;
         var e = (tn === ec) ? eo : tn.nodeValue.length;
         if (e <= s || !/\S/.test(tn.nodeValue.slice(s, e))) return;
@@ -3338,12 +3398,15 @@
     function cleanText(n) {
       var out = '', x, w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
         acceptNode: function (k) {
-          return k.nodeType === 1 && (isUi(k) || /^(STYLE|SCRIPT|TEXTAREA)$/.test(k.tagName) || k.classList.contains('bn-copy'))
+          return (k.nodeType === 1 && (isUi(k) || /^(STYLE|SCRIPT|TEXTAREA)$/.test(k.tagName) || k.classList.contains('bn-copy'))) ||
+            (k !== n && outerMath(k.parentNode)) /* a formula's own text comes from mathText */
             ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
         }
       }, false);
+      if (isMath(n)) return mathText(n);
       while ((x = w.nextNode())) {
         if (x.nodeType === 3) out += x.nodeValue;
+        else if (isMath(x)) out += x.getAttribute('display') === 'block' ? ' ' + mathText(x) + ' ' : mathText(x);
         else if (x.tagName === 'BR' || !/^inline/.test(getComputedStyle(x).display)) out += ' ';
       }
       return norm(out);
@@ -3351,6 +3414,7 @@
     function textFor(t) {
       var tag = tagOf(t), s;
       if (tag === 'img') return 'image: ' + (t.getAttribute('alt') || (t.getAttribute('src') || '').split('/').pop().slice(0, 60));
+      if (tag === 'math') return 'formula: ' + mathText(t);
       if (tag === 'tr') return norm([].map.call(t.cells, cleanText).join(' | '));
       if (tag === 'figure') {
         var cap = t.querySelector('figcaption');
@@ -4239,6 +4303,12 @@
         out.push('## Comment ' + c.num + (secLabel(c.sectionTitle) ? ', ' + c.sectionTitle : ''), '');
         out.push('> ' + clip(norm(c.kind === 'el' ? c.snippet : c.quote), 300));
         if (c.kind === 'el') out.push('', 'Element: `' + c.selector + '`');
+        else {
+          /* the quote of a formula runs its tokens together: the formula follows as linear text */
+          [].forEach.call(main.querySelectorAll('mark.anno[data-anno="' + c.id + '"] > math'), function (m) {
+            out.push('', 'Formula: `' + mathText(m) + '`');
+          });
+        }
         if (orphan[c.id]) out.push('', '(Anchor not found on the current page.)');
         else if (anchors[c.id] && anchors[c.id].changed) out.push('', '(Element text changed since the comment.)');
         out.push('', lines(c.body), '');

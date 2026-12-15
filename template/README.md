@@ -71,6 +71,8 @@ Headings get ids from their text, tables get their frame, and code blocks get a 
   The widths are in em of the text column, not of the window, so a phone, an iPad in portrait, a narrow window and a large text size in the app all count.
   Use `td.num` for right-aligned figures and `td.nowrap` for identifiers.
 - Write code blocks as `<pre data-lang="bash"><code>...</code></pre>`; `data-lang` is optional.
+- Write formulas as MathML Core, which the browser lays out with no script: `<math display="block">` for a display formula, `<math>` inline, built from `mi`, `mn`, `mo`, `mfrac`, `msub`, `msup`, `msubsup`, `munder`, `mover`, `msqrt`, `mrow` and `mtext`; never LaTeX source or a script.
+  A display formula gets room above and below and scrolls sideways when wider than the column; a comment or a change inside a formula marks the whole formula, and the export writes it as linear text (`score = ∑_(t ∈ q) idf(t)`).
 - Use `.grid-2` or `.grid-3` for side-by-side columns, `.card` for a plain panel, `dl.fields` for label and value pairs, `details` for collapsible material, `blockquote` with a trailing `span.src` for quoted sources, and `p.src` for a source line under a block.
 
 ## Components
