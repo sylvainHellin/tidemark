@@ -112,6 +112,19 @@ print(json.dumps({{"type": "result", "subtype": "success", "result": "done", "se
 """
 
 
+# Logs its argv, folder and thread variable as one JSON line, as `rex run ... -- pi ...` would after opening the block.
+FAKE_REX = """#!{python}
+import json, os, sys
+from pathlib import Path
+state = Path(os.environ["FAKE_PASEO_STATE"])
+with open(os.environ["FAKE_REX_LOG"], "a") as f:
+    f.write(json.dumps({{"argv": sys.argv[1:], "cwd": os.getcwd()}}) + "\\n")
+if (state / "rex-fail").exists():
+    print("Error: session agents not found", file=sys.stderr)
+    sys.exit(1)
+"""
+
+
 def until(cond, timeout: float = 5.0, what: str = "condition"):
     end = time.time() + timeout
     while True:
@@ -200,9 +213,13 @@ class SendToAgent(unittest.TestCase):
         fake = bin_dir / "amp"
         fake.write_text(FAKE_AMP.format(python=sys.executable, thread=AMP_NEW))
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        self.rex_log = home / "rex.log"
+        fake = bin_dir / "rex"
+        fake.write_text(FAKE_REX.format(python=sys.executable))
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         env = {"HOME": str(home), "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
                "FAKE_PASEO_LOG": str(self.log), "FAKE_PASEO_STATE": str(self.state), "PASEO_HOME": str(home / ".paseo"),
-               "FAKE_AMP_LOG": str(self.amp_log), "AMP_CURRENT_THREAD_ID": "T-dddddddd-0000-4000-8000-000000000009",
+               "FAKE_AMP_LOG": str(self.amp_log), "FAKE_REX_LOG": str(self.rex_log), "AMP_CURRENT_THREAD_ID": "T-dddddddd-0000-4000-8000-000000000009",
                "PASEO_AGENT_ID": "dddddddd-0000-4000-8000-000000000009", "PASEO_AGENT_CWD": "/elsewhere"}
         self._env = mock.patch.dict(os.environ, env)
         self._env.start()
@@ -276,6 +293,11 @@ class SendToAgent(unittest.TestCase):
         if not self.log.exists():
             return []
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def rex_calls(self) -> list[dict]:
+        if not self.rex_log.exists():
+            return []
+        return [json.loads(line) for line in self.rex_log.read_text().splitlines()]
 
     def amp_calls(self) -> list[dict]:
         if not self.amp_log.exists():
@@ -752,6 +774,51 @@ class SendToAgent(unittest.TestCase):
         self.index.scan()
         self.assertEqual(self.item()["status"], "sent")
 
+    def new_agent_pi(self):
+        patch = mock.patch.object(agents, "NEW_AGENT", "pi")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_new_pi_session_in_a_rex_block_when_the_config_names_pi(self):
+        """The server picks the new session's id, hands it to pi (--session-id) and adds it to the page, so the next
+        send reaches that pi through its listener. Sylvain's night jobs, 2026-12-15."""
+        self.new_agent_pi()
+        status, body = self.send("send-0002", new=True)
+        self.assertEqual((status, body["route"], body["harness"]), (200, "new", "pi"))
+        rec = until(lambda: (r := self.record("send-0002"))["state"] == "started" and r, what="the new pi")
+        [call] = self.rex_calls()
+        argv = call["argv"]
+        session = argv[argv.index("--session-id") + 1]
+        self.assertRegex(session, agents.UUID_RE)
+        self.assertNotIn(session, (S_OLD, S_NEW))
+        self.assertEqual((rec["session"], rec["where"]), (session, session))
+        self.assertEqual(page_sessions(self.page_file.read_text()), [S_OLD, S_NEW, session])
+        self.assertLess(self.page_file.stat().st_mtime, rec["started_at"])  # the server's own write keeps the date
+        dash = argv.index("--")
+        self.assertEqual(argv[:dash], ["run", "-s", "agents", "--focus=false", "--keep-open", "--label",
+                                       f"tidemark-{RID}-{session}", "-c", str(self.page_file.parent)])
+        self.assertEqual(argv[dash + 1], "pi")
+        self.assertIn(str(library.DATA / "sends" / "send-0002.md"), argv[-1])
+        self.assertIn(str(self.page_file), argv[-1])
+        self.assertEqual(call["cwd"], str(self.page_file.parent))
+        self.assertEqual((self.amp_calls(), self.paseo_calls()), ([], []))
+        self.index.scan()
+        self.assertEqual(self.item()["status"], "sent")
+        # the new pi registers with its session id: the page's next send goes to it
+        self.listen(session, harness="pi", where="")
+        body = self.send("send-0003")[1]
+        self.assertEqual((body["route"], body["session"]), ("live", session))
+        self.assertEqual(len(self.rex_calls()), 1)
+
+    def test_a_new_pi_session_whose_rex_block_does_not_open_fails_the_send(self):
+        self.new_agent_pi()
+        (self.state / "rex-fail").write_text("")
+        self.send(new=True)
+        rec = until(lambda: (r := self.record())["state"] == "failed" and r, what="the failure")
+        self.assertIn("session agents not found", rec["error"])
+        self.assertEqual(page_sessions(self.page_file.read_text()), [S_OLD, S_NEW])
+        self.assertNotEqual(self.item()["status"], "sent")
+
     def test_injection_never_reaches_argv(self):
         evil = "evil$(touch pwned)`id`;rm -rf ~"
         bad = docs_page = self.docs / "area" / "injected.html"
@@ -931,6 +998,12 @@ class SendToAgent(unittest.TestCase):
         self.assertEqual(self.item(lesson["page"])["url"], f"/lessons/{slug}/")
         # no amp on PATH: no new agent
         with mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
+            self.assertEqual(self.send_boot("/documents/area/page.html")["new"], False)
+        # a new pi needs rex, not amp (only the fakes on PATH: the machine's own rex would hide the missing one)
+        self.new_agent_pi()
+        with mock.patch.dict(os.environ, {"PATH": str(self.home / "bin")}):
+            self.assertEqual(self.send_boot("/documents/area/page.html")["new"], True)
+            (self.home / "bin" / "rex").unlink()
             self.assertEqual(self.send_boot("/documents/area/page.html")["new"], False)
         # a shared data-doc-id: nothing to send to (POST /api/send answers 409)
         (self.docs / "area" / "copy.html").write_text(page(DOC_ID, S_NEW))

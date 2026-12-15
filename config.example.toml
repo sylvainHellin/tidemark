@@ -65,7 +65,7 @@
 # inspect = "paseo inspect --json {agent}"
 
 # Start a new agent (offered when no agent holds a page's sessions) starts one in the harness named here: "amp"
-# (the default) or "paseo" (harness.paseo.new above).
+# (the default), "paseo" (harness.paseo.new above) or "pi" (harness.pi.new below).
 # [harness]
 # new_agent = "amp"
 
@@ -75,3 +75,11 @@
 # (`--executor runner:<id> --runner-dir <a folder the runner serves>`) it runs in the runner and outlives a server restart.
 # [harness.amp]
 # new = "amp --execute {prompt} --stream-json --no-archive-after-execute --label tidemark"
+
+# pi's new: open an interactive pi on the export in a block of the Rex session `agents` ({cwd} = the page's folder,
+# also the command's working folder, {page}, {prompt}, {session} = a new UUID the server picks). The command must pass
+# {session} to pi as --session-id, which creates the session with that id: the server adds it to the page once the
+# command succeeds, and the page's next send reaches that pi through its tidemark-inbox listener. The server waits
+# only for the command itself, which `rex run` ends once the block is open; `-c <folder>` picks the pi's folder.
+# [harness.pi]
+# new = "rex run -s agents --focus=false --keep-open --label tidemark-{page}-{session} -c {cwd} -- pi --session-id {session} --name 'Tidemark {page}' {prompt}"

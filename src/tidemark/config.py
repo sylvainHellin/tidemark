@@ -42,7 +42,7 @@ PASEO_PLACEHOLDERS = {
     "new": {"cwd", "page", "prompt"},
     "inspect": {"agent"},
 }
-# Start a new agent runs one harness's `new` command, [harness] new_agent: "amp" (the default) or "paseo".
+# Start a new agent runs one harness's `new` command, [harness] new_agent: "amp" (the default), "paseo" or "pi".
 # Amp's runs with the page's folder as working directory and must print stream JSON (--stream-json): the server reads
 # the new thread's id from its first lines, records it on the page and lets the command run to the end of the turn.
 # Placeholders: {cwd} (the page's folder), {page} (the review id), {prompt} (one line naming the page and the export).
@@ -51,7 +51,15 @@ AMP_COMMANDS = {
     "new": "amp --execute {prompt} --stream-json --no-archive-after-execute --label tidemark",
 }
 AMP_PLACEHOLDERS = {"new": {"cwd", "page", "prompt"}}
-NEW_AGENTS = ("amp", "paseo")
+# pi's opens an interactive pi in a block of a Rex session and returns: the server picks the new session's id, a fresh
+# UUID, passes it as {session} (pi --session-id creates the session with it) and adds it to the page once the command
+# succeeds, so a later send reaches that pi through its tidemark-inbox listener. It runs in the page's folder too.
+PI_COMMANDS = {
+    "new": "rex run -s agents --focus=false --keep-open --label tidemark-{page}-{session} -c {cwd} "
+           "-- pi --session-id {session} --name 'Tidemark {page}' {prompt}",
+}
+PI_PLACEHOLDERS = {"new": {"cwd", "page", "prompt", "session"}}
+NEW_AGENTS = ("amp", "paseo", "pi")
 PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
 
 
@@ -77,6 +85,10 @@ def default_paseo() -> dict[str, list[str]]:
 
 def default_amp() -> dict[str, list[str]]:
     return {k: command_template(v, AMP_PLACEHOLDERS[k], f"harness.amp.{k}") for k, v in AMP_COMMANDS.items()}
+
+
+def default_pi() -> dict[str, list[str]]:
+    return {k: command_template(v, PI_PLACEHOLDERS[k], f"harness.pi.{k}") for k, v in PI_COMMANDS.items()}
 
 
 class ConfigError(Exception):
@@ -113,6 +125,7 @@ class Config:
     remote_open: RemoteOpen = field(default_factory=RemoteOpen)
     paseo: dict[str, list[str]] = field(default_factory=default_paseo)  # Send to agent's Paseo command lines
     amp: dict[str, list[str]] = field(default_factory=default_amp)  # Send to agent's Amp command lines
+    pi: dict[str, list[str]] = field(default_factory=default_pi)  # Start a new agent's pi command line
     new_agent: str = "amp"  # the harness Start a new agent starts
 
     def theme_css(self, name: str | None = None) -> Path:
@@ -227,13 +240,15 @@ def load(path: Path | None = None) -> Config:
     )
 
     harness = data.get("harness", {})
-    if not isinstance(harness, dict) or set(harness) - {"new_agent", "paseo", "amp"}:
-        raise ConfigError(f"{path}: harness must be a table with only new_agent, [harness.paseo] and [harness.amp]")
+    if not isinstance(harness, dict) or set(harness) - {"new_agent", "paseo", "amp", "pi"}:
+        raise ConfigError(f"{path}: harness must be a table with only new_agent, [harness.paseo], [harness.amp] "
+                          "and [harness.pi]")
     new_agent = harness.get("new_agent", cfg.new_agent)
     if new_agent not in NEW_AGENTS:
         raise ConfigError(f"{path}: harness.new_agent must be one of {', '.join(NEW_AGENTS)}")
     cfg.new_agent = new_agent
-    for name, commands, placeholders in (("paseo", cfg.paseo, PASEO_PLACEHOLDERS), ("amp", cfg.amp, AMP_PLACEHOLDERS)):
+    for name, commands, placeholders in (("paseo", cfg.paseo, PASEO_PLACEHOLDERS), ("amp", cfg.amp, AMP_PLACEHOLDERS),
+                                         ("pi", cfg.pi, PI_PLACEHOLDERS)):
         table = harness.get(name, {})
         if not isinstance(table, dict):
             raise ConfigError(f"{path}: harness.{name} must be a table")
@@ -247,6 +262,9 @@ def load(path: Path | None = None) -> Config:
             if not isinstance(v, str):
                 raise ConfigError(f"{path}: harness.{name}.{k} must be a command line string")
             commands[k] = command_template(v, placeholders[k], f"{path}: harness.{name}.{k}")
+    if not any("{session}" in arg for arg in cfg.pi["new"]):
+        raise ConfigError(f"{path}: harness.pi.new must pass {{session}} to pi (--session-id {{session}}), "
+                          "or the page cannot name the new session")
     return cfg
 
 
@@ -281,5 +299,7 @@ def describe(cfg: Config) -> str:
         *(f"{k} = {shlex.join(v)!r}" for k, v in cfg.paseo.items()),
         "[harness.amp]",
         *(f"{k} = {shlex.join(v)!r}" for k, v in cfg.amp.items()),
+        "[harness.pi]",
+        *(f"{k} = {shlex.join(v)!r}" for k, v in cfg.pi.items()),
     ]
     return "\n".join(lines)

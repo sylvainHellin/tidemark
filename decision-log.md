@@ -1,5 +1,14 @@
 # Decision log
 
+## 2026-12-15 - Start a new agent can open a pi session in a Rex block, with a session id the server picks
+Why: Sylvain's night jobs now run as a pi orchestrator in a Rex block on the home server; when the session a page names is gone, the new agent should be a pi session there too, not an Amp thread.
+Rule: `[harness] new_agent = "pi"` runs `[harness.pi] new`, by default `rex run -s agents --focus=false --keep-open --label tidemark-{page}-{session} -c {cwd} -- pi --session-id {session} --name 'Tidemark {page}' {prompt}`, in the page's folder, with the same one-line prompt as Amp's (the page path and the export file, far below any argv limit).
+Rule: the server picks `{session}`, a fresh UUID; pi's `--session-id` creates the session with it, and once the command exits 0 the server adds it to the page and counts the send started, so the page's next send reaches that pi through its tidemark-inbox listener; a command that fails fails the send and adds nothing.
+Rule: a `[harness.pi] new` without `{session}` is a config error; amp stays the default and the amp and paseo routes are unchanged.
+Rejected: having the prompt tell pi to write `$PI_SESSION_ID` to a file the server polls, or to add itself with `tidemark session --add` (both depend on the agent following the prompt, and the page names no session until it does); reading the id from Rex's or pi's output (`rex run` prints only the block, an interactive pi prints no id).
+Source: Sylvain's request through Jean-Claude, 2026-12-15.
+Status: accepted
+
 ## 2026-12-11 - The app reloads itself onto a new version once the worker has saved it, at a moment that interrupts nothing
 Why: Sylvain had to press Reload on "A new version of the app is ready" after each build; he wants the reload to happen by itself once the new version is fully downloaded.
 Rule: once the worker has saved the new shell and the files it names (`tidemark:updated` with `shell`, now with a `version`, the FNV-1a of the shell's body), the app reloads with `location.reload()`, which keeps the route in the hash; it records the version in sessionStorage and never reloads a tab twice onto the same version.

@@ -139,6 +139,31 @@ class ConfigDefaults(TempHome):
             with self.assertRaises(config.ConfigError, msg=text):
                 config.load()
 
+    def test_a_new_agent_can_be_a_pi_session_in_a_rex_block(self):
+        self.cfg_file.write_text(
+            '[harness]\nnew_agent = "pi"\n[harness.pi]\n'
+            'new = "rex run -s agents --label tidemark-{page} -c /home/x -- pi-capped --session-id {session} '
+            '--name \'Tidemark {page}\' {prompt}"\n')
+        cfg = config.load()
+        self.assertEqual(cfg.new_agent, "pi")
+        self.assertEqual(cfg.pi["new"], ["rex", "run", "-s", "agents", "--label", "tidemark-{page}", "-c", "/home/x",
+                                         "--", "pi-capped", "--session-id", "{session}", "--name", "Tidemark {page}",
+                                         "{prompt}"])
+        self.assertIn("new_agent = 'pi'", config.describe(cfg))
+        self.assertIn("[harness.pi]", config.describe(cfg))
+        # without a config the default runs pi in a Rex block with the session id the server picks
+        self.cfg_file.write_text("")
+        cfg = config.load()
+        self.assertEqual(cfg.new_agent, "amp")
+        self.assertEqual(cfg.pi["new"][:2], ["rex", "run"])
+        self.assertIn("{session}", cfg.pi["new"])
+        # a pi command that names no {session} would start a session the server cannot route to
+        for text in ('[harness.pi]\nnew = "rex run -- pi {prompt}"', '[harness.pi]\nnew = "pi {agent} {session}"',
+                     '[harness.pi]\nsend = "pi {session}"', '[harness.pi]\nnew = 1', '[harness]\npi = "x"'):
+            self.cfg_file.write_text(text)
+            with self.assertRaises(config.ConfigError, msg=text):
+                config.load()
+
     def test_unknown_theme(self):
         self.cfg_file.write_text('theme = "nope"')
         with self.assertRaises(config.ConfigError):
