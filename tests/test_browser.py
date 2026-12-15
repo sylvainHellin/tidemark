@@ -6216,5 +6216,103 @@ class AppOpenScrollKeys(InApp):
         self.assert_scroll_keys_left_alone(inner, "the page's figure viewer is open")
         self.assertTrue(inner.is_visible("#bn-lightbox"), "the figure viewer stays open")
 
+
+SCORE = ('<math display="block"><mrow><mi>score</mi><mo>=</mo><munder><mo>∑</mo><mrow><mi>t</mi><mo>∈</mo><mi>q</mi>'
+         '</mrow></munder><mi>idf</mi><mo>(</mo><mi>t</mi><mo>)</mo><mo>⋅</mo><mfrac><mover><mi>tf</mi><mo>~</mo></mover>'
+         '<mrow><msub><mi>k</mi><mn>1</mn></msub><mo>+</mo><mover><mi>tf</mi><mo>~</mo></mover></mrow></mfrac></mrow></math>')
+SCORE_TEXT = "score = ∑_(t ∈ q) idf(t) ⋅ tf~/(k_1 + tf~)"  # its linear form, written out by hand
+WEIGHT = "<p>Each field weight <math><msub><mi>w</mi><mi>f</mi></msub></math> counts once.</p>"
+MATHML = "http://www.w3.org/1998/Math/MathML"
+# Every element inside a <math> is MathML: an HTML mark or del there breaks the formula's layout.
+ONLY_MATHML = f"() => [...document.querySelectorAll('main math *')].every(e => e.namespaceURI === '{MATHML}')"
+# A range from the start of the text node holding `first` to the end of the one holding `last`.
+SPAN = """([first, last, body]) => { const w = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+  let n, a = null, b = null; while ((n = w.nextNode())) { if (!a && n.nodeValue.includes(first)) a = n;
+    if (a && n.nodeValue.includes(last)) { b = n; break; } }
+  const r = document.createRange(); r.setStart(a, a.nodeValue.indexOf(first)); r.setEnd(b, b.nodeValue.indexOf(last) + last.length);
+  return bn.review.addForRange(r, body).id; }"""
+
+
+class Formulas(Browser):
+    """MathML formulas keep their layout under the review layer: comments and change marks treat a <math> as one
+    unit and put nothing inside it, and the export writes a formula out as linear text."""
+
+    def export(self) -> str:
+        return self.page.evaluate("bn.review.markdown()")
+
+    def test_a_comment_inside_a_formula_marks_the_whole_formula_and_exports_it_readably(self):
+        p = self.write(sections(f"<p>The score:</p>{SCORE}<p>After.</p>"), "math-comment")
+        self.open(p)
+        self.page.evaluate(SPAN, ["idf", ")", "Why idf?"])
+        self.assertTrue(self.page.evaluate(ONLY_MATHML), "no mark inside the formula")
+        self.assertEqual(self.page.locator("main mark.anno > math").count(), 1, "the mark holds the whole formula")
+        md = self.export()
+        self.assertIn("> idf(t)", md)
+        self.assertIn(f"Formula: `{SCORE_TEXT}`", md)
+        self.open(p)
+        self.assertEqual(self.page.locator("main mark.anno > math").count(), 1, "the comment finds its formula again")
+        self.assertTrue(self.page.evaluate(ONLY_MATHML))
+        self.assertNotIn("Anchor not found", self.export())
+
+    def test_a_comment_from_prose_into_an_inline_formula_marks_the_formula_whole(self):
+        self.open(self.write(sections(WEIGHT), "math-inline"))
+        self.page.evaluate(SPAN, ["field weight", "f", "Which weight?"])
+        self.assertTrue(self.page.evaluate(ONLY_MATHML))
+        self.assertEqual(self.page.locator("main p mark.anno > math").count(), 1)
+        self.assertEqual(self.page.locator("main p mark.anno").first.inner_text(), "field weight ")
+        md = self.export()
+        self.assertIn("> field weight wf", md, "the quote is the selected text, as the anchor finds it")
+        self.assertIn("Formula: `w_f`", md)
+
+    def test_a_picked_formula_is_commented_as_a_formula(self):
+        p = self.write(sections(f"<p>The score:</p>{SCORE}<p>After.</p>"), "math-pick")
+        self.open(p)
+        self.page.click("#bn-pick")
+        self.page.locator("main math").click()
+        self.page.keyboard.type("Explain the sum")
+        self.page.keyboard.press("Control+Enter")
+        md = self.export()
+        self.assertIn(f"> formula: {SCORE_TEXT}", md)
+        self.assertIn("Element: `main > math`", md)
+        self.open(p)
+        md = self.export()
+        self.assertNotIn("Anchor not found", md)
+        self.assertNotIn("changed since", md)
+
+    def test_a_revised_formula_is_marked_whole_and_nothing_goes_inside_it(self):
+        def page(k: str, w: str) -> str:
+            return page_html(sections(f"<p>The score:</p>{SCORE.replace('<mn>1</mn>', k)}"
+                                      f"{WEIGHT.replace('<mi>w</mi>', w)}<p>After.</p>"), "math-changes")
+        p = self.dir / "page.html"
+        p.write_text(page("<mn>1</mn>", "<mi>w</mi>"))
+        self.open(p)
+        self.page.evaluate("localStorage.setItem('bn-chg-on', '1')")
+        p.write_text(page("<mn>2</mn>", "<mi>v</mi>"))
+        self.open(p)
+        self.assertTrue(self.page.evaluate(ONLY_MATHML), "no insertion or deletion mark inside a formula")
+        block = self.page.locator("main math[display=block]")
+        self.assertEqual(block.evaluate("m => [...m.classList].sort()"), ["bn-chg-math", "bn-chg-mod"],
+                         "a display formula is a block of its own, marked changed as a whole")
+        self.assertFalse(self.page.evaluate("document.querySelector('main').classList.contains('bn-chg-mod')"),
+                         "the page itself is not a changed block")
+        para = self.page.locator("main p", has_text="Each field")
+        self.assertTrue(para.evaluate("p => p.classList.contains('bn-chg-mod')"))
+        self.assertTrue(para.locator("math").evaluate("m => m.classList.contains('bn-chg-math')"))
+        self.assertEqual(self.page.evaluate("bnChanges.state().stops"), ["changed", "changed"])
+
+    def test_a_display_formula_has_room_around_it_and_a_wide_one_scrolls_on_a_phone(self):
+        wide = SCORE.replace("<mi>score</mi>", "<mi>score</mi>" + "<mo>+</mo><mi>extra</mi>" * 12)
+        self.page.set_viewport_size({"width": 390, "height": 800})
+        self.open(self.write(f"<p>Before.</p>{wide}<p>After.</p>", "math-layout"))
+        s = self.page.evaluate("""() => { const m = document.querySelector('main math'), st = getComputedStyle(m);
+          return { top: parseFloat(st.marginTop), bottom: parseFloat(st.marginBottom), font: st.fontFamily,
+                   scroll: m.scrollWidth > m.clientWidth, page: document.scrollingElement.scrollWidth } }""")
+        self.assertGreater(s["top"], 8)
+        self.assertGreater(s["bottom"], 8)
+        self.assertTrue(s["font"].startswith('"STIX Two Math"'), s["font"])
+        self.assertTrue(s["scroll"], "the formula scrolls inside itself")
+        self.assertLessEqual(s["page"], 390, "the page does not scroll sideways")
+
+
 if __name__ == "__main__":
     unittest.main()
