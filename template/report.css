@@ -535,9 +535,11 @@ figure.fig figcaption[data-bn-n]::before { content: "Figure " attr(data-bn-n) ".
 /* ============ Search hits ============ */
 mark.bn-hit { background: var(--hit); color: inherit; border-radius: 2px; padding: 0; }
 mark.bn-hit.current { background: var(--hit-current); color: var(--hit-current-ink); box-shadow: 0 0 0 2px var(--hit-current); }
-/* Page cursor (Vim keys): a quiet block on its character with an edge in the text colour (it stays visible on the current match), no blink; under the bar and the panels */
+/* Page cursor (Vim keys): a quiet block on its character, darker in the match's text colour on the current match so it
+   stays visible there, no blink; under the bar and the panels */
 .bn-cursor { position: absolute; z-index: 35; pointer-events: none; user-select: none; border-radius: 1px;
-             background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: inset 2px 0 0 var(--ink); }
+             background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.bn-cursor.on-hit { background: color-mix(in srgb, var(--hit-current-ink) 30%, transparent); }
 .bn-cursor[hidden] { display: none; }
 
 

@@ -2686,6 +2686,7 @@
       }
       box.hidden = !r;
       if (!r) return;
+      box.classList.toggle('on-hit', !!node(p).parentElement.closest('mark.bn-hit.current'));
       var s = box.style;
       s.width = Math.max(r.width, 2) + 'px'; s.height = r.height + 'px';
       s.left = (r.left + window.scrollX) + 'px'; s.top = (r.top + window.scrollY) + 'px';

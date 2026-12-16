@@ -2690,6 +2690,17 @@ class PageCursor(Browser):
         self.assertTrue(self.after().startswith("Item delta"), "N steps back from the cursor, not from the last match")
         self.assertEqual(self.page.evaluate(cur), "Item delta")
 
+    def test_the_cursor_darkens_on_the_current_match_and_has_no_edge(self):
+        kb = self.page.keyboard
+        kb.press("/")
+        kb.type("item")
+        kb.press("Enter")
+        cursor = self.page.locator(".bn-cursor")
+        expect(cursor).to_have_class(re.compile(r"\bon-hit\b"))
+        self.assertEqual(cursor.evaluate("c => getComputedStyle(c).boxShadow"), "none", "no bar on the left edge")
+        self.at("Row one")
+        expect(cursor).not_to_have_class(re.compile(r"\bon-hit\b"))
+
     def test_a_click_places_the_cursor(self):
         box = self.page.evaluate("""() => { const t = document.querySelectorAll('main p')[1].lastChild;
           const r = document.createRange(), i = t.nodeValue.indexOf('end'); r.setStart(t, i); r.setEnd(t, i + 1);
