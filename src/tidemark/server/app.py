@@ -20,7 +20,10 @@
                                  (open, sent, done, archived), tags ("lesson" for marked pages and tutor lessons),
                                  projects, topic, summary, sessions, origin ("report" or "tutor"), slug (lessons)
   PATCH /api/items/<id>          {status?, tags?, projects?, topic?, summary?, title?}: stored in _data/items.json; the
-                                 lesson tag of a page under a root adds or removes the lesson marker in its file
+                                 lesson tag of a page under a root adds or removes the lesson marker in its file.
+                                 {add_tags?, remove_tags?} instead of tags: only the tags named, on the tags stored
+                                 when the server writes, so a tag set elsewhere meanwhile stays (400 beside tags, or
+                                 for a tag in both)
   PATCH /api/items               {"ids": [...], "status": open|done|archived}: one status for several pages, all or
                                  none (404 for an unknown id, 409 for a shared data-doc-id), in one write
   POST /api/items/<id>/sent      the page's export was copied or downloaded: status sent from now, open again once

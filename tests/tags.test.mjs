@@ -2,7 +2,7 @@
 //     node --test tests/*.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rankTags, READING_TAG, onReadingList, withReading } from '../apps/ui/src/lib/tags.ts'
+import { rankTags, READING_TAG, onReadingList, withReading, TASK_TAG, onTaskList, onList, withList } from '../apps/ui/src/lib/tags.ts'
 
 const items = [{ tags: ['lesson', 'llm'] }, { tags: ['lesson', 'rope'] }, { tags: ['lesson', 'llm', 'attention'] }, { tags: [] }]
 
@@ -39,5 +39,25 @@ test('withReading adds or takes away the tag and keeps the others in their order
   assert.deepEqual(withReading(['lesson'], false), ['lesson'])
   const tags = ['a']
   withReading(tags, true)
+  assert.deepEqual(tags, ['a'], 'the list it was given is left alone')
+})
+
+test('a page is on the task list when it carries the tag task-list, which leaves the reading list alone', () => {
+  assert.equal(TASK_TAG, 'task-list')
+  assert.equal(onTaskList({ tags: ['lesson', 'task-list'] }), true)
+  assert.equal(onTaskList({ tags: ['reading-list', 'tasks', 'Task-List'] }), false, 'only the exact lower-case tag counts')
+  assert.equal(onReadingList({ tags: ['task-list'] }), false, 'the task list is not the reading list')
+  assert.equal(onList('tasks', { tags: ['task-list'] }), true)
+  assert.equal(onList('reading', { tags: ['task-list'] }), false)
+  assert.equal(onList('reading', { tags: ['reading-list'] }), true)
+})
+
+test("withList adds or takes away one list's tag and keeps the other list's", () => {
+  assert.deepEqual(withList(['reading-list', 'lesson'], 'tasks', true), ['reading-list', 'lesson', 'task-list'])
+  assert.deepEqual(withList(['task-list', 'reading-list'], 'tasks', false), ['reading-list'])
+  assert.deepEqual(withList(['task-list', 'reading-list'], 'reading', false), ['task-list'])
+  assert.deepEqual(withList(['task-list'], 'tasks', true), ['task-list'], 'no second copy')
+  const tags = ['a']
+  withList(tags, 'tasks', true)
   assert.deepEqual(tags, ['a'], 'the list it was given is left alone')
 })

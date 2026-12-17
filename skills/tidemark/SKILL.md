@@ -102,6 +102,8 @@ Read `figures.md` next to this file before adding one: existing visuals first, t
    `tidemark rounds <path> --diff N..` prints what changed in the text since round N, and `--grep WORDS` finds the rounds where a phrase from a comment appeared; `<page url>?compare=N` shows those changes marked on the page.
 5. A decision settled in the export also goes wherever the project records its decisions.
 
+When the reader asks to put a page on the task list or the reading list, run `tidemark tags <path> --add task-list` (or `reading-list`); without that request, leave a page's tags alone.
+
 ## Before the hand-over
 
 - Every image path resolves and every tag is closed; `<main>` holds content only.

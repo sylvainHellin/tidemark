@@ -4082,6 +4082,123 @@ class AppReadingListLesson(InApp):
         self.assertIn(self.MARKER, (self.dir / "docs" / "page.html").read_text())
 
 
+class AppTaskList(InApp):
+    """The task list: the pages with the tag task-list, at #/tasks below the reading list; the page's More menu, a row's
+    status menu and the palette reach it as they reach the reading list."""
+
+    DOC_ID = "task-list"
+    PAGE = re.compile(r"^Page\b")
+
+    def item(self) -> dict:
+        with urllib.request.urlopen(self.base + "/api/items") as r:
+            items = json.loads(r.read())["items"]
+        return next(i for i in items if i["url"] == "/documents/page.html")
+
+    def tags(self) -> list[str]:
+        return self.item()["tags"]
+
+    def patch(self, body: dict):
+        req = urllib.request.Request(self.base + "/api/items/" + self.item()["id"], method="PATCH",
+                                     data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req).close()
+
+    def more_item(self):
+        self.frame.locator("#bn-more").click()
+        return self.frame.locator(".bn-app-tasks")
+
+    def test_sidebar_lists_the_task_list_below_the_reading_list(self):
+        self.page.goto(self.base + "/#/tasks")
+        expect(self.page.get_by_text("Nothing on the task list")).to_be_visible()
+        expect(self.page.get_by_text("Add to task list").first).to_be_visible()
+        self.assertEqual(self.page.title(), "Task list · Tidemark")
+        nav = self.page.locator("aside nav").first.get_by_role("link")
+        expect(nav).to_have_text([re.compile("^All pages"), re.compile("^Reading list"), re.compile("^Task list"),
+                                  re.compile("^New lesson"), re.compile("^Jobs")])
+        expect(self.page.locator("aside").get_by_role("link", name=re.compile("^Task list"))).to_have_attribute("aria-current", "page")
+
+    def test_more_menu_adds_the_page_and_the_list_shows_it(self):
+        self.open_app()
+        item = self.more_item()
+        expect(item).to_have_text("Add to task list")
+        with self.page.expect_request(lambda r: r.method == "PATCH" and "/api/items/" in r.url):
+            item.click()
+        expect(self.page.get_by_text("Added to task list")).to_be_visible()
+        self.assertEqual(self.tags(), ["task-list"])
+        expect(self.more_item()).to_have_text("Remove from task list")
+        self.page.goto(self.base + "/#/tasks")
+        expect(self.page.get_by_role("link", name=self.PAGE)).to_have_count(1)
+        expect(self.page.locator("aside").get_by_role("link", name=re.compile("^Task list"))).to_have_text(re.compile(r"Task list\s*1"))
+        expect(self.page.locator("aside").get_by_role("link", name=re.compile("^Reading list"))).to_have_text("Reading list")
+
+    def test_row_menu_offers_it_below_the_reading_list_and_undo_puts_the_page_back(self):
+        self.page.goto(self.base + "/#/")
+        row = self.page.locator("li", has=self.page.get_by_role("link", name=self.PAGE))
+        row.get_by_role("button", name="Status: Open").click()
+        names = self.page.get_by_role("menuitem").all_inner_texts()
+        self.assertEqual([n.strip() for n in names][-2:], ["Add to reading list", "Add to task list"])
+        self.page.get_by_role("menuitem", name="Add to task list").click()
+        expect(self.page.get_by_text("Added to task list")).to_be_visible()
+        self.assertEqual(self.tags(), ["task-list"])
+        self.page.goto(self.base + "/#/tasks")
+        row = self.page.locator("li", has=self.page.get_by_role("link", name=self.PAGE))
+        row.get_by_role("button", name="Status: Open").click()
+        self.page.get_by_role("menuitem", name="Remove from task list").click()
+        expect(self.page.get_by_text("Removed from task list")).to_be_visible()
+        expect(self.page.get_by_text("Nothing on the task list")).to_be_visible()
+        self.assertEqual(self.tags(), [])
+        self.page.locator("[data-sonner-toast]", has_text="Removed from task list").get_by_role("button", name="Undo").click()
+        expect(self.page.get_by_role("link", name=self.PAGE)).to_have_count(1)
+        self.assertEqual(self.tags(), ["task-list"])
+
+    def test_toggling_keeps_tags_set_on_the_server_after_the_app_loaded(self):
+        self.page.goto(self.base + "/#/")
+        row = self.page.locator("li", has=self.page.get_by_role("link", name=self.PAGE))
+        expect(row).to_have_count(1)
+        self.patch({"tags": ["from-agent"]})  # say `tidemark tags`, after the app loaded its list
+        row.get_by_role("button", name="Status: Open").click()
+        with self.page.expect_request(lambda r: r.method == "PATCH" and "/api/items/" in r.url) as req:
+            self.page.get_by_role("menuitem", name="Add to task list").click()
+        self.assertEqual(json.loads(req.value.post_data), {"add_tags": ["task-list"]})
+        expect(self.page.get_by_text("Added to task list")).to_be_visible()
+        self.assertEqual(self.tags(), ["from-agent", "task-list"])
+        self.patch({"tags": ["from-agent", "task-list", "second"]})
+        with self.page.expect_response(lambda r: r.request.method == "PATCH" and "/api/items/" in r.url) as res:
+            self.page.locator("[data-sonner-toast]", has_text="Added to task list").get_by_role("button", name="Undo").click()
+        self.assertEqual(json.loads(res.value.request.post_data), {"remove_tags": ["task-list"]})
+        self.assertEqual(self.tags(), ["from-agent", "second"])
+
+    def test_a_done_page_keeps_its_tag_and_drops_out_of_the_open_tab(self):
+        self.patch({"tags": ["task-list"], "status": "done"})
+        self.page.goto(self.base + "/#/tasks")
+        expect(self.page.get_by_role("heading", name="Task list")).to_be_visible()
+        expect(self.page.get_by_text("Nothing open here")).to_be_visible()
+        expect(self.page.get_by_role("link", name=self.PAGE)).to_have_count(0)
+        self.page.get_by_role("radiogroup", name="Status").get_by_role("radio", name=re.compile("^Done")).click()
+        expect(self.page.get_by_role("link", name=self.PAGE)).to_have_count(1)
+        self.assertEqual(self.tags(), ["task-list"])
+
+    def test_phone_header_picks_the_task_list_after_the_reading_list(self):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.page.goto(self.base + "/#/")
+        self.page.get_by_role("button", name="All pages").click()
+        names = [n.strip() for n in self.page.get_by_role("menuitem").all_inner_texts()]
+        self.assertEqual([re.sub(r"\s*\d+$", "", n) for n in names[:3]], ["All pages", "Reading list", "Task list"])
+        self.page.get_by_role("menuitem", name=re.compile("^Task list")).click()
+        self.page.wait_for_url(re.compile(r"#/tasks$"))
+        expect(self.page.get_by_role("button", name="Task list")).to_be_visible()
+
+    def test_palette_finds_the_task_list_as_todo(self):
+        self.page.goto(self.base + "/#/")
+        self.page.get_by_role("link", name=self.PAGE).first.wait_for()
+        self.page.keyboard.press("Control+K")
+        palette = self.page.get_by_role("dialog", name="Commands")
+        palette.get_by_role("combobox").fill("todo")
+        option = palette.get_by_role("option", name="Task list", exact=True)
+        expect(option).to_have_count(1)
+        option.click()
+        self.page.wait_for_url(re.compile(r"#/tasks$"))
+
+
 class Palette(Browser):
     """Cmd+K (Ctrl+K) or, with Vim keys, `:` opens a palette of the commands the page offers now; bn.addCommand adds
     commands to the same list (the app adds its page-bar actions this way)."""
@@ -5610,8 +5727,25 @@ class AppLeader(InApp):
         self.assertIn("Mark", items["m"])
         with self.page.expect_request(lambda r: r.method == "PATCH" and "/api/items/" in r.url) as req:
             kb.press("r")
-        self.assertIn("reading-list", json.loads(req.value.post_data)["tags"])
+        self.assertEqual(json.loads(req.value.post_data), {"add_tags": ["reading-list"]})
         expect(self.page.get_by_text("Added to reading list")).to_be_visible()
+
+    def test_space_k_adds_the_page_to_the_task_list(self):
+        self.open_app()
+        inner = self.page.frames[1]
+        inner.evaluate("bn.review.vim(true)")
+        self.frame.locator("main p").click()
+        kb = self.page.keyboard
+        kb.press(" ")
+        inner.wait_for_selector(".bn-lead-item")
+        items = dict(inner.evaluate("""() => [...document.querySelectorAll('.bn-lead-item')].map(i =>
+          [i.querySelector('kbd').textContent, i.querySelector('.bn-lead-name').textContent.trim()])"""))
+        self.assertEqual(items["k"], "Add to task list")
+        self.assertEqual(items["r"], "Add to reading list")
+        with self.page.expect_request(lambda r: r.method == "PATCH" and "/api/items/" in r.url) as req:
+            kb.press("k")
+        self.assertEqual(json.loads(req.value.post_data), {"add_tags": ["task-list"]})
+        expect(self.page.get_by_text("Added to task list")).to_be_visible()
 
     def test_space_works_before_the_page_has_the_focus(self):
         self.open_app()
@@ -5809,6 +5943,80 @@ class AppReadingListSelect(InApp):
                 return (b.textContent.trim() && b.scrollWidth > b.clientWidth + 1) || c.right > r.right + 0.5 || c.left < r.left - 0.5; })
                 .map(b => b.textContent.trim() || b.getAttribute('aria-label')); }""")
             self.assertEqual(clipped, [], f"every button of the select bar shows whole at {width} px")
+
+
+class AppTaskListSelect(InApp):
+    """The select bar adds the picked pages to the task list, as it adds them to the reading list."""
+
+    DOC_ID = "task-select"
+    EXTRA = {"alpha.html": _extra_page("task-sel-alpha", "Alpha"), "beta.html": _extra_page("task-sel-beta", "Beta")}
+    START = {"/documents/page.html": ["reading-list"], "/documents/alpha.html": ["llm", "task-list"], "/documents/beta.html": []}
+
+    def items(self) -> dict[str, dict]:
+        with urllib.request.urlopen(self.base + "/api/items") as r:
+            return {i["url"]: i for i in json.loads(r.read())["items"]}
+
+    def setUp(self):
+        super().setUp()
+        for url, item in self.items().items():
+            req = urllib.request.Request(self.base + "/api/items/" + item["id"], method="PATCH",
+                                         data=json.dumps({"tags": self.START[url]}).encode(), headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req).close()
+
+    def select(self, *titles):
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main a[href^='#/r/']").nth(2).wait_for()
+        self.page.get_by_role("button", name="Select", exact=True).click()
+        for t in titles:
+            self.page.get_by_label(f"Select {t}").click()
+        self.bar = self.page.get_by_role("toolbar", name="Selection")
+        expect(self.bar.get_by_text(f"{len(titles)} selected")).to_be_visible()
+
+    def test_adds_the_selected_pages_and_keeps_their_tags(self):
+        self.select("Page", "Alpha", "Beta")
+        self.bar.get_by_role("button", name="Task list").click()
+        expect(self.page.get_by_text("2 pages added to task list")).to_be_visible()
+        expect(self.bar.get_by_text("0 selected")).to_be_visible()
+        tags = {url: i["tags"] for url, i in self.items().items()}
+        self.assertEqual(tags, {"/documents/page.html": ["reading-list", "task-list"], "/documents/alpha.html": ["llm", "task-list"],
+                                "/documents/beta.html": ["task-list"]})
+
+    def test_keeps_a_tag_set_on_the_server_after_the_app_loaded(self):
+        self.select("Beta")
+        beta = self.items()["/documents/beta.html"]["id"]
+        req = urllib.request.Request(self.base + "/api/items/" + beta, method="PATCH",
+                                     data=json.dumps({"tags": ["from-agent"]}).encode(), headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req).close()
+        self.bar.get_by_role("button", name="Task list").click()
+        expect(self.page.get_by_text("1 page added to task list")).to_be_visible()
+        self.assertEqual(self.items()["/documents/beta.html"]["tags"], ["from-agent", "task-list"])
+
+    def test_a_page_that_fails_stays_selected(self):
+        beta = "/api/items/" + self.items()["/documents/beta.html"]["id"]
+        self.ctx.route(lambda url: beta in url,
+                       lambda route: route.fulfill(status=404, content_type="application/json", body='{"error": "no such page"}')
+                       if route.request.method == "PATCH" else route.continue_())
+        self.select("Page", "Alpha", "Beta")
+        self.bar.get_by_role("button", name="Task list").click()
+        expect(self.page.get_by_text("Added 1 of 2 to the task list; 1 failed")).to_be_visible()
+        expect(self.bar.get_by_text("1 selected")).to_be_visible()
+        expect(self.page.get_by_label("Select Beta")).to_be_checked()
+        tags = {url: i["tags"] for url, i in self.items().items()}
+        self.assertEqual(tags["/documents/page.html"], ["reading-list", "task-list"])
+        self.assertEqual(tags["/documents/beta.html"], [])
+
+    def test_the_bar_shows_every_button_whole_on_a_phone(self):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.select("Page")
+        for width in (320, 390, 420, 560, 899):
+            self.page.set_viewport_size({"width": width, "height": 640})
+            for name in ("Open", "Done", "Archived", "Reading list", "Task list"):
+                b = self.bar.get_by_role("button", name=name)
+                expect(b).to_be_visible()
+                self.assertTrue(b.evaluate("b => b.scrollWidth <= b.clientWidth + 1"), f"{name} shows whole at {width} px")
+            bar_right = self.bar.evaluate("b => b.getBoundingClientRect().right")
+            self.assertLessEqual(self.bar.get_by_role("button", name="Task list").evaluate("b => b.getBoundingClientRect().right"),
+                                 bar_right + 0.5, f"Task list stays inside the bar at {width} px")
 
 
 class AppListVim(InApp):

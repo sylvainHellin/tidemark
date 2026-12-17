@@ -685,3 +685,59 @@ def cmd_rounds(cfg: Config, args) -> None:
     for r in found:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["at"]))
         print(f"{r['n']}  {when}  {','.join(r['sends'])}  {r['view']}")
+
+
+# ------------------------------------------------------------------------- tags
+
+
+def _server_json(cfg: Config, path: str, body: dict | None = None):
+    """GET (or PATCH with body) <base_url><path> and its JSON answer; the server must run, as only it writes tags."""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"{cfg.base_url}{path}", data=data, method="PATCH" if body is not None else "GET",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode(errors="replace")
+        try:
+            raw = json.loads(raw).get("error") or raw
+        except (ValueError, AttributeError):
+            pass
+        die(f"the server refused the change ({e.code}: {str(raw)[:200]})")
+    except (urllib.error.URLError, OSError) as e:
+        die(f"the server at {cfg.base_url} is unreachable ({e}), so the tags stay as they are")
+
+
+def page_tags(cfg: Config, real: Path, add: list[str], remove: list[str]) -> dict:
+    """A page's {id, url, tags} after adding and removing tags through the server's PATCH api/items/<id> with
+    add_tags and remove_tags, so a tag set meanwhile (in the app, say) stays: the server keeps them in its items.json
+    and writes the lesson marker into the file for the lesson tag. A tag both added and removed is removed.
+    The server must list this very page (a copy elsewhere that reuses its data-doc-id is not it), and a page whose
+    data-doc-id several pages share is refused, as the app refuses it. ValueError: a page the server does not serve."""
+    from .server.library import norm_tags
+    url, rid = _rounds_page(cfg, real)
+    path = unquote(url[len(cfg.base_url):])
+    item = next((i for i in _server_json(cfg, "/api/items")["items"]
+                 if i["id"] == rid and path in {unquote(u) for u in [i["url"], *i.get("shared", [])]}), None)
+    if item is None:
+        die(f"the server does not list {url} (a new page shows up once the server has scanned it)")
+    if item.get("shared"):
+        die(f"data-doc-id {page_id(real)!r} is used by several pages: {', '.join([item['url'], *item['shared']])}; "
+            "give each its own id first")
+    gone = norm_tags(remove)
+    add = [t for t in norm_tags(add) if t not in gone]
+    if any(t not in item["tags"] for t in add) or any(t in item["tags"] for t in gone):
+        item = _server_json(cfg, f"/api/items/{rid}", {"add_tags": add, "remove_tags": gone})
+    return {"id": rid, "url": url, "tags": item["tags"]}
+
+
+def cmd_tags(cfg: Config, args) -> None:
+    real = Path(args.path).expanduser().absolute().resolve()
+    if not real.is_file():
+        die(f"{real} is not a file")
+    try:
+        found = page_tags(cfg, real, args.add, args.remove)
+    except ValueError as e:
+        die(str(e))
+    print(json.dumps(found, indent=2, ensure_ascii=False) if args.json else ", ".join(found["tags"]))

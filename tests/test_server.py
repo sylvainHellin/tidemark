@@ -1089,6 +1089,41 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(self.patch(rid, {"tags": ["lesson"]})[0], 400)
         self.assertEqual((self.home / "docs" / "area" / "nohead.html").read_text(), "<title>No head</title><p>text</p>")
 
+    def test_tag_deltas_from_stale_views_both_survive(self):
+        url = "/documents/area/plain.html"
+        rid = self.items()[url]["id"]
+        self.assertEqual(self.patch(rid, {"tags": ["llm"]})[0], 200)
+        # two clients that both saw ["llm"] each send only their change: neither erases the other's
+        status, r = self.patch(rid, {"add_tags": ["task-list"]})
+        self.assertEqual((status, r["tags"]), (200, ["llm", "task-list"]))
+        status, r = self.patch(rid, {"add_tags": ["Reading-List"], "remove_tags": ["llm"]})
+        self.assertEqual((status, r["tags"]), (200, ["task-list", "reading-list"]))
+        self.assertEqual(self.stored()[url]["tags"], ["task-list", "reading-list"])
+        status, r = self.patch(rid, {"add_tags": ["task-list"], "remove_tags": ["no-such-tag"], "status": "done"})
+        self.assertEqual((status, r["tags"], r["status"]), (200, ["task-list", "reading-list"], "done"))
+
+    def test_a_tag_delta_with_the_lesson_tag_toggles_the_marker(self):
+        page = self.home / "docs" / "area" / "plain.html"
+        rid = self.items()["/documents/area/plain.html"]["id"]
+        status, r = self.patch(rid, {"add_tags": ["lesson", "x"]})
+        self.assertEqual((status, sorted(r["tags"])), (200, ["lesson", "x"]))
+        self.assertIn(MARKER, page.read_text())
+        status, r = self.patch(rid, {"remove_tags": ["lesson"]})
+        self.assertEqual((status, r["tags"], r["slug"]), (200, ["x"], None))
+        self.assertEqual(page.read_text(), PLAIN_PAGE)
+        tutor = self.items()[f"/lessons/{SLUG}/"]["id"]
+        status, r = self.patch(tutor, {"add_tags": ["task-list"], "remove_tags": ["lesson"]})
+        self.assertEqual((status, r["tags"]), (200, ["task-list", "lesson"]))  # a tutor lesson keeps its lesson tag
+
+    def test_a_tag_delta_refused(self):
+        rid = self.items()["/documents/area/plain.html"]["id"]
+        self.assertEqual(self.patch(rid, {"tags": ["llm"]})[0], 200)
+        for body in ({"tags": ["x"], "add_tags": ["y"]}, {"tags": ["x"], "remove_tags": ["llm"]}, {"add_tags": "x"},
+                     {"remove_tags": None}, {"add_tags": ["x"], "remove_tags": ["X"]}):
+            with self.subTest(body=body):
+                self.assertEqual(self.patch(rid, body)[0], 400)
+        self.assertEqual(self.items()["/documents/area/plain.html"]["tags"], ["llm"])
+
     def test_tutor_lesson_keeps_lesson_tag_and_lesson_json(self):
         before = (self.cfg.lessons_dir / SLUG / "lesson.json").read_text()
         rid = self.items()[f"/lessons/{SLUG}/"]["id"]

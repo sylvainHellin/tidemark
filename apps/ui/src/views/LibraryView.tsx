@@ -1,5 +1,6 @@
 /* The one list: #/ (every page), #/p/<id> (one project), #/unlinked (no project), #/reports?area=a (one area),
-   #/reading (the reading list: the pages with the tag reading-list).
+   #/reading (the reading list: the pages with the tag reading-list), #/tasks (the task list: the pages with the tag
+   task-list); a page marked Done leaves the Open tab of either list and keeps its tag.
    Every page has one status (open, sent, done, archived) and tags; the status tabs (Open by default, Sent, Done,
    Archived, All) and the Tags menu filter the list, the search matches title, topic, summary, path, projects and tags.
    The header is two lines: search, Select and List / Month; then the status tabs and the Tags menu, with the picked
@@ -7,13 +8,15 @@
    The list is newest change first under day and month headings; Month shows the same pages on the month board
    (components/board.tsx), whose month is kept per list in the store, so it survives opening a page and coming back.
    Select puts a checkbox on every row and a bar under the list: Select all shown, then Open, Done or Archived for the
-   selection in one PATCH api/items (pages whose data-doc-id is shared cannot be picked: their status cannot be set).
+   selection in one PATCH api/items (pages whose data-doc-id is shared cannot be picked: their status cannot be set),
+   and Reading list and Task list, which add the selection to that list.
    A row's status mark is a button (not on those shared pages): its menu sets Open, Done or Archived, with Undo in the
-   toast, and opens nothing; below them it adds the page to the reading list or takes it off. On a touch screen a row swiped right past SWIPE_PX archives its page (an archived page
+   toast, and opens nothing; below them it adds the page to the reading list and the task list or takes it off.
+   On a touch screen a row swiped right past SWIPE_PX archives its page (an archived page
    goes back to Open), with Undo in the toast; the row follows the finger, and a swipe released short of it springs
    back and opens nothing. */
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { ArchiveIcon, ArchiveRestoreIcon, ArrowUpRightIcon, BookmarkMinusIcon, BookmarkPlusIcon, CalendarDaysIcon, CheckIcon, CopyIcon, ListChecksIcon, ListIcon, TagIcon, XIcon } from 'lucide-react'
+import { ArchiveIcon, ArchiveRestoreIcon, ArrowUpRightIcon, BookmarkMinusIcon, BookmarkPlusIcon, CalendarDaysIcon, CheckIcon, CopyIcon, ListChecksIcon, ListIcon, ListMinusIcon, ListPlusIcon, TagIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { SETTABLE, STATUSES, registryUrl, type Item, type Status } from '@/lib/api'
 import { areaBelow, inArea } from '@/lib/areas'
@@ -23,7 +26,7 @@ import { addMonths, MONTHS, plural, WDAYS, ymKey } from '@/lib/format'
 import { copyText, useIsDesktop } from '@/lib/hooks'
 import { hereUrl, itemHash, projectHash } from '@/lib/router'
 import { filterItems, matchesSearch, useStore, type StatusFilter } from '@/lib/store'
-import { onReadingList, rankTags } from '@/lib/tags'
+import { onList, rankTags, TAG_LISTS, type TagList } from '@/lib/tags'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -45,7 +48,7 @@ import { defaultMonth, itemColor, Legend, MonthGrid, MonthNav, MonthSummary, Mon
 import { LessonsEmptyHowto } from '@/components/lessons'
 import { SavedMark } from '@/components/offline'
 
-export type ListScope = { kind: 'all' } | { kind: 'project'; id: string } | { kind: 'unlinked' } | { kind: 'area'; area: string } | { kind: 'reading' }
+export type ListScope = { kind: 'all' } | { kind: 'project'; id: string } | { kind: 'unlinked' } | { kind: 'area'; area: string } | { kind: TagList }
 
 export const scopeKey = (s: ListScope) => (s.kind === 'project' ? `p:${s.id}` : s.kind === 'area' ? `a:${s.area}` : s.kind)
 
@@ -53,9 +56,18 @@ export function inScope(i: Item, s: ListScope): boolean {
   if (s.kind === 'project') return i.projects.includes(s.id)
   if (s.kind === 'unlinked') return !i.projects.length
   if (s.kind === 'area') return inArea(i.area, s.area)
-  if (s.kind === 'reading') return onReadingList(i)
+  if (isTagList(s)) return onList(s.kind, i)
   return true
 }
+
+const isTagList = (s: ListScope): s is { kind: TagList } => s.kind in TAG_LISTS
+
+/** What each tag list holds, its icons to add a page and take it off, and the order the menus offer them in. */
+const LIST_UI: Record<TagList, { about: string; add: ReactNode; remove: ReactNode }> = {
+  reading: { about: 'Pages you put aside to read.', add: <BookmarkPlusIcon />, remove: <BookmarkMinusIcon /> },
+  tasks: { about: 'Pages that still need your answer, comment or decision.', add: <ListPlusIcon />, remove: <ListMinusIcon /> },
+}
+const LISTS = Object.keys(TAG_LISTS) as TagList[]
 
 const DAY = 86400
 
@@ -137,8 +149,8 @@ function ScopeHeader({ scope, count }: { scope: ListScope; count: number }) {
       ? ['Not linked yet', 'Pages without a project. Open one and use “Link to projects” in its bar.']
       : scope.kind === 'area'
         ? [scope.area, 'The pages under this folder.']
-        : scope.kind === 'reading'
-          ? ['Reading list', 'Pages you put aside to read. Use “Add to reading list” in a page’s More menu.']
+        : isTagList(scope)
+          ? [TAG_LISTS[scope.kind].title, `${LIST_UI[scope.kind].about} Use “Add to ${TAG_LISTS[scope.kind].name}” in a page’s More menu.`]
           : [null, null]
   if (!title) return null
   return (
@@ -374,8 +386,7 @@ function undoTo(id: string, was: Status, patch: (id: string, p: { status: Status
     the row. */
 function RowStatus({ item: i, color }: { item: Item; color?: string }) {
   const patch = useStore((s) => s.patchItem)
-  const setReading = useStore((s) => s.setReading)
-  const reading = onReadingList(i)
+  const setOnList = useStore((s) => s.setOnList)
   const [open, setOpen] = useState(false)
   const down = useRef<string | null>(null) // the pointer type of the press this click ends
   const set = (s: Status) => {
@@ -429,10 +440,15 @@ function RowStatus({ item: i, color }: { item: Item; color?: string }) {
           ))}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="gap-2.5" onSelect={() => void setReading(i.id, !reading).catch(() => {})}>
-          {reading ? <BookmarkMinusIcon /> : <BookmarkPlusIcon />}
-          {reading ? 'Remove from reading list' : 'Add to reading list'}
-        </DropdownMenuItem>
+        {LISTS.map((l) => {
+          const on = onList(l, i)
+          return (
+            <DropdownMenuItem key={l} className="gap-2.5" onSelect={() => void setOnList(l, i.id, !on).catch(() => {})}>
+              {on ? LIST_UI[l].remove : LIST_UI[l].add}
+              {on ? `Remove from ${TAG_LISTS[l].name}` : `Add to ${TAG_LISTS[l].name}`}
+            </DropdownMenuItem>
+          )
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -623,10 +639,10 @@ function MonthBoard({ items, boardKey, prefer, withProjects }: { items: Item[]; 
   )
 }
 
-/** Under the list in select mode: how many are picked, Select all shown, and the status for the selection. */
+/** Under the list in select mode: how many are picked, Select all shown, the status for the selection and the lists to add it to. */
 function SelectBar({ items, sel, setSel, onClose }: { items: Item[]; sel: string[]; setSel: (ids: string[]) => void; onClose: () => void }) {
   const patchMany = useStore((s) => s.patchMany)
-  const addManyToReading = useStore((s) => s.addManyToReading)
+  const addManyToList = useStore((s) => s.addManyToList)
   const [busy, setBusy] = useState(false)
   const can = items.filter(pickable)
   const picked = can.filter((i) => sel.includes(i.id))
@@ -643,20 +659,21 @@ function SelectBar({ items, sel, setSel, onClose }: { items: Item[]; sel: string
     }
     setBusy(false)
   }
-  const toReading = async () => {
+  const toList = async (l: TagList) => {
     if (!picked.length || busy) return
     setBusy(true)
     // every page is tried; only the ones that failed stay selected, to try again
-    const { added, already, failed } = await addManyToReading(picked.map((i) => i.id))
-    if (failed.length) toast.error(`Added ${added} of ${picked.length - already} to the reading list; ${failed.length} failed`)
-    else toast.success(added ? `${plural(added, 'page')} added to reading list` : 'Already on the reading list')
+    const { name } = TAG_LISTS[l]
+    const { added, already, failed } = await addManyToList(l, picked.map((i) => i.id))
+    if (failed.length) toast.error(`Added ${added} of ${picked.length - already} to the ${name}; ${failed.length} failed`)
+    else toast.success(added ? `${plural(added, 'page')} added to ${name}` : `Already on the ${name}`)
     setSel(failed)
     setBusy(false)
   }
   useCommands(() => [
     ...(can.length ? [{ id: 'select.all', name: all ? 'Select none' : `Select all shown (${can.length})`, run: () => setSel(all ? [] : can.map((i) => i.id)) }] : []),
     ...(picked.length && !busy ? SETTABLE.map((s) => ({ id: `select.${s}`, name: `Mark selected ${STATUS_LABEL[s]}`, run: () => apply(s) })) : []),
-    ...(picked.length && !busy ? [{ id: 'select.reading', name: 'Add selected to reading list', run: toReading }] : []),
+    ...(picked.length && !busy ? LISTS.map((l) => ({ id: `select.${l}`, name: `Add selected to ${TAG_LISTS[l].name}`, run: () => toList(l) })) : []),
   ])
   return (
     <div className="fixed inset-x-0 bottom-[calc(var(--tabbar-h)+var(--safe-bottom))] z-20 px-3 pb-2 desk:bottom-0 desk:left-[220px] desk:px-6 desk:pb-4">
@@ -674,18 +691,21 @@ function SelectBar({ items, sel, setSel, onClose }: { items: Item[]; sel: string
         <Button variant="ghost" size="icon" className="size-7 desk:hidden" onClick={onClose} aria-label="Leave select mode">
           <XIcon />
         </Button>
-        {/* two by two on a phone narrower than 420 px, where four columns would clip Reading list */}
-        <div className="grid grid-cols-4 gap-1.5 max-desk:w-full max-[419px]:grid-cols-2">
+        {/* one row of five; below 560 px, where five columns would clip Reading list, the three statuses on one row and
+            the two lists on the next (six columns, a status spans two, a list three) */}
+        <div className="grid grid-cols-5 gap-1.5 max-desk:w-full max-[559px]:grid-cols-6">
           {SETTABLE.map((s) => (
-            <Button key={s} variant="outline" size="sm" disabled={!picked.length || busy} onClick={() => apply(s)}>
+            <Button key={s} variant="outline" size="sm" className="max-[559px]:col-span-2" disabled={!picked.length || busy} onClick={() => apply(s)}>
               <StatusMark status={s} />
               {STATUS_LABEL[s]}
             </Button>
           ))}
-          <Button variant="outline" size="sm" disabled={!picked.length || busy} onClick={toReading} title="Add the selected pages to the reading list">
-            <BookmarkPlusIcon />
-            Reading list
-          </Button>
+          {LISTS.map((l) => (
+            <Button key={l} variant="outline" size="sm" className="max-[559px]:col-span-3" disabled={!picked.length || busy} onClick={() => toList(l)} title={`Add the selected pages to the ${TAG_LISTS[l].name}`}>
+              {LIST_UI[l].add}
+              {TAG_LISTS[l].title}
+            </Button>
+          ))}
         </div>
       </div>
     </div>
@@ -758,9 +778,9 @@ export function ListView({ scope }: { scope: ListScope }) {
     <LoadError />
   ) : !pages.length ? (
     <LessonsEmptyHowto />
-  ) : scope.kind === 'reading' && !base.length ? (
-    <Empty title="Nothing on the reading list" className="mt-4">
-      Open a page and use “Add to reading list” in its More menu, or the menu of a row’s status mark in any list.
+  ) : isTagList(scope) && !base.length ? (
+    <Empty title={`Nothing on the ${TAG_LISTS[scope.kind].name}`} className="mt-4">
+      Open a page and use “Add to {TAG_LISTS[scope.kind].name}” in its More menu, or the menu of a row’s status mark in any list.
     </Empty>
   ) : month ? (
     <MonthBoard items={shown} boardKey={key} prefer={pid} withProjects={scope.kind === 'all'} />

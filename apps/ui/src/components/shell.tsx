@@ -1,17 +1,18 @@
 /* App frame. Desktop (>= 900 px): a narrow sidebar. Phone: a slim header + bottom tab bar. The readers use the whole screen.
-   Below All pages, the reading list (the pages with the tag reading-list). The sidebar's lower list narrows the one list: the projects (and "Not linked yet"), then the areas (group, then its
+   Below All pages, the reading list (the pages with the tag reading-list), then the task list (the pages with the tag
+   task-list). The sidebar's lower list narrows the one list: the projects (and "Not linked yet"), then the areas (group, then its
    sub-areas once the group is picked), counted for the status picked in the list; on a phone the header title is the
    same picker. */
 import { useState, type ReactNode } from 'react'
-import { ArrowUpRightIcon, BookmarkIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, ListChecksIcon, PlusIcon, RefreshCwIcon } from 'lucide-react'
+import { ArrowUpRightIcon, BookmarkIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, ListChecksIcon, PlusIcon, RefreshCwIcon, SquareCheckIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { VAULT } from '@/lib/api'
 import { areaGroups, groupOf } from '@/lib/areas'
 import { useCommands, type Cmd } from '@/lib/commands'
 import type { Route } from '@/lib/router'
-import { areaHash, navigate, projectHash, readingHash } from '@/lib/router'
+import { areaHash, navigate, projectHash, readingHash, tasksHash } from '@/lib/router'
 import { activeJobCount, filterItems, useStore } from '@/lib/store'
-import { onReadingList } from '@/lib/tags'
+import { onReadingList, onTaskList } from '@/lib/tags'
 import { toggleMode, useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -69,7 +70,14 @@ function useProjectCounts() {
   const per = new Map<string, number>()
   for (const l of shown) for (const p of l.projects) per.set(p, (per.get(p) || 0) + 1)
   const ids = [...per.keys()].sort((a, b) => a.localeCompare(b))
-  return { total: shown.length, per, ids, unlinked: shown.filter((l) => !l.projects.length).length, reading: shown.filter(onReadingList).length }
+  return {
+    total: shown.length,
+    per,
+    ids,
+    unlinked: shown.filter((l) => !l.projects.length).length,
+    reading: shown.filter(onReadingList).length,
+    tasks: shown.filter(onTaskList).length,
+  }
 }
 
 /** The areas, as groups with their sub-areas, and the area picked in the route. */
@@ -126,7 +134,7 @@ type Refresh = ReturnType<typeof useRefresh>
 
 function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
   const jobs = useStore((s) => s.jobs)
-  const { total, per, ids, unlinked, reading } = useProjectCounts()
+  const { total, per, ids, unlinked, reading, tasks } = useProjectCounts()
   const sec = section(route)
   const areas = useAreas(route)
   const dark = useTheme((s) => s.mode) === 'dark'
@@ -138,6 +146,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
     return [
       ...go('app.all', 'All pages', '#/', route.name === 'home', ['home', 'homepage', 'go home', 'back home', 'library']),
       ...go('app.reading', 'Reading list', readingHash, route.name === 'reading', ['read later', 'bookmarks']),
+      ...go('app.tasks', 'Task list', tasksHash, route.name === 'tasks', ['to do', 'todo', 'tasks', 'to answer', 'action']),
       ...go('app.new', 'New lesson', '#/new', sec === 'new'),
       ...go('app.jobs', 'Jobs', '#/jobs', sec === 'jobs'),
       ...ids.flatMap((id) => go(`app.project.${id}`, `Project: ${id}`, projectHash(id), route.name === 'project' && route.id === id)),
@@ -170,6 +179,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
       <nav className="flex flex-col gap-px px-2 pt-1">
         <NavItem href="#/" icon={<BookOpenIcon />} label="All pages" active={route.name === 'home'} count={total} />
         <NavItem href={readingHash} icon={<BookmarkIcon />} label="Reading list" active={route.name === 'reading'} count={reading} />
+        <NavItem href={tasksHash} icon={<SquareCheckIcon />} label="Task list" active={route.name === 'tasks'} count={tasks} />
         <NavItem href="#/new" icon={<PlusIcon />} label="New lesson" active={sec === 'new'} />
         <NavItem href="#/jobs" icon={<ListChecksIcon />} label="Jobs" active={sec === 'jobs'} badge={activeJobCount(jobs)} />
       </nav>
@@ -202,11 +212,22 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
   )
 }
 
-/** Phone: the header title picks the list: all pages, the reading list, one project, not linked, one area. */
+/** Phone: the header title picks the list: all pages, the reading list, the task list, one project, not linked, one area. */
 function FilterMenu({ route }: { route: Route }) {
-  const { total, per, ids, unlinked, reading } = useProjectCounts()
+  const { total, per, ids, unlinked, reading, tasks } = useProjectCounts()
   const { groups, area } = useAreas(route)
-  const label = route.name === 'project' ? route.id : route.name === 'unlinked' ? 'Not linked yet' : route.name === 'area' ? route.area : route.name === 'reading' ? 'Reading list' : 'All pages'
+  const label =
+    route.name === 'project'
+      ? route.id
+      : route.name === 'unlinked'
+        ? 'Not linked yet'
+        : route.name === 'area'
+          ? route.area
+          : route.name === 'reading'
+            ? 'Reading list'
+            : route.name === 'tasks'
+              ? 'Task list'
+              : 'All pages'
   const row = (key: string, href: string, icon: ReactNode, text: string, n: number, on: boolean) => (
     <DropdownMenuItem key={key} onSelect={() => navigate(href)} className="gap-2.5">
       {icon}
@@ -227,6 +248,7 @@ function FilterMenu({ route }: { route: Route }) {
       <DropdownMenuContent align="start" className="max-h-[70vh] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto">
         {row('all', '#/', <BookOpenIcon className="text-muted-foreground" />, 'All pages', total, route.name === 'home')}
         {row('reading', readingHash, <BookmarkIcon className="text-muted-foreground" />, 'Reading list', reading, route.name === 'reading')}
+        {row('tasks', tasksHash, <SquareCheckIcon className="text-muted-foreground" />, 'Task list', tasks, route.name === 'tasks')}
         {unlinked
           ? row('un', '#/unlinked', <span className="mx-1 size-[7px] shrink-0 rounded-full border-[1.5px] border-dashed border-faint" />, 'Not linked yet', unlinked, route.name === 'unlinked')
           : null}
@@ -252,7 +274,7 @@ function FilterMenu({ route }: { route: Route }) {
 }
 
 function MobileHeader({ route, refresh }: { route: Route; refresh: Refresh }) {
-  const list = route.name === 'home' || route.name === 'project' || route.name === 'unlinked' || route.name === 'area' || route.name === 'reading'
+  const list = route.name === 'home' || route.name === 'project' || route.name === 'unlinked' || route.name === 'area' || route.name === 'reading' || route.name === 'tasks'
   const title = route.name === 'new' || route.name === 'add' ? 'New lesson' : route.name === 'jobs' ? 'Jobs' : 'Pages'
   return (
     <header className="sticky top-0 z-30 border-b border-foreground/[0.06] bg-background/80 pt-[var(--safe-top)] backdrop-blur-xl backdrop-saturate-150 desk:hidden">

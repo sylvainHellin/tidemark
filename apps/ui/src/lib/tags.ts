@@ -16,14 +16,28 @@ export function rankTags(items: { tags: string[] }[], picked: string[]): TagCoun
   return [...picked.map((tag) => ({ tag, count: counts.get(tag) || 0 })), ...rest]
 }
 
-/** The reading list is the pages that carry this tag: it goes through PATCH api/items like any tag, so it syncs,
-    filters and searches as one, and the edit moves the page's change time, which orders the list. */
-export const READING_TAG = 'reading-list'
+/** The lists a page is put on by hand: the reading list (pages put aside to read) and the task list (pages that
+    still wait for the reader's answer, comment or decision). Each is the pages that carry its tag: the tag goes through
+    PATCH api/items like any other, so the list syncs, filters and searches as one, and the edit moves the page's change
+    time, which orders the list. The key is also the list's route name (#/reading, #/tasks) and its ListScope kind. */
+export const TAG_LISTS = {
+  reading: { tag: 'reading-list', name: 'reading list', title: 'Reading list' },
+  tasks: { tag: 'task-list', name: 'task list', title: 'Task list' },
+} as const
 
-export const onReadingList = (i: { tags: string[] }) => i.tags.includes(READING_TAG)
+export type TagList = keyof typeof TAG_LISTS
 
-/** The tags with the reading list's tag added (at the end) or taken away, the others kept in their order. */
-export function withReading(tags: string[], on: boolean): string[] {
-  if (!on) return tags.filter((t) => t !== READING_TAG)
-  return tags.includes(READING_TAG) ? [...tags] : [...tags, READING_TAG]
+export const onList = (list: TagList, i: { tags: string[] }) => i.tags.includes(TAG_LISTS[list].tag)
+
+/** The tags with the list's tag added (at the end) or taken away, the others kept in their order. */
+export function withList(tags: string[], list: TagList, on: boolean): string[] {
+  const tag = TAG_LISTS[list].tag
+  if (!on) return tags.filter((t) => t !== tag)
+  return tags.includes(tag) ? [...tags] : [...tags, tag]
 }
+
+export const READING_TAG = TAG_LISTS.reading.tag
+export const TASK_TAG = TAG_LISTS.tasks.tag
+export const onReadingList = (i: { tags: string[] }) => onList('reading', i)
+export const onTaskList = (i: { tags: string[] }) => onList('tasks', i)
+export const withReading = (tags: string[], on: boolean) => withList(tags, 'reading', on)

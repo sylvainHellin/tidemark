@@ -9,13 +9,17 @@ import { useDraft } from './draft'
 import { setProjectOrder } from './format'
 import { lessonHash, navigate } from './router'
 import { serialByKey } from './serial'
-import { withReading } from './tags'
+import { TAG_LISTS, type TagList } from './tags'
 
 const LS_VIEW = 'ap-view'
 
 export type StatusFilter = Status | 'all'
 export type ViewMode = 'list' | 'month'
-export type ItemPatch = Partial<Pick<Item, 'title' | 'topic' | 'summary' | 'projects' | 'tags' | 'status'>>
+/** add_tags and remove_tags change only the tags they name, on the tags the server has when it writes */
+export type ItemPatch = Partial<Pick<Item, 'title' | 'topic' | 'summary' | 'projects' | 'tags' | 'status'>> & {
+  add_tags?: string[]
+  remove_tags?: string[]
+}
 
 function readView(): ViewMode {
   try {
@@ -58,11 +62,12 @@ interface State {
       page's tags in the list when it runs), so an edit never sends tags another one has changed meanwhile. Null when
       the edit changes nothing (no PATCH); quiet: a failure shows no toast. */
   editTags(id: string, edit: (tags: string[]) => string[], quiet?: boolean): Promise<Item | null>
-  /** Add a page to the reading list or take it off (its tag reading-list), with Undo in the toast; quiet: no toast. */
-  setReading(id: string, on: boolean, quiet?: boolean): Promise<void>
-  /** Add several pages to the reading list in turn (one PATCH each, as the tags differ), every one tried: how many
-      were added, how many were on it already, and the ids of those that failed. */
-  addManyToReading(ids: string[]): Promise<{ added: number; already: number; failed: string[] }>
+  /** Add a page to the reading list or the task list or take it off, with Undo in the toast; quiet: no toast. It sends
+      only the list's tag (add_tags or remove_tags), so a tag set elsewhere since the list loaded stays. */
+  setOnList(list: TagList, id: string, on: boolean, quiet?: boolean): Promise<void>
+  /** Add several pages to the list in turn (one PATCH with add_tags each), every one tried: how many were added, how
+      many were on it already, and the ids of those that failed. */
+  addManyToList(list: TagList, ids: string[]): Promise<{ added: number; already: number; failed: string[] }>
   linkProject(id: string, project: string): Promise<void>
   unlinkProject(id: string, project: string): Promise<void>
   addLinks(text: string, note: string): Promise<InboxItem[]>
@@ -102,8 +107,21 @@ export const useStore = create<State>()((set, get) => {
     return next
   }
 
-  /** the tag edits, one queue per page (editTags) */
+  /** the tag edits, one queue per page (editTags, listTag) */
   const tagEdits = serialByKey()
+
+  /** Put the list's tag on a page or take it off with a tag delta, in the page's queue; null when the page already
+      is as asked (no PATCH). */
+  function listTag(list: TagList, id: string, on: boolean, quiet?: boolean): Promise<Item | null> {
+    return tagEdits(id, async () => {
+      const i = get().pages.find((x) => x.id === id)
+      if (!i) throw new Error('This page is no longer in the list')
+      const tag = TAG_LISTS[list].tag
+      if (i.tags.includes(tag) === on) return null
+      const body = on ? { add_tags: [tag] } : { remove_tags: [tag] }
+      return quiet ? sendPatch(id, body) : get().patchItem(id, body)
+    })
+  }
 
   return {
     pages: [],
@@ -210,24 +228,25 @@ export const useStore = create<State>()((set, get) => {
       })
     },
 
-    async setReading(id, on, quiet) {
+    async setOnList(list, id, on, quiet) {
       const i = get().pages.find((x) => x.id === id)
       if (!i) return
-      await get().editTags(id, (tags) => withReading(tags, on))
+      await listTag(list, id, on)
+      const { name } = TAG_LISTS[list]
       if (!quiet)
-        toast.success(on ? 'Added to reading list' : 'Removed from reading list', {
+        toast.success(on ? `Added to ${name}` : `Removed from ${name}`, {
           description: i.title,
-          action: { label: 'Undo', onClick: () => void get().setReading(id, !on, true).catch(() => {}) },
+          action: { label: 'Undo', onClick: () => void get().setOnList(list, id, !on, true).catch(() => {}) },
         })
     },
 
-    async addManyToReading(ids) {
+    async addManyToList(list, ids) {
       let added = 0
       let already = 0
       const failed: string[] = []
       for (const id of ids) {
         try {
-          if (await get().editTags(id, (tags) => withReading(tags, true), true)) added++
+          if (await listTag(list, id, true, true)) added++
           else already++
         } catch {
           failed.push(id)

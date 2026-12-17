@@ -100,3 +100,25 @@ test("the app's leader keys take no key of the page's own commands", () => {
     }
   }
 })
+
+test('the task list command comes after the reading list, is named by the state and toggles it with Space k', () => {
+  const { a, log } = actions()
+  const tasks = { on: false, toggle: () => log.push('tasks') }
+  const list = barCommands({ ...a, tasks })
+  assert.deepEqual(list.slice(-2).map((c) => c.name), ['Add to reading list', 'Add to task list'])
+  const add = byId(list)['app.tasks']
+  assert.equal(add.leader, 'k')
+  add.run()
+  assert.deepEqual(log, ['tasks'])
+  assert.equal(byId(barCommands({ ...a, tasks: { ...tasks, on: true } }))['app.tasks'].name, 'Remove from task list')
+  assert.equal(byId(barCommands(a))['app.tasks'], undefined, 'no command for a page the list does not have')
+})
+
+test("Space k takes no key of the page's own commands or of the app's other commands", () => {
+  const src = readFileSync(new URL('../template/report.js', import.meta.url), 'utf8')
+  const page = [...src.matchAll(/\bleader: '([^']+)'/g)].map((m) => m[1])
+  const { a } = actions()
+  const list = barCommands({ ...a, tasks: { on: false, toggle: () => {} } })
+  const others = [...page, ...list.filter((c) => c.leader && c.id !== 'app.tasks').map((c) => c.leader)]
+  for (const p of others) assert.ok(p !== 'k' && !p.startsWith('k'), `Space k clashes with Space ${p}`)
+})

@@ -24,6 +24,8 @@ export interface BarCommandActions {
   status?: { now: string; settable: readonly string[]; label: Record<string, string>; set: (s: string) => void }
   /** whether the page is on the reading list, and how to add it or take it off */
   reading?: { on: boolean; toggle: () => void }
+  /** whether the page is on the task list, and how to add it or take it off */
+  tasks?: { on: boolean; toggle: () => void }
 }
 
 export function barCommands(a: BarCommandActions): PageCommand[] {
@@ -46,5 +48,7 @@ export function barCommands(a: BarCommandActions): PageCommand[] {
   }
   const r = a.reading
   if (r) out.push({ id: 'app.reading', name: r.on ? 'Remove from reading list' : 'Add to reading list', leader: 'r', help: 'The reading list: the pages put aside to read', run: r.toggle })
+  const t = a.tasks
+  if (t) out.push({ id: 'app.tasks', name: t.on ? 'Remove from task list' : 'Add to task list', leader: 'k', help: 'The task list: the pages that still need your answer, comment or decision', run: t.toggle })
   return out
 }

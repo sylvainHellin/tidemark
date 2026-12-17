@@ -346,7 +346,7 @@ Up and Down or Ctrl+N and Ctrl+P move (with Vim keys also Ctrl+J and Ctrl+K), En
 `bn.addCommand({ id, name, run, when, help, keys, leader, order })` adds a command from outside the page to the same list, so the palette and `bn.commands` show it like the page's own; only `id`, `name` and `run` are required.
 The same id replaces an entry, and the returned function removes it.
 A `leader` the page's own commands already use stays theirs: the added command keeps its place in the palette but not the Space sequence.
-The app adds its page-bar actions this way: Back to the list, Copy link, Larger and Smaller text, Earlier and Later lesson, Download for offline, Open the page alone, Status: Open, Done or Archived, which sets the status through the app's own API, and Add to reading list (`apps/ui/src/lib/page-commands.ts`).
+The app adds its page-bar actions this way: Back to the list, Copy link, Larger and Smaller text, Earlier and Later lesson, Download for offline, Open the page alone, Status: Open, Done or Archived, which sets the status through the app's own API, Add to reading list and Add to task list (`apps/ui/src/lib/page-commands.ts`).
 Cmd+K while focus is in the app, outside the page, opens the page's palette as well.
 
 ### Vim keys
@@ -380,7 +380,7 @@ On a focused option `j k` move between the options, Space chooses one (a radio s
 A text box in a card keeps its own keys, Cmd+Enter and Esc among them; with Vim keys off a card has only its usual keys.
 Because `d`, `n` and `?` are Vim keys there, Space followed by `c`, `d`, `n` or `?` opens the panel, the change marks, the general notes or the shortcuts, and the bare keys do nothing; with Vim keys off the bare keys work as listed under Shortcuts.
 Space `h` goes home to All pages, as Space `b` goes back to the list a page was opened from in the app; the `?` dialog lists every Space sequence.
-Space `m` opens the group Mark: `m r` marks a revised page as read, and in the app `m o`, `m d` and `m a` set the status; Space `r` adds the page to the reading list in the app, or takes it off.
+Space `m` opens the group Mark: `m r` marks a revised page as read, and in the app `m o`, `m d` and `m a` set the status; Space `r` adds the page to the reading list in the app, or takes it off, and Space `k` does the same for the task list.
 
 ## Reading it
 

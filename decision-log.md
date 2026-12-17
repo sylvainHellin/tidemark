@@ -470,10 +470,12 @@ Rule: a card with nothing saved takes no section in the export; the header line 
 Source: Sylvain's request in the tidemark session of 2026-12-11.
 Status: accepted
 
-## 2026-12-12 - The reading list is the tag reading-list
-Why: Sylvain asked for a reading list and an Add to reading list action.
-Rule: a page is on the reading list when it carries the tag `reading-list`, set and cleared through `PATCH api/items/<id>` with `tags`; the list is the route `#/reading`, entered from the sidebar directly below All pages, the phone header picker after All pages and the palette.
-Rule: Space r adds the page to the reading list or takes it off; Mark as read, which Sylvain never uses, moves to Space m r in the group Mark with the status keys.
-Rejected: a separate field in items.json with its own store (a second mechanism for what a tag already does, no ordering need beyond `changed`).
-Source: Sylvain's request in Amp thread T-01a26c35-b028-7441-9259-e6a584f2be49, 2026-12-12.
+## 2026-12-12 - The reading list and the task list are the tags reading-list and task-list
+Why: Sylvain asked for a reading list with an Add to reading list action, then for a task list of the pages that still need his action (an answer, a comment, a decision), kept apart from the reading list.
+Rule: a page is on the reading list when it carries the tag `reading-list`, and on the task list when it carries the tag `task-list`; both are set and cleared through `PATCH api/items/<id>` with `tags`.
+Rule: the reading list is the route `#/reading` and the task list the route `#/tasks`, entered from the sidebar (Reading list below All pages, Task list below it), the phone header picker in the same order and the palette; like every list they open on the Open tab, so a page marked Done leaves sight and keeps its tag.
+Rule: Space r puts the page on the reading list or takes it off, Space k does the same for the task list; Mark as read, which Sylvain never uses, sits at Space m r in the group Mark with the status keys.
+Rule: an agent sets either tag only when Sylvain asks for it, with `tidemark tags <path> --add task-list` (or `reading-list`), which goes through the running server.
+Rejected: a separate field in items.json with its own store (a second mechanism for what a tag already does, no ordering need beyond `changed`); agents tagging their own pages by default.
+Source: Sylvain's request in Amp thread T-01a26c35-b028-7441-9259-e6a584f2be49, 2026-12-12; Sylvain's request in the pi session of 2026-12-17.
 Status: accepted

@@ -5,6 +5,7 @@ import { autoSave } from '@/lib/offline'
 import { useIsDesktop } from '@/lib/hooks'
 import { navigate, parse, useHash } from '@/lib/router'
 import { useStore } from '@/lib/store'
+import { TAG_LISTS } from '@/lib/tags'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AppShell } from '@/components/shell'
@@ -83,8 +84,8 @@ export default function App() {
             ? 'Jobs · Tidemark'
             : route.name === 'area'
               ? `${route.area} · Tidemark`
-              : route.name === 'reading'
-                ? 'Reading list · Tidemark'
+              : route.name === 'reading' || route.name === 'tasks'
+                ? `${TAG_LISTS[route.name].title} · Tidemark`
                 : 'Tidemark'
     window.scrollTo(0, 0)
   }, [hash]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -101,7 +102,8 @@ export default function App() {
       view = <ListView scope={{ kind: 'unlinked' }} />
       break
     case 'reading':
-      view = <ListView scope={{ kind: 'reading' }} />
+    case 'tasks':
+      view = <ListView scope={{ kind: route.name }} />
       break
     case 'area':
       view = <ListView scope={{ kind: 'area', area: route.area }} />

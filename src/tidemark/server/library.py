@@ -67,6 +67,7 @@ STATUSES = ("open", "sent", "done", "archived")
 SETTABLE = ("open", "done", "archived")  # sent is set by a send or an export (mark_sent), never by PATCH
 OLD_STATUS = {"learning": "open", "understood": "done", "archived": "archived"}
 EDITABLE = {"title", "topic", "summary", "projects", "tags", "status"}
+TAG_DELTA = ("add_tags", "remove_tags")  # PATCH api/items/<id>: tags to add and to remove, instead of the whole list
 LESSON_TAG = "lesson"
 TUTOR = "tutor:"  # the items.json key of a tutor lesson is TUTOR + its slug
 
@@ -589,22 +590,51 @@ def _check(patch: dict) -> dict:
     return out
 
 
+def _tag_delta(patch: dict) -> tuple[dict, list[str], list[str]] | None:
+    """Split add_tags and remove_tags off a PATCH body: None when it has neither. MetaError: a delta beside the
+    whole tags list, a delta that is not a list, or a tag both added and removed."""
+    if not isinstance(patch, dict) or not any(k in patch for k in TAG_DELTA):
+        return None
+    if "tags" in patch:
+        raise MetaError("send tags or add_tags and remove_tags, not both")
+    add, remove = (patch.get(k, []) for k in TAG_DELTA)
+    if not all(isinstance(v, list) and all(isinstance(t, str) for t in v) for v in (add, remove)):
+        raise MetaError("add_tags and remove_tags must be lists of tags")
+    add, remove = norm_tags(add), norm_tags(remove)
+    both = [t for t in add if t in remove]
+    if both:
+        raise MetaError(f"added and removed at once: {', '.join(both)}")
+    return {k: v for k, v in patch.items() if k not in TAG_DELTA}, add, remove
+
+
 def update_item(rid: str, patch: dict) -> dict:
-    """Merge the editable fields of `patch` into the page's entry in items.json. The lesson tag of a page under a root
-    adds or removes the marker in its file (never for tutor lessons, which keep it). KeyError: no such page;
-    MetaError: a bad field; SharedKey: the page's data-doc-id is used by other pages too."""
+    """Merge the editable fields of `patch` into the page's entry in items.json. `tags` replaces the page's tags;
+    `add_tags` and `remove_tags` change only the tags they name, on the tags stored when the write happens, so an edit
+    from a stale view keeps the tags it did not mean to touch. The lesson tag of a page under a root adds or removes
+    the marker in its file (never for tutor lessons, which keep it). KeyError: no such page; MetaError: a bad field;
+    SharedKey: the page's data-doc-id is used by other pages too."""
     item = get_item(rid)
     if item is None:
         raise KeyError(rid)
+    delta = _tag_delta(patch)
+    if delta is not None:
+        patch, add, remove = delta
     patch = _check(patch)
     if item["shared"]:
         raise _shared(item)
-    if "tags" in patch:
+    wants = None
+    if delta is not None:
+        wants = True if LESSON_TAG in add else False if LESSON_TAG in remove else None
+    elif "tags" in patch:
         wants = LESSON_TAG in patch["tags"]
         patch["tags"] = [t for t in patch["tags"] if t != LESSON_TAG]
-        if item["origin"] == "report" and wants != (item["slug"] is not None):
-            _set_marker(item["url"], "lesson" if wants else "report")
+    if wants is not None and item["origin"] == "report" and wants != (item["slug"] is not None):
+        _set_marker(item["url"], "lesson" if wants else "report")
     with _lock:
+        if delta is not None:
+            now = get_item(rid) or item  # the tags as stored now, under the lock every write takes
+            kept = [t for t in now["tags"] if t != LESSON_TAG and t not in remove]
+            patch["tags"] = kept + [t for t in add if t != LESSON_TAG and t not in kept]
         items = _items()
         _store(items, item, patch, time.time())
         _write_json(ITEMS, items)

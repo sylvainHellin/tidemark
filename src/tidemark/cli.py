@@ -7,6 +7,7 @@
   tidemark items <path> [--state S] [--json]                print the ids of a page's archived (or read) items
   tidemark rounds <path> [--json]                           list a page's rounds (each Send to agent), newest first
   tidemark rounds <path> --diff N[..M] | --grep WORD...     what changed between two rounds; the rounds holding words
+  tidemark tags <path> [--add TAG]... [--remove TAG]...     print a page's tags after changing them through the server
   tidemark page outline <path> [--depth N] [--find TEXT]    list a page's sections, question cards and items
   tidemark page get <path> <address>                        print one part's hash and exact source
   tidemark page check <path>                                check ids, tags in <main> and question cards
@@ -73,6 +74,14 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--grep", nargs="+", metavar="WORD",
                    help="list the rounds whose page or export holds every word (case left aside), with a snippet")
     p.set_defaults(fn=report.cmd_rounds)
+
+    p = sub.add_parser("tags", help="print a page's tags, after adding or removing some through the running server")
+    p.add_argument("path")
+    p.add_argument("--add", action="append", default=[], metavar="TAG",
+                   help="add a tag (repeatable), e.g. task-list or reading-list")
+    p.add_argument("--remove", action="append", default=[], metavar="TAG", help="remove a tag (repeatable)")
+    p.add_argument("--json", action="store_true", help="print the page's id, link and tags as JSON instead")
+    p.set_defaults(fn=report.cmd_tags)
     p = sub.add_parser("drain", help="Mac only: open the requests queued by another machine")
     p.set_defaults(fn=report.cmd_drain)
     pagecli.add_parser(sub)
