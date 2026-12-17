@@ -543,6 +543,45 @@ test('the live page never gets a cached earlier round', async () => {
   assert.equal(await fresh.text(), 'live')
 })
 
+// A compare view (<page>?compare=N) is a page of its own: saved under its own URL like any page, so one opened before
+// reads offline, and never answered with the plain page's cached copy, which would show the live page under the
+// compare URL. A compare of an earlier round (?round=M&compare=N) is a round view: network only.
+test('a compare view is saved under its own URL; a compare of a round goes to the network', () => {
+  for (const q of ['?compare=2', '?x=1&compare=2']) {
+    const s = SW.strategy({ url: SCOPE + 'documents/a/page.html' + q, method: 'GET', mode: 'navigate', cache: 'default' }, SCOPE)
+    assert.equal(s.kind, 'swr', q)
+    assert.equal(s.key, SCOPE + 'documents/a/page.html' + q, q)
+  }
+  assert.equal(SW.strategy({ url: SCOPE + 'documents/a/page.html?round=3&compare=2', method: 'GET', mode: 'navigate', cache: 'default' }, SCOPE).kind, 'network')
+  assert.equal(SW.strategy({ url: SCOPE + 'documents/a/page.html?comparex=2', method: 'GET', mode: 'navigate', cache: 'default' }, SCOPE).kind, 'swr')
+})
+
+test('a first compare view comes from the server although the live page is cached, and reads offline after', async () => {
+  const w = worker({ 'documents/a/page.html': 'live', 'documents/a/page.html?compare=1': 'compare 1' })
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/page.html', 'live', '"new"')
+  const r = await w.request(SCOPE + 'documents/a/page.html?compare=1', { mode: 'navigate', cache: 'default' })
+  assert.equal(await r.text(), 'compare 1')
+  w.down = true
+  const again = await w.request(SCOPE + 'documents/a/page.html?compare=1', { mode: 'navigate', cache: 'default' })
+  assert.equal(await again.text(), 'compare 1')
+})
+
+test('a compare view never opened gets no plain page offline', async () => {
+  const w = worker({ 'documents/a/page.html': 'live', 'documents/a/page.html?compare=1': 'compare 1' })
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/page.html', 'live', '"new"')
+  w.down = true
+  const r = await w.request(SCOPE + 'documents/a/page.html?compare=1', { mode: 'navigate', cache: 'default' }).catch(() => null)
+  assert.notEqual(r && await r.text(), 'live')
+})
+
+test('the live page never gets a cached compare view', async () => {
+  const w = worker({ 'documents/a/page.html': 'live' })
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/page.html?compare=1', 'compare 1', '"c1"') // by an older worker
+  w.down = true
+  const r = await w.request(SCOPE + 'documents/a/page.html', { mode: 'navigate', cache: 'default' })
+  assert.notEqual(await r.text(), 'compare 1')
+})
+
 // A permanent link (/p/<id>) is the server's 302 to the app's reader (#/r/<url>) on the page whose data-doc-id is id
 // (or the tutor lesson whose slug it is), and with a query string to the page itself. Online it goes to the server as
 // before; offline the worker answers that redirect itself from the pages it keeps, to the same landing.

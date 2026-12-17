@@ -12,6 +12,8 @@
                                 resolves true when it changed what is stored on this device; for a lesson its frame
                                 shows, it asks that page to catch up (the page reloads itself) and resolves false
      TutorSync.push(api, slug)  the app, after edits; for a lesson its frame shows, through that page (the page merges)
+     TutorSync.follows()        whether the page catches up with its file by itself (live reload below runs and
+                                report.js defined bn.liveUpdate); the app offers a reload only for a page that does not
    pull and push take an optional last argument `key`, the page's storage key, when it differs from the lesson slug.
    Last sync per page and device: localStorage tl-sync:<key> = {at: server time, sig: the data sent or received},
    the common base of the three-way merge when both sides changed. A push sends `at`; the server refuses it (409,
@@ -220,6 +222,11 @@
      the page in place. The hook may return a promise: the revision counts as shown once it resolves; a throw or a
      rejection logs and leaves it unshown (the next hello tries again), and no update starts while one runs.
      Without the hook it logs once and leaves the page alone; it never reloads, since the reader may be typing.
+     TutorSync.follows() is true once the stream is set up (a live boot, EventSource, not file://) and the hook exists,
+     and only while the page sits at the URL its boot was served for, never under a round or compare view (an older
+     service worker answered those with the live page's cached copy, which then never catches up).
+     A revision that fails to show (the fetch, its revision, or the hook) posts {type: 'tidemark:stale', url} to the
+     app around the page (window.parent, same origin), which offers a reload (apps/ui/src/lib/page-hint.ts).
      Each revision the stream reports other than the last one seen fires tidemark:item on the window, shown or not:
      a Sent page is Open again once its file changed, and the app reloads its list on that event.
      Connections: the stream is held only while the page is visible (a hidden tab closes it; showing it again
@@ -232,7 +239,7 @@
      the 404 while the page is gone, or a proxy's 502 while the server is down) is reopened after a backoff of 2 s
      doubling up to 60 s, each wait cut at random to 75-100 %, and reset by the next hello; a connection dropped or
      refused at the network level stays CONNECTING and the browser retries it by itself, without that backoff. */
-  var LIVE_SLOTS = 4;
+  var LIVE_SLOTS = 4, following = null; // the URL the live boot was served for, once its stream is set up
   // Calls granted(release) once this page holds a stream slot; returns cancel, which withdraws a request still
   // waiting (a slot already granted is let go by its release).
   function liveSlot(granted) {
@@ -288,6 +295,7 @@
   function live(api, o) {
     var doc = window.document;
     if (!o || !o.url || typeof window.EventSource !== 'function' || location.protocol === 'file:') return;
+    following = o.url;
     var rev = o.rev, seen = o.rev, want = null, busy = false, told = false, failed = null;
     var es = null, release = null, cancel = null, timer = null, gen = 0, tries = 0, wanted = false;
     function visible() { return !doc || doc.visibilityState !== 'hidden'; }
@@ -311,6 +319,11 @@
         .then(function () { rev = target; }, function (e) {
           failed = target;
           console.warn('tidemark: live reload: the new version was not shown:', e && e.message ? e.message : e);
+          try {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage({ type: 'tidemark:stale', url: String(location.href).split('#')[0] }, location.origin);
+            }
+          } catch (x) {}
         })
         .then(function () { busy = false; if (want !== target) update(); });
     }
@@ -453,6 +466,10 @@
   window.TutorSync = {
     pull: pull, push: push, read: read, merge: merge, page: page,
     hosts: function (k) { return !!pages[k]; },
+    follows: function () {
+      return !!following && location.pathname === following && !/(^|&)(round|compare)=/.test(location.search.slice(1)) &&
+        typeof (window.bn && window.bn.liveUpdate) === 'function';
+    },
     send: function (k, keepalive) { return pages[k] ? pages[k].send(keepalive) : Promise.resolve(false); },
     catchUp: function (k) { return pages[k] ? pages[k].catchUp() : Promise.resolve(false); }
   };

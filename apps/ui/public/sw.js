@@ -9,7 +9,8 @@
                                     stale-while-revalidate: the cached copy at once, then a background request with
                                     the cached ETag (If-None-Match); a changed page or shell is posted to the app
                                     ({type: 'tidemark:updated', url, shell, version}); the app offers a reload of a
-                                    page and reloads itself onto a new shell (version: shellVersion)
+                                    page without live reload (one with it catches up by itself) and reloads itself
+                                    onto a new shell (version: shellVersion)
      a reload of any of these       network first, the cached copy when offline
      p/<id> (a permanent link)      the server's redirect; offline, a redirect of the worker's own to the app's reader
                                     (#/r/<url>) on the saved page whose data-doc-id is id (the newest copy of a page
@@ -20,7 +21,7 @@
      api/items, api/projects, api/theme.css
                                     network first, the cached copy when offline, so the list shows on a train
      the rest of api/*, other methods, Range requests, media, other origins, a page's live reload fetch
-     (X-Tidemark-Live header, review-sync.js)
+     (X-Tidemark-Live header, review-sync.js), an earlier round of a page (?round=, with or without &compare=)
                                     never cached
    Messages from the app (an answer on the message port):
      {type: 'tidemark:prefetch', urls, budget}   Download for offline: pages with the template files and images they
@@ -56,8 +57,14 @@ var TidemarkSW = (function () {
   var MEDIA = /\.(mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|flac)$/i
   var NETWORK = { kind: 'network' }
 
+  /* An earlier round (<page>?round=N, ?round=M&compare=N): the server's copy, never cached. */
   function isRound(u) {
     return /(^|&)round=/.test(u.search.slice(1))
+  }
+  /* A round or a compare view (<page>?compare=N, saved under its own URL like any page): a page of its own, never
+     answered with the live page's cached copy, which would show the live page under the view's URL. */
+  function isView(u) {
+    return /(^|&)(round|compare)=/.test(u.search.slice(1))
   }
 
   /* r: {url, method, range (a Range header), mode, cache (the request's cache mode), live (an X-Tidemark-Live
@@ -72,7 +79,7 @@ var TidemarkSW = (function () {
       return NETWORK
     }
     if (u.origin !== s.origin || u.pathname.indexOf(s.pathname) !== 0) return NETWORK
-    if (isRound(u)) return NETWORK // an earlier round of a page (<page>?round=N): the server's copy, never cached
+    if (isRound(u)) return NETWORK
     var rel = u.pathname.slice(s.pathname.length)
     var key = u.origin + u.pathname + u.search
     var fresh = r.cache === 'no-cache' || r.cache === 'reload' || r.cache === 'no-store'
@@ -192,7 +199,7 @@ var TidemarkSW = (function () {
     return keep
   }
 
-  return { VERSION: VERSION, CACHES: CACHES, isRound: isRound, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, docIdOf: docIdOf, permalinkLanding: permalinkLanding, pageBody: pageBody, shellVersion: shellVersion, liveAssets: liveAssets }
+  return { VERSION: VERSION, CACHES: CACHES, isRound: isRound, isView: isView, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, docIdOf: docIdOf, permalinkLanding: permalinkLanding, pageBody: pageBody, shellVersion: shellVersion, liveAssets: liveAssets }
 })()
 
 if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' && self.registration) {
@@ -227,10 +234,11 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     function lookup(s) {
       return caches.open(s.cache).then(function (c) {
         return c.match(s.key).then(function (hit) {
-          if (hit || s.cache !== SW.CACHES.pages) return hit
-          // the page under another query, never an earlier round of it (an older worker may have cached one)
+          if (hit || s.cache !== SW.CACHES.pages || SW.isView(new URL(s.key))) return hit
+          // the page under another query, never a round or compare view of it (an older worker may have cached one),
+          // and never for a view (a compare view not saved yet goes to the server, not to the live page's copy)
           return c.keys(s.key, { ignoreSearch: true }).then(function (keys) {
-            var other = keys.filter(function (k) { return !SW.isRound(new URL(k.url)) })[0]
+            var other = keys.filter(function (k) { return !SW.isView(new URL(k.url)) })[0]
             return other ? c.match(other) : undefined
           })
         })

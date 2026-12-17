@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from tidemark import TEMPLATE_DIR, config
-from tidemark.server import app, library, live
+from tidemark.server import app, library, live, reports, rounds
 
 try:
     from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
@@ -5255,6 +5255,115 @@ class AppLiveUpdate(InApp):
         self.assertEqual(self.frame.locator(".bn-app-status").count(), 1)
         self.assertEqual(self.frame.locator(".bn-app-back").count(), 1)
         self.assertEqual(self.frame.locator(".bn-bar").count(), 1)
+
+
+class AppCachedPageUpdate(InApp):
+    """A page the worker saved and whose file changed while the app was closed opens from the cache first; the
+    worker's background check then finds the new version. A page that follows its file (report.js and live reload)
+    catches up in place by itself, so the app offers no reload; a page that cannot gets the "This page was updated"
+    hint with Reload, so it never stays stale silently."""
+
+    DOC_ID = "app-cached-update"
+    PLAIN = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Plain</title></head><body><main><h1>Plain</h1><p>Plain text.</p></main></body></html>'
+    EXTRA = {"plain.html": PLAIN}
+
+    def saved(self, name: str, wait_for) -> None:
+        """Open the page in the app and wait until the worker controls the app and has saved the page."""
+        self.page.goto(self.base + "/#/r/documents%2F" + name)
+        self.frame = self.page.frame_locator("iframe")
+        wait_for()
+        self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
+        self.wait_cached(self.page, f"{self.base}/documents/{name}")
+
+    @staticmethod
+    def wait_cached(page, url: str) -> None:
+        """Wait until the worker's caches hold url (asked from page, which must have cache storage)."""
+        for _ in range(100):
+            if page.evaluate("async (u) => !!(await caches.match(u))", url):
+                return
+            page.wait_for_timeout(100)
+        raise AssertionError(f"{url} never cached")
+
+    def edit_while_closed(self, name: str, old: str, new: str) -> None:
+        """Close the app, edit the page's file, and open the app again on the page."""
+        self.page.close()
+        f = self.dir / "docs" / name
+        st = f.stat()
+        f.write_text(f.read_text().replace(old, new))
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+        self.page = self.ctx.new_page()
+        self.page.goto(self.base + "/#/r/documents%2F" + name)
+        self.frame = self.page.frame_locator("iframe")
+
+    def test_a_page_with_live_reload_catches_up_in_place_without_the_hint(self):
+        self.addCleanup(live.close_all)
+        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
+        self.edit_while_closed("page.html", "<p>Text.</p>", "<p>Edited text.</p>")
+        self.frame.locator("main p", has_text="Edited text.").wait_for(timeout=10000)  # no click
+        self.page.wait_for_timeout(2000)  # the worker's check has answered long before; a hint would be up by now
+        self.assertEqual(self.page.get_by_text("This page was updated").count(), 0)
+        self.assertEqual(self.page.get_by_role("button", name="Reload").count(), 0)
+
+    def assert_hint_reloads(self, new_text: str) -> None:
+        """The hint comes with Reload, the cached copy stays until then, and Reload shows the new version."""
+        reload = self.page.get_by_role("button", name="Reload")
+        reload.wait_for(timeout=10000)
+        expect(self.page.get_by_text("This page was updated")).to_be_visible()
+        self.assertEqual(self.frame.locator("main p", has_text=new_text).count(), 0)
+        reload.click()
+        self.frame.locator("main p", has_text=new_text).wait_for(timeout=10000)
+
+    def test_a_page_without_report_js_gets_the_hint_with_reload(self):
+        self.saved("plain.html", lambda: self.frame.locator("main p", has_text="Plain text.").wait_for())
+        self.edit_while_closed("plain.html", "<p>Plain text.</p>", "<p>Revised plain text.</p>")
+        self.assert_hint_reloads("Revised plain text.")
+
+    def test_a_compare_view_of_a_saved_page_is_the_servers_never_the_saved_page(self):
+        f = self.dir / "docs" / "page.html"
+        rid = reports.review_id(self.DOC_ID)
+        rec = {"id": "send-0001", "page": rid, "key": self.DOC_ID, "file": str(f), "url": "/documents/page.html"}
+        self.assertIsNotNone(rounds.record(rec, "Round one."))
+        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
+        self.page.goto(self.base + "/documents/page.html?compare=1")  # never opened before: not in the cache
+        self.page.wait_for_timeout(1500)  # the worker's background check has answered by now
+        self.assertEqual(self.page.locator("html[data-tm-compare]").count(), 1, "the saved live page under the compare URL")
+
+    def test_a_compare_view_opened_once_reads_offline(self):
+        f = self.dir / "docs" / "page.html"
+        rid = reports.review_id(self.DOC_ID)
+        rec = {"id": "send-0001", "page": rid, "key": self.DOC_ID, "file": str(f), "url": "/documents/page.html"}
+        self.assertIsNotNone(rounds.record(rec, "Round one."))
+        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
+        url = self.base + "/documents/page.html?compare=1"
+        self.page.goto(url)
+        self.page.wait_for_selector("html[data-tm-compare]", timeout=10000)
+        app_tab = self.ctx.new_page()  # a compare view is sandboxed: no cache storage of its own to ask
+        app_tab.goto(self.base + "/")
+        self.wait_cached(app_tab, url)
+        self.ctx.set_offline(True)  # the context and its tabs are the test's own, closed in tearDown
+        self.page.goto("about:blank")
+        self.page.goto(url)
+        self.page.wait_for_selector("html[data-tm-compare]", timeout=10000)
+
+    def test_a_page_whose_live_update_fails_gets_the_hint_with_reload(self):
+        self.addCleanup(live.close_all)
+        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
+        f = self.dir / "docs" / "page.html"
+        st = f.stat()  # the new version has no <main>: report.js cannot show it in place
+        f.write_text(f.read_text().replace("<p>Text.</p>", "<p>Edited text.</p>").replace("<main", "<section")
+                     .replace("</main>", "</section>"))
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+        reload = self.page.get_by_role("button", name="Reload")
+        reload.wait_for(timeout=10000)
+        expect(self.page.get_by_text("This page was updated")).to_be_visible()
+        reload.click()
+        self.frame.locator("section p", has_text="Edited text.").wait_for(timeout=10000)
+
+    def test_a_page_whose_stream_cannot_run_gets_the_hint_with_reload(self):
+        self.ctx.add_init_script("delete window.EventSource")  # a browser without server-sent events
+        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
+        self.edit_while_closed("page.html", "<p>Text.</p>", "<p>Edited text.</p>")
+        self.assert_hint_reloads("Edited text.")
 
 
 class AppSelfUpdate(InApp):

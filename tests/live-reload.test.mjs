@@ -43,7 +43,7 @@ function lockManager() {
   }
 }
 
-function browser({ protocol = 'https:', hook = true, status = 200, eventSource = true, hidden = false, locks = null, random } = {}) {
+function browser({ protocol = 'https:', hook = true, status = 200, eventSource = true, hidden = false, locks = null, random, path = URL_, search = '', framed = false } = {}) {
   const sources = []
   const fetches = []
   const logged = []
@@ -60,7 +60,8 @@ function browser({ protocol = 'https:', hook = true, status = 200, eventSource =
       addEventListener(t, f) { (docOn[t] = docOn[t] || []).push(f) },
     },
     location: {
-      protocol, pathname: URL_, href: 'https://tidemark.example' + URL_ + '#sec-2', reloaded: 0,
+      protocol, pathname: path, search, href: 'https://tidemark.example' + path + search + '#sec-2', reloaded: 0,
+      origin: 'https://tidemark.example',
       reload() { this.reloaded++ },
     },
     console: { info: (...a) => logged.push(a.join(' ')), log: (...a) => logged.push(a.join(' ')), warn: (...a) => logged.push(a.join(' ')) },
@@ -106,7 +107,9 @@ function browser({ protocol = 'https:', hook = true, status = 200, eventSource =
   }
   if (hook) win.bn = { liveUpdate: (html) => updates.push(html) }
   win.window = win
-  win.parent = win
+  const posted = [] // what the page posted to the app around it: [message, target origin]
+  win.parent = framed ? { postMessage: (m, o) => posted.push([m, o]) } : win
+  if (!framed) win.postMessage = (m, o) => posted.push([m, o])
   win.frames = []
   vm.createContext(win)
   if (random !== undefined) vm.runInContext('Math.random = function () { return ' + random + ' }', win)
@@ -114,7 +117,7 @@ function browser({ protocol = 'https:', hook = true, status = 200, eventSource =
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)) }
   const show = (state) => { win.document.visibilityState = state; for (const f of docOn.visibilitychange || []) f({}) }
   const open = () => sources.filter((s) => !s.closed)
-  return Object.assign(b, { win, sources, fetches, logged, updates, delays, settle, show, open })
+  return Object.assign(b, { win, sources, fetches, logged, updates, delays, settle, show, open, posted })
 }
 
 const boot = (extra = {}) => ({ api: '/api/', path: 'reviews/r1', state: { updated: 0, data: {} }, shared: [],
@@ -172,6 +175,44 @@ test('live: a gone page or a failed fetch changes nothing', async () => {
   assert.equal(b.win.location.reloaded, 0)
 })
 
+test('live: a live update that fails asks the app around the page for the reload hint, once per revision', async () => {
+  const b = browser({ framed: true })
+  b.win.TutorSync.page(boot())
+  b.win.bn.liveUpdate = () => Promise.reject(new Error('the new version has no <main>'))
+  b.sources[0].emit('change', { rev: 'r2' })
+  await b.settle()
+  const stale = [{ type: 'tidemark:stale', url: 'https://tidemark.example' + URL_ }, 'https://tidemark.example']
+  assert.deepEqual(b.posted.map(([m, o]) => [{ ...m }, o]), [stale])
+  b.sources[0].emit('change', { rev: 'r2' }) // the same revision again: not tried again, not asked again
+  await b.settle()
+  assert.equal(b.posted.length, 1)
+  const c = browser({ framed: true }) // the server answered with another revision than the one announced
+  c.win.TutorSync.page(boot())
+  c.served = 'r9'
+  c.sources[0].emit('change', { rev: 'r2' })
+  await c.settle()
+  assert.equal(c.posted.length, 1)
+  assert.equal(c.win.location.reloaded, 0)
+})
+
+test('live: a page on its own (no app around it) posts nothing when its live update fails', async () => {
+  const b = browser()
+  b.win.TutorSync.page(boot())
+  b.win.bn.liveUpdate = () => Promise.reject(new Error('the new version has no <main>'))
+  b.sources[0].emit('change', { rev: 'r2' })
+  await b.settle()
+  assert.equal(b.posted.length, 0)
+})
+
+test('live: a shown update posts nothing', async () => {
+  const b = browser({ framed: true })
+  b.win.TutorSync.page(boot())
+  b.sources[0].emit('change', { rev: 'r2' })
+  await b.settle()
+  assert.equal(b.updates.length, 1)
+  assert.equal(b.posted.length, 0)
+})
+
 test('live: a page whose data-doc-id is shared still listens', async () => {
   const b = browser()
   b.win.TutorSync.page(boot({ shared: ['/documents/b/twin.html'] }))
@@ -187,6 +228,33 @@ test('live: no stream from file://, without EventSource or without a live boot',
   const d = browser()
   d.win.TutorSync.page(boot({ live: undefined }))
   assert.equal(d.sources.length, 0)
+})
+
+test('live: TutorSync.follows() says whether the page catches up with its file by itself', () => {
+  const before = browser()
+  assert.equal(before.win.TutorSync.follows(), false) // TutorSync.page() has not run yet
+  const b = browser()
+  b.win.TutorSync.page(boot())
+  assert.equal(b.win.TutorSync.follows(), true)
+  b.show('hidden') // a hidden page holds no stream, and catches up when shown again
+  assert.equal(b.win.TutorSync.follows(), true)
+  for (const [opts, extra] of [[{ hook: false }, {}], [{ eventSource: false }, {}], [{ protocol: 'file:' }, {}], [{}, { live: undefined }]]) {
+    const c = browser(opts)
+    c.win.TutorSync.page(boot(extra))
+    assert.equal(c.win.TutorSync.follows(), false, JSON.stringify([opts, extra]))
+  }
+})
+
+test('live: follows() only at the URL the boot was served for, never under a round or compare view', () => {
+  const other = browser({ search: '?theme=dark' }) // another query of the same page: the live page still
+  other.win.TutorSync.page(boot())
+  assert.equal(other.win.TutorSync.follows(), true)
+  // the page's cached copy under a compare or round URL (an older worker's fallback), or under another path
+  for (const at of [{ search: '?compare=1' }, { search: '?round=2&compare=1' }, { search: '?round=2' }, { path: '/documents/a/other.html' }]) {
+    const b = browser(at)
+    b.win.TutorSync.page(boot())
+    assert.equal(b.win.TutorSync.follows(), false, JSON.stringify(at))
+  }
 })
 
 test('live: the stream is held only while the page is visible; showing it again catches up', async () => {
