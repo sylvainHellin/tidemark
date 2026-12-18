@@ -59,8 +59,6 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
 - The question in `p.q-text` is one sentence of about 20 words at most; the evidence behind it (counts, file names, examples) goes in a `div.q-detail` right after it, as a list when there are several points.
   The export quotes the question line alone, so that line makes sense without the details.
 - Every choice card gets an Other option with a box for the reader's own answer; `data-other="false"` on the card leaves it out where an answer outside the list makes no sense.
-  The reader can also add own options to the list, edit the text of any option and comment on any single option; the export reports them as `(own option)`, `Own options not chosen:`, `(edited from "...")`, `Edited options not chosen:` and `Comments on options:`, so read those lines when the answers come back.
-  A card left untouched has no section in the export; its header line `Not answered: ...` lists the cards still open.
 - A card about images, a table or a draft sits directly below them, never in a closing "Questions" section, so the reader answers without scrolling back to match labels to pictures.
 - `data-id` is a stable slug, kept across revisions while the question stays open.
 
@@ -69,42 +67,14 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
 - A page an agent rewrites every run (a radar, an inbox of findings) gives each entry a `data-item-id` that stays the same across runs; the reader marks it read or archives it, and that state survives the rewrite (template README, Items with a read and archived state).
 - Each run first reads `tidemark items <path>` and moves the archived items off the page before adding new ones.
 
-## Big pages
+## Other parts of this skill
 
-- A page over about 20 kB, or one several agents work on, is read by parts: `tidemark page outline <path>` lists each section (`sec:<heading id>`), question card (`q:<data-id>`) and item (`item:<data-item-id>`) with a short hash and its size, and `tidemark page get <path> <address>` prints one part's hash and its exact HTML.
-- `--depth 1` keeps the outline to its top level (the h2 sections and any part outside them), `--json` prints it as JSON, `--find TEXT` (or `/RE/`) keeps the parts whose text matches, and `sec:a/q:b` names a part inside a section when an id alone is ambiguous.
-- An id marked `*` in the outline is derived from the heading text and not yet written into the page; reading never changes the file.
-- `tidemark page check <path>` after an edit lists duplicate ids, unclosed tags in `<main>` and incomplete question cards, one per line, and exits 1 when it finds any.
-- Such a page is edited by parts too, never with a whole-file rewrite: `get` the part, then write it with the hash `get` printed.
-  `set <path> <address> --if-hash H` replaces the part with the HTML on stdin (or `--file F`); `patch <path> <address> --if-hash H --old S --new S` replaces the one occurrence of S in the part; `insert <path> --before|--after ADDR` or `--into ADDR --first|--last` adds HTML and takes no hash; `delete` and `move ... --before|--after ADDR` (or `--into ADDR --first|--last`) take `--if-hash` as well.
-- The hash covers the part's exact bytes, so exit 3 means someone changed the part since your `get`: `get` it again, redo the edit on the new text and write with the new hash, never a guessed one.
-- A write refuses content that is not whole elements (exit 2) and a result with a fault `check` did not report before (exit 1, faults listed), and then leaves the file untouched; a successful write prints the new hash of each changed part.
-- A section's new content starts with its heading; the first write touching a section writes its id into the heading, so `sec:<id>` stays the address after the heading is renamed.
-- A short page is still read whole.
-- A tab that `tidemark serve` serves shows each write to the file within a second or two, in place, and waits while the reader has a selection, a dialog or a menu open: the reader keeps the scroll position, a comment being typed, the answers, folds and search; a hand-over never asks the reader to reload.
-
-## Figures
-
-Read `figures.md` next to this file before adding one: existing visuals first, then `tidemark fig build` with the configured backend.
-
-## The review round trip
-
-1. The reader comments on text or elements, answers the cards and writes general notes, then pastes the Markdown export into the chat.
-   Each comment quotes its passage or names its element by CSS selector; each answer carries its card's `data-id`.
-   The export's line "Written in agent sessions: ..." names the sessions that wrote the page.
-   On a page `tidemark serve` serves, the reader can instead press Send to agent, which delivers the same export to the session that wrote the page as a follow-up message; a pasted export is handled the same way.
-2. When those sessions are not the current one, read what they discussed first, then address every comment and answer; an ambiguous one gets a question back, not a guess.
-   When the setup has a search over past sessions (a recall agent), hand it the ids, the page path and the comments, and work from its brief.
-   Without one, a UUID is a pi session in `~/.pi/agent/sessions/*/*_<id>.jsonl` and an id `T-` and a UUID is an Amp thread, which `amp threads markdown <id>` prints; both run to hundreds of kilobytes, so read the user messages first, in a subagent when the harness has one.
-3. Revise the same file in place: rewrite what the comments point at, remove the answered cards, add cards for what is still open, run `tidemark session <path> --add` so the page lists this session too, and hand the path back.
-4. Leave the stored comments alone: on its next load the revised page clears what the export carried and marks the blocks that changed.
-   The server keeps a round of the page at each Send: `tidemark rounds <path>` lists them, and `<page url>?round=N` shows the page as round N saw it, read-only, when a comment refers to an earlier version.
-   `tidemark rounds <path> --diff N..` prints what changed in the text since round N, and `--grep WORDS` finds the rounds where a phrase from a comment appeared; `<page url>?compare=N` shows those changes marked on the page.
-5. A decision settled in the export also goes wherever the project records its decisions.
-
-When the reader asks to put a page on the task list or the reading list, run `tidemark tags <path> --add task-list` (or `reading-list`); without that request, leave a page's tags alone.
+- `figures.md`: before adding a figure (existing visuals first, then `tidemark fig build` with the configured backend).
+- `parts.md`: a page over about 20 kB or one several agents work on, read and edited by parts (`tidemark page outline`, `get`, `set`, `patch`); a short page is read whole.
+- `review.md`: when the reader's export comes back, pasted or by Send to agent.
 
 ## Before the hand-over
 
-- Every image path resolves and every tag is closed; `<main>` holds content only.
+- Every image path resolves; `<main>` holds content only.
+- `tidemark page check <path>` lists duplicate ids, a missing or misplaced `data-doc-id`, unclosed tags in `<main>` and incomplete question cards, one per line, and exits 1 when it finds any.
 - Look at the result when a browser or screenshot tool is available, in light and dark mode for a page with figures.

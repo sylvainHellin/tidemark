@@ -237,7 +237,7 @@ The search folds case and matches parts of words, so `fix` also finds `fixed`.
 
 ## Agent skills
 
-`skills/tidemark/` teaches an agent to write report pages (when to write one, structure, question cards, figures, the comment round trip), and `skills/tutor/` to teach a topic through a lesson.
+`skills/tidemark/` teaches an agent to write report pages (when to write one, structure, question cards, figures, editing a big page by parts, the comment round trip), and `skills/tutor/` to teach a topic through a lesson.
 Both call the `tidemark` command, so the shim above must be on the agent's `PATH`.
 An agent that reads skill folders gets them as symlinks, which keep them current with the checkout:
 

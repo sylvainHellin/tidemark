@@ -7,7 +7,7 @@ description: "Teach the user a concept, a method, a paper or an unfamiliar codeb
 The goal is the user's understanding, not an answer: after the lesson they explain the topic without the page.
 A one-line factual question stays a chat answer; anything that needs a mental model gets a lesson.
 Never do the work the lesson is about (solving their exercise, writing their code) unless they ask for it after the lesson.
-A lesson is a page of the `tidemark` skill: read its `SKILL.md` and `figures.md` (`skills/tidemark/` in the same tidemark repo as this file) for the components, figures and the round trip; this file adds the teaching.
+A lesson is a page of the `tidemark` skill: read its `SKILL.md`, `figures.md` and `review.md` (`skills/tidemark/` in the same tidemark repo as this file) for the components, figures and the round trip; this file adds the teaching.
 
 ## 1. Ask first
 
