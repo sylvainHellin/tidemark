@@ -20,22 +20,21 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
 ## Make it
 
 1. `tidemark new <dir>/YYYY-MM-DD_<slug>.html --title "..."`, next to the work it belongs to (the repo, the project folder).
-   `--theme <name|path.css>` overrides the configured theme for one page; `--id` sets the storage key when the file stem is not the slug.
+   `--theme <name|path.css>` overrides the configured theme for one page; `--id` sets the page's `data-doc-id` (its storage key and permanent link id) when it should differ from the file stem.
    It records the current agent session (`$TIDEMARK_SESSION`, else pi's `$PI_SESSION_ID`, else Amp's `$AMP_CURRENT_THREAD_ID`; `--session <id>` when the harness exposes none) in `<meta name="tidemark-session">`, and Send to agent later delivers the reader's comments to that session.
    In a pi subagent it records the session that dispatched the subagent, never the subagent's own; a parent that writes pages through a subagent passes `TIDEMARK_SESSION=<its own $PI_SESSION_ID>` in the task to make that explicit.
 2. Replace everything inside `<main>`; leave `<head>` as it is, and add no `<style>`, `<script>`, wrapper divs or ids.
    A page's mockups or sub-pages go in a folder below the page's folder and are linked from it, so the server serves them as part of the page and does not list them.
 3. `tidemark url <path>` prints the server link of a page under a configured root, starting with the config's `base_url`; the hand-over, notes, mails and other devices get that link, never a `file://` path or an address typed by hand.
-   It is the permanent link `/p/<data-doc-id>`, which survives a move or rename, when the page has its own `data-doc-id` and the server finds it; it also opens offline on a device whose app saved the page.
-   A page with no `data-doc-id`, or with the template's `report-slug`, gets the path link with no note; a failed server lookup (server unreachable, page not found, id shared with another page) gives the path link with the reason on stderr.
-   `--direct` prints the path link always.
+   A page with its own `data-doc-id` gets the permanent link `/p/<data-doc-id>`, which survives a move or rename and opens offline on a device whose app saved the page.
+   Without one (or with the template's `report-slug`), with `--direct`, or when the server lookup fails (unreachable, page not found, id shared; reason on stderr), it prints the path link.
 4. Leave opening the page to the reader: `tidemark open <path>` is for a person at the keyboard, since a tab that pops up unasked interrupts them.
 5. `uv run REPO/template/bundle.py <page.html>` writes a self-contained copy for someone without the repo, with fonts and local images inline; `--pdf` also prints it to PDF.
 
 ## Structure
 
-- The title names the subject in eight words at most, the same in `<title>` and the `h1`, so it scans in a tab, a list or a link: `How BrowserOS neo works`, `Options for the LOC Day venue`, `Review of Suhyung's tutor app`.
-  The finding goes in the first sentence of the lede, never in the title: wrong `Agents drive one shared browser on the home server and keep what they learn in plain files`.
+- The title names the subject in eight words at most, the same in `<title>` and the `h1`, so it scans in a tab, a list or a link: `How BrowserOS neo works`, `Options for the offsite venue`.
+  The finding goes in the first sentence of the lede, never in the title.
 - Open with `p.eyebrow` (project and kind of page), the `h1`, a `p.lede` of two or three sentences (what the page holds, what it rests on, what the reader does with it) and `p.meta` with the date and the sources.
 - `h2` sections and `h3` subsections build the outline, the search counts and the folding; headings inside callouts, cards and `details` stay out of the outline.
 - What needs the reader comes first: a `callout decision` or `callout warning` near the top.
@@ -43,8 +42,8 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
   Counts of the page's own parts (sessions read, questions asked, fixes shipped, sections) never go in a key figure: the lede says them in a clause or leaves them out.
 - A first read takes ten minutes at most; detail goes into `details` blocks or a later round.
 - One idea per paragraph; a comparison across more than two attributes is a `<table>` (`td.num` for numbers).
-- A table holds tabular data only: short values compared across rows. Items that each carry a title and a few sentences of explanation go in a numbered list or `h3` blocks, the title on its own line and the description below, since a table squeezes the prose into a narrow column of three words per line.
-  A table with a sentence in some cells is still fine for up to three or four columns: on a phone or a narrow window it turns into one card per row on its own, the column names above the values.
+- A table holds tabular data only: short values compared across rows; items that each carry a title and a few sentences go in a numbered list or `h3` blocks.
+  A sentence in some cells is fine up to three or four columns: on a narrow screen the table turns into one card per row.
 - A hierarchy (a taxonomy, a class tree, a folder tree) is a `ul.tree` of nested lists, or a `table.tree` with `data-level` on each row when every node carries columns (counts, labels); never box-drawing characters or a `<style>` of the page's own.
 - Label and value pairs (target, evidence, rationale) are a `dl.fields`; a value may hold a code block or a list.
 - A formula is MathML Core written into the page (`<math display="block">` or inline `<math>`, with `mi mn mo mfrac msub msup msubsup munder mover msqrt mrow mtext`), never LaTeX source, a `<pre>` block or a script; a fence such as `idf(t)` goes in its own `mrow`, else its brackets stretch to the height of the fraction beside it.
