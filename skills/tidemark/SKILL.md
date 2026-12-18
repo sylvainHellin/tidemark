@@ -26,7 +26,7 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
 2. Replace everything inside `<main>`; leave `<head>` as it is, and add no `<style>`, `<script>`, wrapper divs or ids.
    A page's mockups or sub-pages go in a folder below the page's folder and are linked from it, so the server serves them as part of the page and does not list them.
 3. `tidemark url <path>` prints the server link of a page under a configured root, starting with the config's `base_url`; the hand-over, notes, mails and other devices get that link, never a `file://` path or an address typed by hand.
-   A page with its own `data-doc-id` gets the permanent link `/p/<data-doc-id>`, which survives a move or rename and opens offline on a device whose app saved the page.
+   A page with its own `data-doc-id` (a URL-safe slug) gets the permanent link `/p/<data-doc-id>` once the server finds it, which survives a move or rename and opens offline on a device whose app saved the page.
    Without one (or with the template's `report-slug`), with `--direct`, or when the server lookup fails (unreachable, page not found, id shared; reason on stderr), it prints the path link.
 4. Leave opening the page to the reader: `tidemark open <path>` is for a person at the keyboard, since a tab that pops up unasked interrupts them.
 5. `uv run REPO/template/bundle.py <page.html>` writes a self-contained copy for someone without the repo, with fonts and local images inline; `--pdf` also prints it to PDF.
@@ -42,7 +42,7 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
   Counts of the page's own parts (sessions read, questions asked, fixes shipped, sections) never go in a key figure: the lede says them in a clause or leaves them out.
 - A first read takes ten minutes at most; detail goes into `details` blocks or a later round.
 - One idea per paragraph; a comparison across more than two attributes is a `<table>` (`td.num` for numbers).
-- A table holds tabular data only: short values compared across rows; items that each carry a title and a few sentences go in a numbered list or `h3` blocks.
+- A table holds tabular data only: short values compared across rows; items that each carry a title and a few sentences go in a numbered list or `h3` blocks, the title on its own line and the description below.
   A sentence in some cells is fine up to three or four columns: on a narrow screen the table turns into one card per row.
 - A hierarchy (a taxonomy, a class tree, a folder tree) is a `ul.tree` of nested lists, or a `table.tree` with `data-level` on each row when every node carries columns (counts, labels); never box-drawing characters or a `<style>` of the page's own.
 - Label and value pairs (target, evidence, rationale) are a `dl.fields`; a value may hold a code block or a list.
@@ -68,12 +68,13 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
 
 ## Other parts of this skill
 
-- `figures.md`: before adding a figure (existing visuals first, then `tidemark fig build` with the configured backend).
-- `parts.md`: a page over about 20 kB or one several agents work on, read and edited by parts (`tidemark page outline`, `get`, `set`, `patch`); a short page is read whole.
-- `review.md`: when the reader's export comes back, pasted or by Send to agent.
+- `figures.md`: before adding a figure (existing visuals first, then `tidemark fig build` on a `.tex` or `.py` source).
+- `parts.md`: a page over about 20 kB or one several agents work on, read and edited by parts (`tidemark page outline`, `get`, `set`, `patch`); a short page one agent works on is read whole.
+- `review.md`: when the reader's export comes back, pasted or by Send to agent, and when the reader asks to put a page on the task list or the reading list.
 
 ## Before the hand-over
 
-- Every image path resolves; `<main>` holds content only.
-- `tidemark page check <path>` lists duplicate ids, a missing or misplaced `data-doc-id`, unclosed tags in `<main>` and incomplete question cards, one per line, and exits 1 when it finds any.
+- Every image path resolves and every tag is closed; `<main>` holds content only.
+- `tidemark page check <path>` lists a missing `<html>` or `<main>`, duplicate ids, a missing or misplaced `data-doc-id`, unclosed or stray tags inside `<main>` and incomplete question cards, one per line, and exits 1 when it finds any; tags outside `<main>` are yours to check.
+- A revision of a page the reader has open is written to the same file: the served tab updates in place, so the hand-over never asks the reader to reload.
 - Look at the result when a browser or screenshot tool is available, in light and dark mode for a page with figures.

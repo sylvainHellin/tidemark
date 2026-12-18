@@ -1,9 +1,9 @@
 # Big pages, read and edited by parts
 
-Read this for a page over about 20 kB, or one several agents work on; a short page is still read and written whole.
+Read this for a page over about 20 kB, or one several agents work on; a short page one agent works on is still read and written whole.
 
 - `tidemark page outline <path>` lists each section (`sec:<heading id>`), question card (`q:<data-id>`) and item (`item:<data-item-id>`) with a short hash and its size, and `tidemark page get <path> <address>` prints one part's hash and its exact HTML.
-- `--depth 1` keeps the outline to its top level (the h2 sections and any part outside them), `--json` prints it as JSON, `--find TEXT` (or `/RE/`) keeps the parts whose text matches, and `sec:a/q:b` names a part inside a section when an id alone is ambiguous.
+- `--depth 1` keeps the outline to its top level (the h2 sections and any part outside them), `--json` prints it as JSON, `--find TEXT` (or `/RE/`) keeps the parts whose text matches along with the sections around them, which show as context, not as hits, and `sec:a/q:b` names a part inside a section when an id alone is ambiguous.
 - An id marked `*` in the outline is derived from the heading text and not yet written into the page; reading never changes the file.
 - Such a page is edited by parts too, never with a whole-file rewrite: `get` the part, then write it with the hash `get` printed.
   `set <path> <address> --if-hash H` replaces the part with the HTML on stdin (or `--file F`); `patch <path> <address> --if-hash H --old S --new S` replaces the one occurrence of S in the part; `insert <path> --before|--after ADDR` or `--into ADDR --first|--last` adds HTML and takes no hash; `delete` and `move ... --before|--after ADDR` (or `--into ADDR --first|--last`) take `--if-hash` as well.
