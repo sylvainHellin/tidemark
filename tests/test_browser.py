@@ -71,8 +71,8 @@ def check_build(dist: Path = UI_DIST):
         raise RuntimeError("the app is not built (no apps/ui/dist/index.html); run scripts/build-ui.sh")
     built_from = dist / ".inputs-sha256"
     if not built_from.exists() or built_from.read_text().strip() != ui_inputs.fingerprint(dist.parent):
-        raise RuntimeError("the app build is stale: apps/ui has changed since, or scripts/build-ui.sh did not make it; "
-                           "run scripts/build-ui.sh")
+        raise RuntimeError("the app build is stale: apps/ui or an ignore file above it has changed since, or "
+                           "scripts/build-ui.sh did not make it; run scripts/build-ui.sh")
 
 
 check_build()
