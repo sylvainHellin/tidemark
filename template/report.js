@@ -5266,6 +5266,7 @@
         chip.className = 'badge ' + (done ? 'ok' : 'accent');
         chip.textContent = done ? 'answered' : 'open';
       }
+      var oldEdits = null; // an old answer's edited option texts: kept for sig() alone, also while the card is empty
       function storeOne() {
         var a = { at: Date.now() };
         if (ta) a.text = ta.value;
@@ -5283,6 +5284,7 @@
           optNoteKeys(was).forEach(function (v) { if (held.indexOf(v) === -1) on[v] = was.optNotes[v]; });
           if (Object.keys(on).length) a.optNotes = on;
           if (answers[id] && answers[id].note) a.note = answers[id].note; // a card note saved before the note field went
+          if (oldEdits) a.edits = oldEdits;
         }
         if (!other && answers[id] && answers[id].otherNote) a.otherNote = answers[id].otherNote; // a revision took Other away
         if (!hasContent(a)) delete answers[id]; else answers[id] = a;
@@ -5294,6 +5296,7 @@
       }
       q.load = function () {
         var a = answers[id] || {};
+        oldEdits = filledKeys(a.edits).length ? a.edits : null;
         if (ta) { shots.set(a.text || ''); shots.show(); } // Clear all and Restore drop an image still uploading
         added.slice().forEach(removeOwn);
         if (type !== 'text') (a.added || []).forEach(addOwn);
