@@ -5537,6 +5537,19 @@ class AppOffline(InApp):
         self.page.frame_locator("iframe").locator("main p", has_text="Plain text.").wait_for(timeout=20000)
         self.assertLess(time.monotonic() - start, 10.5, "more than the shell, its theme and the page waited, 3 s each")
 
+    def test_a_page_opened_from_the_saved_copy_updates_in_place_once_the_server_answers(self):
+        self.addCleanup(live.close_all)
+        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
+        go = self.stall()
+        self.edit_while_closed("page.html", "<p>Text.</p>", "<p>Edited text.</p>")
+        self.frame.locator("main p").wait_for(timeout=20000)
+        self.assertEqual(self.frame.locator("main p").inner_text(), "Text.", "the saved copy, the server still silent")
+        self.page.evaluate("() => { window.same = document.querySelector('iframe').contentWindow.same = true }")
+        go.set()
+        self.frame.locator("main p", has_text="Edited text.").wait_for(timeout=10000)  # no click
+        self.assertTrue(self.page.evaluate("() => window.same && document.querySelector('iframe').contentWindow.same"),
+                        "the app or the page was loaded again")
+
     def test_a_status_just_set_comes_back_once_the_slow_server_has_answered(self):
         self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
         self.wait_cached(self.page, self.base + "/api/items")
