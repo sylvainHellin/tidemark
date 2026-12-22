@@ -5643,6 +5643,17 @@ class AppOffline(InApp):
         self.page.goto(self.base + "/#/r/documents%2Fpage.html")
         expect(self.page.frame_locator("iframe").locator(".bn-app-status")).to_have_attribute("aria-label", "Status: Done")
 
+    def test_a_later_change_on_another_device_shows_on_a_page_dated_in_the_future_too(self):
+        f = self.dir / "docs" / "page.html"
+        os.utime(f, (time.time() + 86400,) * 2)
+        library._pages.scan()  # its change time stays the file's from now on, whoever changes the page
+        self.open_status()
+        self.mark_done()
+        rid = next(i["id"] for i in library.list_items() if i["url"] == "/documents/page.html")
+        library.update_item(rid, {"status": "open"})  # on another device
+        self.page.evaluate("window.dispatchEvent(new Event('online'))")  # the app loads its lists again
+        expect(self.status).to_have_attribute("aria-label", "Status: Open")
+
     def test_a_status_set_while_a_saved_list_is_shown_does_not_keep_the_newer_list_away(self):
         self.open_status()
         self.page.wait_for_timeout(500)
