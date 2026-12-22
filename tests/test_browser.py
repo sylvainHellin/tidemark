@@ -5958,12 +5958,13 @@ class AppOffline(InApp):
                 self.page.get_by_role("button", name="Reset offline data").click()
                 note = self.page.get_by_text("Close every other Tidemark tab and the app, then open it again")
                 for _ in range(80):
-                    if not self.page.evaluate("() => caches.keys()"):
+                    if self.page.evaluate("() => caches.keys()") == ["tidemark-reset"]:
                         break
                     self.page.wait_for_timeout(100)
                 expect(note).to_be_visible(timeout=8000)
                 self.assertTrue(self.page.evaluate("() => window.before"), "the app loaded again as if the reset were done")
-                self.assertEqual(self.page.evaluate("() => caches.keys()"), [])
+                # the mark that has the next worker delete what this one goes on saving
+                self.assertEqual(self.page.evaluate("() => caches.keys()"), ["tidemark-reset"])
                 self.assertEqual(self.page.evaluate("async () => (await navigator.serviceWorker.getRegistrations()).length"), 0)
                 self.page.evaluate("async () => { await caches.open('tidemark-left-over') }")
 

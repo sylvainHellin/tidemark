@@ -52,7 +52,8 @@
    {type: 'tidemark:lists'} when the app shows a saved list (api/items, api/projects) and should load both again: a
    different one came after the 3 s, or the server answers again after it was away.
    Bump VERSION when the cache layout changes: activate deletes every tidemark cache of another version, and the caches of the
-   former name agent-pages. */
+   former name agent-pages. What v1 saved, whose layout is the same, is copied first: the app loaded from it does not ask for
+   it to be saved again. The cache tidemark-reset, which the app makes when a worker did not take its reset, says not to. */
 var TidemarkSW = (function () {
   'use strict'
   var VERSION = 'v2' // v1's worker does not know tidemark:reset and may save after one
@@ -905,11 +906,31 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       })
     }
 
+    /* What v1 saved, where this worker has nothing of its own; one that cannot be copied is left out. */
+    function adopt() {
+      return caches.keys().then(function (names) {
+        if (names.indexOf('tidemark-reset') >= 0) return
+        return Promise.all(Object.keys(SW.CACHES).map(function (k) {
+          var old = 'tidemark-' + k + '-v1'
+          if (names.indexOf(old) < 0) return
+          return Promise.all([caches.open(old), caches.open(SW.CACHES[k])]).then(function (c) {
+            return c[0].keys().then(function (keys) {
+              return Promise.all(keys.map(function (key) {
+                return Promise.all([c[0].match(key), c[1].match(key)]).then(function (r) {
+                  if (r[0] && !r[1]) return c[1].put(key, r[0])
+                }).catch(function () {})
+              }))
+            })
+          })
+        }))
+      }).catch(function () {})
+    }
+
     self.addEventListener('install', function () {
       self.skipWaiting()
     })
     self.addEventListener('activate', function (e) {
-      e.waitUntil(sweep().then(function () { return self.clients.claim() }))
+      e.waitUntil(adopt().then(sweep).then(function () { return self.clients.claim() }))
     })
     self.addEventListener('fetch', function (e) {
       var s = strategyOf(e.request)

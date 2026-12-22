@@ -242,7 +242,8 @@ export const canReset = supported
     which sets both up anew. The switch keeps its setting. The worker deletes the caches, since it knows what is still
     being written, for every tab open on it. false when a worker runs here and does not say it is done (it is broken, or
     from a version that does not know the message): the app then deletes the caches itself, but that worker may fill them
-    again until the last tab open on it is closed, so nothing is loaded again. */
+    again until the last tab open on it is closed, so nothing is loaded again. The cache tidemark-reset tells the worker
+    that takes over from it to delete what it finds, not to keep it (public/sw.js). */
 export async function resetOffline(): Promise<boolean> {
   const reg = await navigator.serviceWorker.getRegistration(APP_ROOT.href)
   const running = !!(reg?.active || navigator.serviceWorker.controller)
@@ -251,7 +252,10 @@ export async function resetOffline(): Promise<boolean> {
   if (!done?.ok) {
     const names = await caches.keys()
     await Promise.all(names.filter((n) => n.startsWith('tidemark-')).map((n) => caches.delete(n)))
-    if (running) return false
+    if (running) {
+      await caches.open('tidemark-reset')
+      return false
+    }
   }
   location.reload()
   return true
