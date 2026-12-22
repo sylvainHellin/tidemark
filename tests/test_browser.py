@@ -6558,11 +6558,13 @@ class AppSections(InApp):
         self.assertIn("#/r/", self.page.url, "Esc out of the card does not close the page")
         hidden = "document.documentElement.classList.contains('tl-focus')"
         self.assertFalse(inner.evaluate(hidden))
-        for tabs, focus in ((1, "SPAN"), (2, "BUTTON")):
+        # the first option's Comment button, then the Other box, where Vim's first Esc only leaves insert mode
+        for tabs, focus, escapes in ((1, "BUTTON", 1), (4, "TEXTAREA", 2)):
             for k in ["i"] + ["Tab"] * tabs:
                 self.page.keyboard.press(k)
             self.assertEqual(inner.evaluate("document.activeElement.tagName"), focus)
-            self.page.keyboard.press("Escape")
+            for _ in range(escapes):
+                self.page.keyboard.press("Escape")
             self.assertEqual(inner.evaluate(WHERE), "Which queue?", focus)
             self.assertFalse(inner.evaluate(hidden), f"Esc out of the card from its {focus} leaves the app bar shown")
         for k in ["z", "M"]:
