@@ -56,16 +56,33 @@ syncthing() {  # <method> <path under /rest/> [body]
     -K <(sed -n 's|.*<apikey>\(.*\)</apikey>.*|header = "X-API-Key: \1"|p' <<<"$gui")
 }
 
+syncthing_folders() {  # <id> <tab> <paused> <tab> <resolved path> of every folder
+  local id paused path
+  syncthing GET config/folders | jq -r '.[] | "\(.id)\t\(.paused)\t\(.path)"' | while IFS=$'\t' read -r id paused path; do
+    printf '%s\t%s\t%s\n' "$id" "$paused" "$(realpath -m "${path/#\~/$HOME}")"
+  done
+}
+
+check_state_folder() {  # a backup in a folder that Syncthing carries would be sent to the Mac, and changed from there
+  local folders state id path
+  folders=$(syncthing_folders) || die "Syncthing does not answer: cannot tell whether $STATE is outside its folders"
+  while read -r state; do
+    while IFS=$'\t' read -r id _ path; do
+      if [[ -n $path && $state/ == "${path%/}"/* ]]; then die "$state is in the Syncthing folder $id"; fi
+    done <<<"$folders"
+  done <<<"$(realpath -m "$STATE" "$STATE/backups")"
+}
+
 list_conflicts() {
   jq -r '.roots[], .data_dir' <<<"$plan" | while read -r dir; do find "$dir/" -name '*.sync-conflict-*' 2>/dev/null || true; done | sort -u
 }
 
 pause_syncthing() {  # the folders that hold, or lie in, a served root, _data or a file to write
-  local folders wants id path want
-  folders=$(syncthing GET config/folders | jq -r '.[] | select(.paused | not) | "\(.id)\t\(.path)"')
+  local folders wants id paused path want
+  folders=$(syncthing_folders)
   wants=$(jq -r '.roots[], .data_dir, .pending[].files[]' <<<"$plan" | xargs -d '\n' realpath -m)
-  while IFS=$'\t' read -r id path; do
-    path=$(realpath -m "${path/#\~/$HOME}")
+  while IFS=$'\t' read -r id paused path; do
+    if [[ $paused == true ]]; then continue; fi
     while read -r want; do
       if [[ $want/ == "$path"/* || $path/ == "$want"/* ]]; then
         echo "$id" >>"$PAUSED"  # before the call, so that a kill in between leaves the id behind
@@ -249,6 +266,7 @@ main() {
   done
   start=$(systemctl --user show -p ExecStart --value "$UNIT")
   [[ $start == *" --project $CHECKOUT "* && $start == *" --port $PORT "* ]] || die "$UNIT does not run $CHECKOUT on port $PORT"
+  check_state_folder
   mkdir -p "$STATE"
   exec 9>"$STATE/deploy.lock"
   flock -n 9 || die "another deploy is running"

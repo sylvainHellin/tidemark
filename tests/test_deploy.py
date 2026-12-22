@@ -519,6 +519,34 @@ class Deploy(unittest.TestCase):
                 self.assertIn(f"still paused from a deploy that was cut off: {' '.join(left)}\n", ran.stderr)
                 self.assertEqual(self.paused(), [])
 
+    def test_a_state_folder_that_syncthing_carries_is_refused_before_any_write(self):
+        self.release("v2", step="pass")
+        self.folders["documents"]["paused"] = True
+        inside, linked = self.docs / "state", self.home / "linked"
+        linked.mkdir()
+        (linked / "backups").symlink_to(self.data.parent)  # in lessons, which is not paused and starts with ~
+        for state, folder in ((inside, "documents"), (linked, "lessons")):
+            with self.subTest(folder=folder):
+                before = sorted(state.iterdir()) if state.exists() else None
+                ran = self.deploy(TIDEMARK_STATE=str(state))
+                self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+                self.assertIn(f"is in the Syncthing folder {folder}\n", ran.stderr)
+                self.assertEqual(sorted(state.iterdir()) if state.exists() else None, before)
+                self.assertEqual((self.happened(), self.snapshot()), ([], self.before))
+
+    def test_a_syncthing_that_does_not_answer_ends_the_deploy_before_any_write(self):
+        self.release("v2")
+        config = self.home / "syncthing.xml"
+        config.write_text(config.read_text().replace("secret", "wrong"))
+        ran = self.deploy()
+        self.assertIn("Syncthing does not answer", ran.stderr)
+        self.assertEqual((ran.returncode, self.happened(), self.state.exists()), (1, [], False))
+
+    def test_a_state_folder_beside_a_syncthing_folder_of_the_same_prefix_is_fine(self):
+        self.folders["stat"] = {"path": str(self.home / "stat"), "paused": False}
+        ran = self.deploy()
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
     def test_build_ui_replaces_dist_only_by_a_complete_build(self):
         ui = self.checkout / "apps" / "ui"
         (ui / "src" / "main.tsx").write_text("v2 syntax error")
