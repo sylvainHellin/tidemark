@@ -194,7 +194,11 @@ export function startOffline(): void {
   if (!first) refreshSaved() // before register(), which fails offline (it fetches sw.js to look for a new one)
   navigator.serviceWorker
     .register(rootUrl('sw.js'), { scope: APP_ROOT.href })
-    .then(persistOnce)
+    .then((reg) => {
+      // a browser with another tab open on the worker keeps it through a reset, and it takes no control by itself
+      if (!navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'tidemark:claim' })
+      persistOnce()
+    })
     .catch((e) => first && console.warn('tidemark: no offline worker:', e))
 }
 
@@ -202,13 +206,16 @@ export function startOffline(): void {
 export const canReset = supported
 
 /** Everything this device keeps for offline use deleted, the worker with it, and the app loaded again from the server,
-    which sets both up anew. The switch keeps its setting. */
+    which sets both up anew. The switch keeps its setting. The worker deletes the caches, since it knows what is still
+    being written, for every tab open on it; the app does when the worker is broken, a reason to reset. */
 export async function resetOffline(): Promise<void> {
-  ask({ type: 'tidemark:auto-stop' }).catch(() => {}) // not waited for: a broken worker is a reason to reset
   const reg = await navigator.serviceWorker.getRegistration(APP_ROOT.href)
+  const done = reg?.active ? await ask<{ ok?: boolean }>({ type: 'tidemark:reset' }, 5000).catch(() => null) : null
   await reg?.unregister()
-  const names = await caches.keys()
-  await Promise.all(names.filter((n) => n.startsWith('tidemark-')).map((n) => caches.delete(n)))
+  if (!done?.ok) {
+    const names = await caches.keys()
+    await Promise.all(names.filter((n) => n.startsWith('tidemark-')).map((n) => caches.delete(n)))
+  }
   location.reload()
 }
 

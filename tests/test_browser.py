@@ -5584,6 +5584,24 @@ class AppOffline(InApp):
         self.assertEqual(self.page.evaluate("() => caches.keys()"), [])
         self.assertEqual(self.page.evaluate("async () => (await navigator.serviceWorker.getRegistrations()).length"), 0)
 
+    def test_reset_with_a_page_still_loading_in_another_tab_leaves_nothing_and_the_app_saves_again(self):
+        self.save_plain()
+        other = self.ctx.new_page()
+        go = self.stall("/documents/plain.html")
+        other.goto(self.base + "/documents/plain.html")  # the saved copy after 3 s, the server's answer still to come
+        self.page.goto(self.base + "/#/")
+        self.page.evaluate("() => { window.before = true }")
+        self.page.on("dialog", lambda d: d.accept())
+        self.page.get_by_role("button", name="Reset offline data").click()
+        self.page.wait_for_function("() => !window.before", timeout=10000)
+        self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)  # the app works offline again
+        go.set()
+        self.page.wait_for_timeout(1000)
+        plain = self.base + "/documents/plain.html"
+        self.assertFalse(self.page.evaluate("async (u) => !!(await caches.match(u))", plain), "the late answer was saved")
+        self.page.goto(self.base + "/#/r/documents%2Fplain.html")
+        self.wait_cached(self.page, plain)
+
     def test_a_compare_view_of_a_saved_page_is_the_servers_never_the_saved_page(self):
         f = self.dir / "docs" / "page.html"
         rid = reports.review_id(self.DOC_ID)

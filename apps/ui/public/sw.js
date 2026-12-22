@@ -37,6 +37,9 @@
                                                     opened in the app is never evicted)
      {type: 'tidemark:auto-stop'}                the switch turned off: the run going on asks for nothing more, still
                                                     evicts the pages no longer in its urls, and answers {stopped: true}
+     {type: 'tidemark:reset'}                    Reset offline data: waits for the writes going on, deletes the caches and
+                                                    answers {ok: true}; what was asked for before is not saved after
+     {type: 'tidemark:claim'}                    control the app that loaded without it (after a reset)
      {type: 'tidemark:warm', urls}               what the app loaded before this worker controlled it
      {type: 'tidemark:cached'}                   the pages that are saved, {urls: [...]}
    Network state changes are posted as {type: 'tidemark:net', online}, a page put in the cache as
@@ -205,12 +208,45 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     var owed = new Map()
     var turn = 0
 
+    /* Reset offline data. Every use of a cache goes through withCache, so that reset can wait for those going on (`using`)
+       before it deletes the caches; meanwhile (closed) none is opened, which would create it again. What was asked for
+       before the reset carries its `life` (plan) and is not written after it, however late the answer. The worker then
+       goes on as a new one would: a browser may keep it for the other tabs open on it, and for the app that loads again. */
+    var using = new Set()
+    var closed = false
+    var life = 0
+    var DRAIN = 3000 // a write whose body never ends is not waited for longer; it ends in the deleted cache
+    function withCache(name, use) {
+      if (closed) return Promise.reject(new Error('The offline data is being reset'))
+      var job = caches.open(name).then(use)
+      var done = job.catch(function () {}).then(function () { using.delete(done) })
+      using.add(done)
+      return job
+    }
+    function reset() {
+      closed = true
+      if (autoHalt) autoHalt()
+      return Promise.race([Promise.all(Array.from(using)), new Promise(function (r) { setTimeout(r, DRAIN) })]).then(function () {
+        return caches.keys()
+      }).then(function (names) {
+        return Promise.all(names.filter(function (n) { return n.indexOf('tidemark-') === 0 }).map(function (n) { return caches.delete(n) }))
+      }).then(function () { return { ok: true } }).finally(function () {
+        life++
+        closed = false
+      })
+    }
+    function plan(req) {
+      var s = SW.strategy(req, scope)
+      s.life = life
+      return s
+    }
+
     function cacheable(res) {
       return !!res && res.status === 200 && res.type === 'basic' && !res.redirected
     }
     function strategyOf(req) {
-      return SW.strategy({ url: req.url, method: req.method, range: req.headers.has('range'), mode: req.mode, cache: req.cache,
-        live: req.headers.has('x-tidemark-live') }, scope)
+      return plan({ url: req.url, method: req.method, range: req.headers.has('range'), mode: req.mode, cache: req.cache,
+        live: req.headers.has('x-tidemark-live') })
     }
     function post(msg) {
       return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (cs) {
@@ -240,7 +276,8 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       )
     }
     function lookup(s) {
-      return caches.open(s.cache).then(function (c) {
+      if (closed) return Promise.resolve(undefined)
+      return withCache(s.cache, function (c) {
         return c.match(s.key).then(function (hit) {
           if (hit || s.cache !== SW.CACHES.pages || SW.isView(new URL(s.key))) return hit
           // the page under another query, never a round or compare view of it (an older worker may have cached one),
@@ -253,9 +290,9 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       })
     }
     function store(s, res) {
-      if (!cacheable(res)) return Promise.resolve(false)
+      if (!cacheable(res) || s.life !== life) return Promise.resolve(false)
       var copy = res.clone()
-      return caches.open(s.cache).then(function (c) { return c.put(s.key, copy) }).then(function () {
+      return withCache(s.cache, function (c) { return c.put(s.key, copy) }).then(function () {
         if (s.notify && !s.shell) post({ type: 'tidemark:saved', url: s.key })
         return true
       }, function () { return false })
@@ -273,7 +310,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     /* The app's files the shell reaches stay; older builds' files go (only under the shell's own assets/ folder). */
     function prune(shellUrl, html) {
       var dir = new URL('assets/', shellUrl).href
-      return caches.open(SW.CACHES.assets).then(function (c) {
+      return withCache(SW.CACHES.assets, function (c) {
         return c.keys().then(function (keys) {
           var mine = keys.filter(function (k) { return k.url.indexOf(dir) === 0 })
           return Promise.all(mine.map(function (k) {
@@ -290,9 +327,10 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
 
     /* The files a new shell names, cached before the shell itself, so the new version also works offline.
        Only a hashed asset (cache-first) the new build needs and cannot get fails the update; the rest is best effort. */
-    function cacheShellFiles(shellUrl, html) {
-      return Promise.all(SW.refsOf(html, shellUrl).map(function (u) {
-        var s = SW.strategy({ url: u, method: 'GET' }, scope)
+    function cacheShellFiles(shell, html) {
+      return Promise.all(SW.refsOf(html, shell.key).map(function (u) {
+        var s = plan({ url: u, method: 'GET' })
+        s.life = shell.life
         if (s.kind === 'network') return true
         var job = lookup(s).then(function (hit) {
           return hit || fetch(u).then(function (res) {
@@ -313,16 +351,16 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       if (!s.shell || !cacheable(res)) return store(s, res)
       var copy = res.clone()
       return res.clone().text().then(function (html) {
-        return cacheShellFiles(s.key, html)
+        return cacheShellFiles(s, html)
           .then(function () { return store(s, copy) })
-          .then(function () { return prune(s.key, html) })
+          .then(function (ok) { return ok && prune(s.key, html) }) // not saved: the shell before still needs its files
       }).catch(function () {})
     }
 
     /* The saved copies of a page the server no longer has, those lookup() could answer with; a round or compare view goes
        alone. */
     function forget(s) {
-      return caches.open(s.cache).then(function (c) {
+      return withCache(s.cache, function (c) {
         if (SW.isView(new URL(s.key))) return c.delete(s.key)
         return c.keys(s.key, { ignoreSearch: true }).then(function (keys) {
           return Promise.all(keys.filter(function (k) { return !SW.isView(new URL(k.url)) }).map(function (k) { return c.delete(k) }))
@@ -389,7 +427,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       var res = serve(e, s)
       if (e.request.mode !== 'navigate' || !s.notify || s.shell) return res
       return res.then(function (r) {
-        if (r && r.status === 200) e.waitUntil(updateAuto(function (rec) {
+        if (r && r.status === 200) e.waitUntil(updateAuto(s.life, function (rec) {
           if (!rec.pages[s.key]) return false
           delete rec.pages[s.key]
         }).catch(function () {}))
@@ -404,14 +442,16 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     function permalinkTarget(s) {
       if (s.id === 'report-slug') return Promise.resolve(null)
       var lesson = new URL('lessons/' + s.id + '/', scope).href
-      return Promise.all([caches.open(SW.CACHES.pages), cachedPages()]).then(function (got) {
-        return Promise.all(got[1].map(function (k) {
-          return got[0].match(k).then(function (r) {
-            var at = r && Date.parse(r.headers.get('Date') || '') || 0
-            if (k === lesson) return { k: k, at: at }
-            return (r ? r.text() : Promise.resolve('')).then(function (t) { return SW.docIdOf(t) === s.id ? { k: k, at: at } : null })
-          })
-        }))
+      return cachedPages().then(function (saved) {
+        return withCache(SW.CACHES.pages, function (c) {
+          return Promise.all(saved.map(function (k) {
+            return c.match(k).then(function (r) {
+              var at = r && Date.parse(r.headers.get('Date') || '') || 0
+              if (k === lesson) return { k: k, at: at }
+              return (r ? r.text() : Promise.resolve('')).then(function (t) { return SW.docIdOf(t) === s.id ? { k: k, at: at } : null })
+            })
+          }))
+        })
       }).then(function (found) {
         var pages = new Map() // address -> its newest saved copy's date
         found.forEach(function (f) {
@@ -432,7 +472,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
 
     /* The app shells in the cache, among the root's (scope) and the phone entry point's (scope + 'app/'). */
     function savedShells() {
-      return caches.open(SW.CACHES.pages).then(function (c) {
+      return withCache(SW.CACHES.pages, function (c) {
         return Promise.all([scope, scope + 'app/'].map(function (k) { return c.match(k).then(function (r) { return r ? k : null }) }))
       }).then(function (ks) { return ks.filter(Boolean) })
     }
@@ -471,11 +511,12 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
 
     /* The record: pages, the pages auto saved that were not in the cache before, each with the files it added
        ({pageUrl: [fileUrl]}); manual, the pages saved with Download ({pageUrl: 1}), which auto never takes back.
-       Updates run one after the other; a change that returns false writes nothing. */
+       Updates run one after the other; a change that returns false writes nothing, nor does one from
+       before a reset (born, the life it began in). */
     var AUTO_KEY = new URL('.tidemark-auto.json', scope).href
     var autoQueue = Promise.resolve()
     function readAuto() {
-      return caches.open(SW.CACHES.meta).then(function (c) { return c.match(AUTO_KEY) })
+      return withCache(SW.CACHES.meta, function (c) { return c.match(AUTO_KEY) })
         .then(function (r) { return r ? r.text().then(function (t) { return JSON.parse(t) }) : null })
         .catch(function () { return null })
         .then(function (r) {
@@ -486,13 +527,14 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
           return { pages: pages, manual: {} }
         })
     }
-    function updateAuto(change) {
+    function updateAuto(born, change) {
       var job = autoQueue.then(function () {
         return readAuto().then(function (rec) {
+          if (born !== life) return
           return Promise.resolve(change(rec)).then(function (r) {
             if (r === false) return
             var body = new Response(JSON.stringify(rec), { headers: { 'Content-Type': 'application/json' } })
-            return caches.open(SW.CACHES.meta).then(function (c) { return c.put(AUTO_KEY, body) })
+            return withCache(SW.CACHES.meta, function (c) { return c.put(AUTO_KEY, body) })
           })
         })
       })
@@ -505,12 +547,12 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
        The pages are the reader's from now on: auto no longer evicts them. */
     function prefetch(urls, budget) {
       var out = { pages: 0, files: 0, bytes: 0, skipped: [], failed: [] }
-      var seen = new Set(), keys = []
+      var seen = new Set(), keys = [], born = life
       budget = budget > 0 ? budget : 50e6
       function one(u, page) {
-        if (seen.has(u)) return Promise.resolve(null)
+        if (closed || born !== life || seen.has(u)) return Promise.resolve(null)
         seen.add(u)
-        var s = SW.strategy({ url: u, method: 'GET', mode: page ? 'navigate' : undefined }, scope)
+        var s = plan({ url: u, method: 'GET', mode: page ? 'navigate' : undefined })
         if (s.kind === 'network') return Promise.resolve(null)
         var known = page ? Promise.resolve(null) : lookup(s)
         return known.then(function (hit) {
@@ -545,7 +587,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
           return one(u.href, true).then(refs)
         })
       }, Promise.resolve()).then(function () {
-        return updateAuto(function (rec) {
+        return updateAuto(born, function (rec) {
           keys.forEach(function (k) {
             delete rec.pages[k]
             rec.manual[k] = 1
@@ -572,7 +614,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         }
       })
       var out = { pages: pages.length, saved: 0, unchanged: 0, bytes: 0, notSaved: [], failed: [], evicted: [] }
-      var counted = new Set(), seen = new Set(), added = {}, stop = false, halted = false, done = 0, next = 0
+      var counted = new Set(), seen = new Set(), added = {}, stop = false, halted = false, done = 0, next = 0, born = life
       /* the switch turned off: no new request; the pages not reached keep their copy (not notSaved, so not evicted) */
       autoHalt = function () {
         stop = halted = out.stopped = true
@@ -597,7 +639,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       function file(u, owner) {
         if (stop || seen.has(u)) return Promise.resolve()
         seen.add(u)
-        var s = SW.strategy({ url: u, method: 'GET' }, scope)
+        var s = plan({ url: u, method: 'GET' })
         if (s.kind === 'network') return Promise.resolve()
         return lookup(s).then(function (hit) {
           if (hit) return size(hit).then(function (n) { count(u, n) }) // saved already: it counts, nothing is asked
@@ -618,7 +660,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
          (the browser stops an idle worker) still knows what it saved: a page new to the cache becomes auto's, one
          already auto's stays so, and one opened or saved with Download stays the reader's */
       function own(key, fresh) {
-        return updateAuto(function (rec) {
+        return updateAuto(born, function (rec) {
           if (!fresh || rec.manual[key] || rec.pages[key]) return false
           rec.pages[key] = []
         }).catch(function () {})
@@ -626,7 +668,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       function ownFiles(key) {
         var mine = added[key]
         if (!mine.length) return Promise.resolve()
-        return updateAuto(function (rec) {
+        return updateAuto(born, function (rec) {
           var had = rec.pages[key]
           if (!had || rec.manual[key]) return false
           mine.forEach(function (f) { if (had.indexOf(f) < 0) had.push(f) })
@@ -637,7 +679,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
           if (!halted) out.notSaved.push(u)
           return Promise.resolve()
         }
-        var s = SW.strategy({ url: u, method: 'GET', mode: 'navigate' }, scope)
+        var s = plan({ url: u, method: 'GET', mode: 'navigate' })
         if (s.kind === 'network' || s.shell) {
           out.failed.push(u)
           return Promise.resolve()
@@ -688,7 +730,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
           return !rec.manual[u] && (!open.has(u) || (over.has(u) && !failed.has(u)))
         })
         if (!gone.length) return Promise.resolve()
-        return caches.open(SW.CACHES.pages).then(function (c) {
+        return withCache(SW.CACHES.pages, function (c) {
           return Promise.all(gone.map(function (u) { return c.delete(u) }))
             .then(cachedPages)
             .then(function (left) {
@@ -728,7 +770,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         }).then(lane)
       }
       return Promise.all([lane(), lane()]).then(function () {
-        return updateAuto(evict)
+        return updateAuto(born, evict)
       }).then(function () { return out }).finally(function () {
         autoRunning = false
         autoHalt = null
@@ -739,7 +781,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     /* What the app (and its iframe) loaded before this worker took control: cached now, mostly from the HTTP cache. */
     function warm(urls) {
       return Promise.all((urls || []).map(function (u) {
-        var s = SW.strategy({ url: u, method: 'GET', mode: PAGEISH(u) ? 'navigate' : undefined }, scope)
+        var s = plan({ url: u, method: 'GET', mode: PAGEISH(u) ? 'navigate' : undefined })
         if (s.kind === 'network') return null
         return lookup(s).then(function (hit) {
           return hit || fetch(s.key, { credentials: 'same-origin' }).then(function (res) { return store(s, res) })
@@ -752,9 +794,9 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     }
 
     function cachedPages() {
-      return caches.open(SW.CACHES.pages).then(function (c) { return c.keys() }).then(function (keys) {
+      return withCache(SW.CACHES.pages, function (c) { return c.keys() }).then(function (keys) {
         return keys.map(function (k) { return k.url }).filter(function (u) {
-          var s = SW.strategy({ url: u, method: 'GET' }, scope)
+          var s = plan({ url: u, method: 'GET' })
           return s.notify && !s.shell
         })
       })
@@ -771,20 +813,23 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     })
     self.addEventListener('fetch', function (e) {
       var s = strategyOf(e.request)
-      if (s.kind === 'network') return
+      if (closed || s.kind === 'network') return
       e.respondWith(handle(e, s))
     })
     self.addEventListener('message', function (e) {
       var d = e.data || {}, port = e.ports && e.ports[0]
       var reply = function (v) { if (port) port.postMessage(v) }
       var job
-      if (d.type === 'tidemark:prefetch') job = prefetch(d.urls || [], d.budget)
+      if (d.type === 'tidemark:reset') job = reset()
+      else if (closed) job = Promise.reject(new Error('The offline data is being reset'))
+      else if (d.type === 'tidemark:prefetch') job = prefetch(d.urls || [], d.budget)
       else if (d.type === 'tidemark:auto') job = autoSave(d.urls || [], d.budget)
       else if (d.type === 'tidemark:auto-stop') {
         var halt = autoHalt
         if (halt) halt()
         job = Promise.resolve({ stopped: !!halt })
       }
+      else if (d.type === 'tidemark:claim') job = self.clients.claim()
       else if (d.type === 'tidemark:warm') job = warm(d.urls).then(function () { return { ok: true } })
       else if (d.type === 'tidemark:cached') job = cachedPages().then(function (urls) { return { urls: urls, online: online } })
       else return

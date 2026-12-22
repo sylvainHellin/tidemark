@@ -141,7 +141,7 @@ test('liveAssets: cached app files the current shell still reaches, directly or 
 // the server answers 304 to a request with the file's ETag in If-None-Match, and nothing at all while w.down is true
 // (or, for one file, while its down is true); a file with a wait promise answers once it resolves, one with a status answers with it,
 // one with bodyWait sends its headers at once and its body once that resolves, and one with cut loses the connection
-// halfway. The worker's clock stands still until w.tick(ms).
+// halfway. A write to a cache takes until w.putWait resolves. The worker's clock stands still until w.tick(ms).
 const typeOf = (rel) => (/\.css$/.test(rel) ? 'text/css' : /\.m?js$/.test(rel) ? 'text/javascript' : /\.(png|jpe?g|webp|svg)$/.test(rel) ? 'image/png'
   : /^api\//.test(rel) ? 'application/json' : 'text/html')
 function worker(files) {
@@ -177,7 +177,7 @@ function worker(files) {
     const m = stores.get(name)
     return {
       match: async (k, o) => m.get(hits(m, k, o)[0]),
-      put: async (k, r) => { m.set(urlOf(k), r) },
+      put: async (k, r) => { await w.putWait; m.set(urlOf(k), r) },
       keys: async (k, o) => (k === undefined ? [...m.keys()] : hits(m, k, o)).map((url) => ({ url })),
       delete: async (k) => m.delete(urlOf(k)),
     }
@@ -188,7 +188,7 @@ function worker(files) {
     skipWaiting: () => {},
     clients: { matchAll: async () => [{ postMessage: (m) => posted.push(m) }], claim: async () => {} },
   }
-  const w = { down: false, slow: false, inFlight: 0, maxInFlight: 0 }
+  const w = { putWait: null, down: false, slow: false, inFlight: 0, maxInFlight: 0 }
   const clock = { now: 1e12, timers: [] }
   const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) }
   const fetch = async (u, init = {}) => {
@@ -210,7 +210,7 @@ function worker(files) {
     if (inm === etag) return res('', { status: 304, etag })
     return res(f.body, { status: f.status, etag, type: f.type || typeOf(rel), cut: f.cut, bodyWait: f.bodyWait })
   }
-  vm.runInNewContext(SRC, { Date: { now: () => clock.now, parse: Date.parse }, setTimeout: (fn, ms) => { clock.timers.push({ at: clock.now + ms, fn }) }, URL, console, Set, Promise, JSON, Response, self, caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()] }, fetch })
+  vm.runInNewContext(SRC, { Date: { now: () => clock.now, parse: Date.parse }, setTimeout: (fn, ms) => { clock.timers.push({ at: clock.now + ms, fn }) }, URL, console, Set, Promise, JSON, Response, self, caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()], delete: async (n) => stores.delete(n) }, fetch })
   const settle = async (waits) => {
     for (let i = 0; i < waits.length; i++) await waits[i]
     await flush()
@@ -231,6 +231,7 @@ function worker(files) {
     put: (name, key, body, etag, type, date) => cache(name).put(key, res(body, { etag, date, type: type || typeOf(new URL(key).pathname.slice(1)) })),
     text: async (name, key) => (await cache(name).match(key))?.body,
     keys: async (name) => (await cache(name).keys()).map((k) => k.url),
+    names: () => [...stores.keys()],
     // a message from the app, answered on its port
     ask: async (data) => {
       const waits = []
@@ -456,6 +457,48 @@ test('after a fresh install, with the network down, the lists the app loads come
     assert.equal(await r.text(), w.files[p], p)
   }
   assert.deepEqual(w.fetched.map((f) => f[0]).filter((p) => /api\/(pages|lessons)$/.test(p)), [], 'no request for the lists that are gone')
+})
+
+// Reset offline data: the app sends tidemark:reset; the worker deletes the caches.
+test('reset: a page, an Open page and a Download still on their way do not bring the caches back; a page opened after is saved', async () => {
+  let release
+  const wait = new Promise((r) => { release = r })
+  const files = { [PAGE]: { body: 'newer', wait }, 'documents/a/next.html': 'next' }
+  for (const p of ['open', 'open2', 'down']) files[`documents/a/${p}.html`] = { body: p, wait }
+  const w = await savedPage(files)
+  const url = (p) => SCOPE + `documents/a/${p}.html`
+  w.navigate(SCOPE + PAGE)
+  const auto = w.ask({ type: 'tidemark:auto', urls: [url('open'), url('open2'), url('next')] })
+  const down = w.ask({ type: 'tidemark:prefetch', urls: [url('down'), url('next')] })
+  await w.tick(0)
+  assert.equal((await w.ask({ type: 'tidemark:reset' })).ok, true)
+  assert.deepEqual(w.names(), [])
+  release()
+  await auto
+  await down
+  await w.tick(0)
+  assert.deepEqual(await w.keys(SW.CACHES.pages), [])
+  assert.deepEqual(await w.keys(SW.CACHES.meta), [])
+  await w.open(url('next'))
+  assert.deepEqual(await w.keys(SW.CACHES.pages), [url('next')])
+})
+
+test('reset: the caches are deleted once the write going on has ended, or after 3 s when it never does', async () => {
+  for (const ends of [true, false]) {
+    let written
+    const w = worker({ [PAGE]: 'page' })
+    w.putWait = new Promise((r) => { written = r })
+    w.navigate(SCOPE + PAGE)
+    await w.tick(0)
+    let answered = false
+    const reset = w.ask({ type: 'tidemark:reset' }).then(() => { answered = true })
+    await w.tick(2900)
+    assert.equal(answered, false)
+    if (ends) written()
+    else await w.tick(200)
+    await reset
+    assert.deepEqual(w.names(), [])
+  }
 })
 
 // The app holds a saved list while the server is slow or away; it loads its lists again on {type: 'tidemark:lists'}.
