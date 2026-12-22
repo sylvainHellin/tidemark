@@ -44,8 +44,8 @@
      {type: 'tidemark:cached'}                   the pages that are saved, {urls: [...]}
    Network state changes are posted as {type: 'tidemark:net', online}, a page put in the cache as
    {type: 'tidemark:saved', url}, the progress of auto as {type: 'tidemark:progress', done, total, running}, and
-   {type: 'tidemark:lists'} when the app shows a saved list (api/items, api/projects) and should load both again: a newer
-   one came after the 3 s, or the server answers again after it was away.
+   {type: 'tidemark:lists'} when the app shows a saved list (api/items, api/projects) and should load both again: a
+   different one came after the 3 s, or the server answers again after it was away.
    Bump VERSION when the cache layout changes: activate deletes every tidemark cache of another version, and the caches of the
    former name agent-pages. */
 var TidemarkSW = (function () {
@@ -395,26 +395,35 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       })
     }
 
-    /* Asked with the saved copy's ETag; an answer that comes after the wait is still saved, for the next open. */
+    /* Whether two answers hold different text; the server gives a list no ETag to tell. */
+    function differ(a, b) {
+      return Promise.all([a.text(), b.text()]).then(function (t) { return t[0] !== t[1] })
+    }
+
+    /* Asked with the saved copy's ETag; an answer that comes after the wait is still saved, for the next open, and the
+       app loads its lists again when it was shown another one. */
     function networkFirst(e, s) {
       var req = e.request
       return lookup(s).then(function (hit) {
         if (!hit) return fetchNet(req).then(function (res) { e.waitUntil(save(s, res)); return res })
-        var asked = ask(s, hit, req.redirect), shown = false // shown: the app has the saved list
+        var asked = ask(s, hit, req.redirect), shown = null // shown: a copy of the saved list the app was given
         var answer = asked.then(function (res) {
           if (shown) owed.delete(s.key)
           if (res.status === 304 || res.status >= 500) return hit
           if ((res.status === 404 || res.status === 410) && s.notify && !s.shell) e.waitUntil(forget(s))
           if (!cacheable(res)) return res
           return res.clone().blob().then(function () { // a connection lost halfway rejects: the saved copy answers
-            e.waitUntil(save(s, res).then(function (ok) { if (ok && shown) post({ type: 'tidemark:lists' }) }))
+            var newer = shown && differ(shown, res.clone())
+            e.waitUntil(save(s, res).then(function (ok) { return ok && newer }).then(function (yes) {
+              if (yes) return post({ type: 'tidemark:lists' })
+            }))
             return res
           })
         })
         e.waitUntil(answer.catch(function () {}))
         return inTime(asked, answer, function () {
           if (isList(s)) {
-            shown = true
+            shown = hit.clone()
             owed.set(s.key, ++turn)
           }
           return Promise.resolve(hit)

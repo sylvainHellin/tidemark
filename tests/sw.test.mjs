@@ -138,7 +138,8 @@ test('liveAssets: cached app files the current shell still reaches, directly or 
 })
 
 // The worker itself, with stubbed caches, fetch and clients. files: path under the scope -> body, or {body, etag, type};
-// the server answers 304 to a request with the file's ETag in If-None-Match, and nothing at all while w.down is true
+// the server answers 304 to a request with the file's ETag in If-None-Match (a file whose etag is null has none, as the
+// lists of the real server), and nothing at all while w.down is true
 // (or, for one file, while its down is true); a file with a wait promise answers once it resolves, one with a status answers with it,
 // one with bodyWait sends its headers at once and its body once that resolves, and one with cut loses the connection
 // halfway. A write to a cache takes until w.putWait resolves. The worker's clock stands still until w.tick(ms).
@@ -206,8 +207,8 @@ function worker(files) {
     const f = typeof files[rel] === 'string' ? { body: files[rel] } : files[rel]
     if (f.down) throw new TypeError('Failed to fetch')
     if (f.wait) await f.wait
-    const etag = f.etag || '"new"'
-    if (inm === etag) return res('', { status: 304, etag })
+    const etag = f.etag === undefined ? '"new"' : f.etag
+    if (etag && inm === etag) return res('', { status: 304, etag })
     return res(f.body, { status: f.status, etag, type: f.type || typeOf(rel), cut: f.cut, bodyWait: f.bodyWait })
   }
   vm.runInNewContext(SRC, { Date: { now: () => clock.now, parse: Date.parse }, setTimeout: (fn, ms) => { clock.timers.push({ at: clock.now + ms, fn }) }, URL, console, Set, Promise, JSON, Response, self, caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()], delete: async (n) => stores.delete(n) }, fetch })
@@ -506,7 +507,7 @@ const ITEMS = SCOPE + 'api/items'
 const listsPosted = (w) => w.posted.filter((m) => m.type === 'tidemark:lists').length
 const savedList = async (files) => {
   const w = worker(files)
-  await w.put(SW.CACHES.api, ITEMS, 'open', '"old"')
+  await w.put(SW.CACHES.api, ITEMS, 'open', null)
   return w
 }
 const askList = (w, path = 'api/items') => answerOf(w.navigate(SCOPE + path, 'no-store', 'cors'))
@@ -524,16 +525,17 @@ test('a list answered from the saved copy after 3 s: the app hears of the newer 
   assert.equal(await w.text(SW.CACHES.api, ITEMS), 'done')
 })
 
-test('a list the server answers in time, or says late is current, is not loaded again (a slow server is not asked in a loop)', async () => {
+test('a list the server answers in time, or late with what is saved, is not loaded again (a slow server is not asked in a loop)', async () => {
   const quick = await savedList({ 'api/items': 'done' })
   const got = askList(quick)
   await quick.tick(0)
   assert.equal(got.text, 'done')
   assert.equal(listsPosted(quick), 0)
   let release
-  const slow = await savedList({ 'api/items': { body: '', etag: '"old"', wait: new Promise((r) => { release = r }) } })
-  askList(slow)
+  const slow = await savedList({ 'api/items': { body: 'open', etag: null, wait: new Promise((r) => { release = r }) } })
+  const late = askList(slow)
   await slow.tick(3000)
+  assert.equal(late.text, 'open')
   release()
   await slow.tick(0)
   assert.equal(listsPosted(slow), 0)
