@@ -319,6 +319,20 @@ class Deploy(unittest.TestCase):
         self.assertIn("the app build failed", ran.stderr)
         self.assertEqual(self.happened(), [])
 
+    def test_a_folder_syncthing_does_not_resume_fails_the_deploy(self):
+        self.release("v2", step="pass")
+        self.stuck = {"lessons"}
+        ran = self.deploy()
+        self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn("STILL PAUSED: lessons\n", ran.stderr)
+        self.assertNotIn("nothing deployed", ran.stderr)
+        self.assertEqual((self.version(), self.service.read_text(), self.paused()), ("v2", "active", ["lessons"]))
+
+        self.stuck = set()
+        again = self.deploy()
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertEqual(self.paused(), [])
+
     def test_build_ui_replaces_dist_only_by_a_complete_build(self):
         ui = self.checkout / "apps" / "ui"
         (ui / "src" / "main.tsx").write_text("v2 syntax error")
