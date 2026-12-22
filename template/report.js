@@ -4159,7 +4159,7 @@
     command({ id: 'unfold.all', vim: true, name: 'Open every section', keys: ['zR'], order: 133, row: 'Collapse or expand every section',
               when: function () { return normal() && page.folds.length > 0; }, run: page.fold.expandAll });
     /* Question cards: [q ]q go to the card before or after the cursor, i or Enter on one focuses its first option
-       or its answer box. A focused option (its radio or checkbox, its text, its Comment button) then has the keys
+       or its answer box. A focused option (its radio or checkbox, its Comment or Remove button) then has the keys
        below, read by the card's keydown (Questions); Esc gives the keys back to the page cursor, on the card. */
     function card(d) { return nearest(questions.map(function (q) { return q.box; }), d); }
     function toCard(d) { var b = card(d); if (b) bring(b, firstText(b.querySelector('.q-text') || b)); }
@@ -4995,7 +4995,7 @@
       if (!q) return;
       var k = e.key === ' ' ? 'Space' : g && e.key === 'c' ? 'gc' : e.key;
       if (k === 'g') cardG = true;
-      else if (!q.key(t, k)) return;
+      else if ((k === 'Space' && t === q.rowOf(t).rm) || !q.key(t, k)) return; // Space presses Remove, as on any button
       e.preventDefault(); e.stopPropagation();
     });
     [].slice.call(main.querySelectorAll('.question')).forEach(function (box, qi) {
@@ -5137,7 +5137,8 @@
         if (oli) opts.insertBefore(li, oli); else opts.appendChild(li);
         inputs.push(inp);
         optRow(li, value, inp);
-        rowBtn(li, ICON.close, 'Remove ' + value).addEventListener('click', function () {
+        var rm = rows[value].rm = rowBtn(li, ICON.close, 'Remove ' + value);
+        rm.addEventListener('click', function () {
           var near = li.nextElementSibling || li.previousElementSibling;
           removeOwn(value);
           near.querySelector('input').focus();
@@ -5314,11 +5315,11 @@
         showOther();
       });
       [ta, otherBox].forEach(function (t) { if (t) t.addEventListener('input', storeOne); });
-      /* Vim keys on the card (question.enter and the in-card commands): the row of a focused radio, checkbox or
-         Comment button; enter focuses the first option or the answer box; key acts on the row of t and says
-         whether it did. */
+      /* Vim keys on the card (question.enter and the in-card commands): the row of a focused radio, checkbox,
+         Comment or Remove button; enter focuses the first option or the answer box; key acts on the row of t and
+         says whether it did. */
       q.rowOf = function (t) {
-        for (var v in rows) if (t === rows[v].inp || t === rows[v].btn) return rows[v];
+        for (var v in rows) if (t === rows[v].inp || t === rows[v].btn || t === rows[v].rm) return rows[v];
         return null;
       };
       q.enter = function () { (ta || box.querySelector('input[name="bnq-' + CSS.escape(id) + '"]')).focus(); };
