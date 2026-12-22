@@ -36,6 +36,11 @@ say() { echo "deploy: $*"; }
 die() { say "$*" >&2; exit 1; }
 service() { systemctl --user "$1" "$UNIT"; }
 sync_venv() { uv sync --quiet --no-dev --frozen --project "$1"; }
+read_plan() {  # <checkout>: the pending steps, with every path resolved; the lists below hold one path per line
+  plan=$(migrate "$1" --list --json)
+  jq -e '[.data_dir, .roots[], .pending[].files[]] | all(contains("\n") | not)' <<<"$plan" >/dev/null ||
+    die "the steps or the roots name a path with a newline, which this script cannot back up"
+}
 migrate() { uv run --quiet --no-dev --frozen --project "$1" tidemark migrate "${@:2}"; }
 
 healthy() {  # the service answers in time
@@ -80,7 +85,7 @@ list_conflicts() {
 pause_syncthing() {  # the folders that hold, or lie in, a served root, _data or a file to write
   local folders wants id paused path want
   folders=$(syncthing_folders)
-  wants=$(jq -r '.roots[], .data_dir, .pending[].files[]' <<<"$plan" | xargs -d '\n' realpath -m)
+  wants=$(jq -r '.roots[], .data_dir, .pending[].files[]' <<<"$plan")
   while IFS=$'\t' read -r id paused path; do
     if [[ $paused == true ]]; then continue; fi
     while read -r want; do
@@ -126,7 +131,7 @@ back_up() {  # _data and every file the steps write; the ones they may create ar
   if [[ -d $data ]]; then cp -a "$data" "$backup/_data"; else mkdir "$backup/_data"; fi
   mkdir "$backup/files"
   touch "$backup/written" "$backup/created"
-  files=$(jq -r '.pending[].files[]' <<<"$plan" | xargs -r -d '\n' realpath -m)
+  files=$(jq -r '.pending[].files[]' <<<"$plan")
   while read -r f; do
     if [[ -z $f ]]; then
       continue
@@ -284,8 +289,8 @@ main() {
   git -C "$CHECKOUT" worktree add --quiet --detach "$work/src" "$target"
   sync_venv "$work/src"
   "$work/src/scripts/build-ui.sh" >"$work/build.log" 2>&1 || { tail -n 30 "$work/build.log"; die "the app build failed"; }
-  plan=$(migrate "$work/src" --list --json)
-  data=$(realpath -m "$(jq -r .data_dir <<<"$plan")")
+  read_plan "$work/src"
+  data=$(jq -r .data_dir <<<"$plan")
 
   if pending; then
     say "pending steps: $(jq -r '[.pending[].id] | join(", ")' <<<"$plan")"
@@ -310,7 +315,7 @@ main() {
   doing="backing up the data"
   if [[ -e $data/items.json ]]; then cp -a "$data/items.json" "$backup/"; fi
   if pending; then
-    plan=$(migrate "$CHECKOUT" --list --json)  # again: a page may have come since, and the steps now run from here
+    read_plan "$CHECKOUT"  # again: a page may have come since, and the steps now run from here
     back_up
     touch "$backup/steps-started"
     write_restore

@@ -61,10 +61,10 @@ def _run(cfg: Config, args) -> None:
     ids = {d["id"] for d in done}
     pending = [s for s in STEPS if s.id not in ids]
     if args.list:
-        steps = [{"id": s.id, "title": s.title, "files": [str(f) for f in s.files(cfg)]} for s in pending]
+        steps = [{"id": s.id, "title": s.title, "files": [str(f.resolve()) for f in s.files(cfg)]} for s in pending]
         if args.json:
-            served = [str(p) for p in (*cfg.roots.values(), cfg.lessons_dir)]
-            print(json.dumps({"data_dir": str(data_dir(cfg)), "roots": served, "pending": steps}, indent=2))
+            served = [str(p.resolve()) for p in (*cfg.roots.values(), cfg.lessons_dir)]
+            print(json.dumps({"data_dir": str(data_dir(cfg).resolve()), "roots": served, "pending": steps}, indent=2))
             return
         for s in steps:
             print(f"{s['id']}: {s['title']}", *s["files"], sep="\n  ")
@@ -92,5 +92,6 @@ def add_parser(sub) -> None:
     p = sub.add_parser("migrate", help="run the pending one-time changes to the data folder and the pages, with the "
                        "server stopped (scripts/deploy.sh does it)")
     p.add_argument("--list", action="store_true", help="only print the pending steps and the files each would write")
-    p.add_argument("--json", action="store_true", help="with --list: as JSON, with the data folder and the served roots")
+    p.add_argument("--json", action="store_true", help="with --list: as JSON, with the data folder and the served "
+                   "roots, symlinks resolved")
     p.set_defaults(fn=cmd_migrate)

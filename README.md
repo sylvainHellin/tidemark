@@ -163,6 +163,7 @@ On an iPhone, open the `base_url` address in Safari and use Share, Add to Home S
 `scripts/deploy.sh`, run on the server (`ssh homeserver code/side-projects/tidemark/scripts/deploy.sh`), brings the running service to the upstream main.
 It builds the new version in a temporary worktree while the old service runs, since the service reads `template/` and `apps/ui/dist` from its checkout on every request, then backs up `dist` and `items.json` to `~/.local/state/tidemark/backups/<timestamp>/`, stops the service, switches the checkout and `dist`, starts it again and waits up to 20 s for a 200 from `/api/items`.
 When `tidemark migrate --list` names pending steps, it also pauses the Syncthing folders that hold the served roots, `_data` or a file to write, backs up all of `_data` and every listed file, runs the steps, and names any new `*.sync-conflict-*` file once Syncthing has resumed.
+It refuses to start when the backups would lie in a Syncthing folder or Syncthing does not answer, and before the stop when a step names a path with a newline.
 A failed build leaves the old service untouched.
 Without pending steps, a failure or signal after the stop puts back the commit and `dist` and starts the service again; if that fails too, the old `dist` stays in the backup.
 A Syncthing folder that does not resume is named at the end, and the deploy exits non-zero even when the new version runs.

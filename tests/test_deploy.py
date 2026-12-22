@@ -4,7 +4,7 @@ Real: both scripts, git, curl, jq, `tidemark migrate`, the data folder and the p
 systemctl (a file with the state), pnpm (the build copies main.tsx), syncthing (its CLI, which resumes a folder) and uv
 (it runs `tidemark migrate` in this Python, with the steps in the steps.py of the version it is asked to run). An HTTP
 server here is both the service and Syncthing.
-On macOS, which has no flock and BSD versions of realpath, cp and xargs, small programs stand in for the GNU ones.
+On macOS, which has no flock and BSD versions of realpath and cp, small programs stand in for the GNU ones.
 
     uv run python -m unittest tests.test_deploy
 """
@@ -98,13 +98,7 @@ GNU_STUBS = {
         assert sys.argv[1] == "-m", sys.argv
         print(*map(os.path.realpath, sys.argv[2:]), sep="\\n")
         """,
-    "xargs": """
-        import subprocess
-        args = [a for a in sys.argv[1:] if a != "-r"]
-        assert args[:2] == ["-d", "\\\\n"], sys.argv
-        lines = sys.stdin.read().splitlines()
-        sys.exit(subprocess.call([*args[2:], *lines]) if lines else 0)
-        """,
+
     "cp": """
         import os
         from pathlib import Path
@@ -518,6 +512,23 @@ class Deploy(unittest.TestCase):
                 self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
                 self.assertIn(f"still paused from a deploy that was cut off: {' '.join(left)}\n", ran.stderr)
                 self.assertEqual(self.paused(), [])
+
+    def test_a_path_with_a_newline_is_refused_before_the_stop(self):
+        (self.docs / "two\nlines.html").write_text("page")
+        (self.docs / "link.html").symlink_to(self.docs / "two\nlines.html")
+        self.before = self.snapshot()
+        for name in (r"two\\nlines.html", "link.html"):
+            with self.subTest(name=name):
+                self.release("v2 " + name, step="pass")
+                steps = self.dev / "steps.py"
+                steps.write_text(steps.read_text().replace('"page.html"', f'"{name}"'.replace(r"\\n", r"\n")))
+                self.sh("git", "-C", self.dev, "commit", "-qam", "steps")
+                self.sh("git", "-C", self.dev, "push", "-q", "origin", "HEAD:main")
+                ran = self.deploy()
+                self.assert_as_before(ran)
+                self.assertIn("a path with a newline", ran.stderr)
+                self.assertEqual(self.happened(), [])
+                self.assertFalse((self.state / "backups").exists())
 
     def test_a_state_folder_that_syncthing_carries_is_refused_before_any_write(self):
         self.release("v2", step="pass")
