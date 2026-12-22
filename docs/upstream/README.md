@@ -14,8 +14,8 @@ answers go back to the tutor.
 
 ## One app for desktop and phone (`apps/ui`)
 
-Vite + React + TypeScript + Tailwind v4 + shadcn/ui (radix, lucide icons), Pretendard (npm `pretendard`,
-dynamic subset, served from `dist/assets`; no CDN). Quiet look: zinc neutrals, white surfaces, one teal
+Vite + React + TypeScript + Tailwind v4 + shadcn/ui (radix, lucide icons); fonts come from the theme's
+`api/theme.css`, else the system font (no font files in `dist`, no CDN). Quiet look: zinc neutrals, white surfaces, one teal
 accent (#0e6e64), project colours only as small dots, hairlines, 150 ms transitions. One code base, laid out
 by width: from 900 px a sidebar (Library / New lesson / Jobs, the projects, registry link); below it a
 header and a bottom tab bar (Lessons / New / Jobs), bottom sheets instead of dialogs, 44 px touch
