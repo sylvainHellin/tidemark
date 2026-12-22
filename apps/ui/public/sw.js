@@ -312,15 +312,17 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     }
 
     /* The server's answer when it comes within SW.WAIT, else what saved() finds on this device, else the server's answer
-       however late. */
-    function inTime(answer, saved) {
-      var late = false
+       however late. asked: the request itself, settled once the response headers are here; only a server that has not
+       sent those in time counts as away, a slow download does not. */
+    function inTime(asked, answer, saved) {
+      var late = false, heard = false
+      asked.then(function () { heard = true }, function () {})
       var timer = new Promise(function (done) {
         setTimeout(function () { late = true; done(null) }, SW.WAIT)
       })
       return Promise.race([answer.catch(function () { return null }), timer]).then(function (res) {
         if (res) return res
-        if (late) net(false)
+        if (late && !heard) net(false)
         return saved().then(function (hit) { return hit || answer })
       })
     }
@@ -330,7 +332,8 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       var req = e.request
       return lookup(s).then(function (hit) {
         if (!hit) return fetchNet(req).then(function (res) { e.waitUntil(save(s, res)); return res })
-        var answer = ask(s, hit, req.redirect).then(function (res) {
+        var asked = ask(s, hit, req.redirect)
+        var answer = asked.then(function (res) {
           if (res.status === 304 || res.status >= 500) return hit
           if (!cacheable(res)) return res
           return res.clone().blob().then(function () { // a connection lost halfway rejects: the saved copy answers
@@ -339,7 +342,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
           })
         })
         e.waitUntil(answer.catch(function () {}))
-        return inTime(answer, function () { return Promise.resolve(hit) })
+        return inTime(asked, answer, function () { return Promise.resolve(hit) })
       })
     }
 
@@ -399,7 +402,8 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     function serve(e, s) {
       var req = e.request
       if (s.kind === 'permalink') { // the server's redirect, else the worker's own, to a saved page
-        return inTime(fetchNet(req), function () {
+        var asked = fetchNet(req)
+        return inTime(asked, asked, function () {
           return Promise.all([permalinkTarget(s), savedShells()]).then(function (got) {
             return got[0] ? Response.redirect(SW.permalinkLanding(got[0], scope, got[1]), 302) : null
           })

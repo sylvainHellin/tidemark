@@ -140,7 +140,8 @@ test('liveAssets: cached app files the current shell still reaches, directly or 
 // The worker itself, with stubbed caches, fetch and clients. files: path under the scope -> body, or {body, etag, type};
 // the server answers 304 to a request with the file's ETag in If-None-Match, and nothing at all while w.down is true
 // (or, for one file, while its down is true); a file with a wait promise answers once it resolves, one with a status answers with it,
-// and one with cut loses the connection halfway. The worker's clock stands still until w.tick(ms).
+// one with bodyWait sends its headers at once and its body once that resolves, and one with cut loses the connection
+// halfway. The worker's clock stands still until w.tick(ms).
 const typeOf = (rel) => (/\.css$/.test(rel) ? 'text/css' : /\.m?js$/.test(rel) ? 'text/javascript' : /\.(png|jpe?g|webp|svg)$/.test(rel) ? 'image/png'
   : /^api\//.test(rel) ? 'application/json' : 'text/html')
 function worker(files) {
@@ -148,14 +149,14 @@ function worker(files) {
   const posted = []
   const listeners = {}
   const fetched = [] // [path, If-None-Match] of every request that reached the server
-  const res = (body, { status = 200, etag = null, type = 'text/html', date = null, cut = false } = {}) => ({
+  const res = (body, { status = 200, etag = null, type = 'text/html', date = null, cut = false, bodyWait = null } = {}) => ({
     status, type: 'basic', redirected: false, body,
     headers: {
       get: (h) => ({ etag, date, 'content-type': type, 'content-length': status === 200 ? String(body.length) : null })[h.toLowerCase()] ?? null,
     },
-    clone: () => res(body, { status, etag, type, date, cut }),
-    text: async () => body,
-    blob: async () => { if (cut) throw new TypeError('connection lost'); return { size: body.length } },
+    clone: () => res(body, { status, etag, type, date, cut, bodyWait }),
+    text: async () => { await bodyWait; return body },
+    blob: async () => { await bodyWait; if (cut) throw new TypeError('connection lost'); return { size: body.length } },
   })
   class Response {
     constructor(body, init = {}) {
@@ -207,7 +208,7 @@ function worker(files) {
     if (f.wait) await f.wait
     const etag = f.etag || '"new"'
     if (inm === etag) return res('', { status: 304, etag })
-    return res(f.body, { status: f.status, etag, type: f.type || typeOf(rel), cut: f.cut })
+    return res(f.body, { status: f.status, etag, type: f.type || typeOf(rel), cut: f.cut, bodyWait: f.bodyWait })
   }
   vm.runInNewContext(SRC, { Date: { now: () => clock.now, parse: Date.parse }, setTimeout: (fn, ms) => { clock.timers.push({ at: clock.now + ms, fn }) }, URL, console, Set, Promise, JSON, Response, self, caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()] }, fetch })
   const settle = async (waits) => {
@@ -343,6 +344,19 @@ test('after a request that timed out, the next page still gets its own 3 s and s
   release()
   await w.tick(0)
   assert.equal(two.text, 'newer two')
+})
+
+test('a page whose download is slow shows the saved copy after 3 s, and the app is not told the server is away', async () => {
+  let rest
+  const w = await savedPage({ [PAGE]: { body: 'newer', bodyWait: new Promise((r) => { rest = r }) } })
+  const got = answerOf(w.navigate(SCOPE + PAGE))
+  await w.tick(3000)
+  assert.equal(got.text, 'saved')
+  assert.deepEqual(w.posted.filter((m) => m.type === 'tidemark:net'), [])
+  assert.equal((await w.ask({ type: 'tidemark:cached' })).online, true)
+  rest()
+  await w.tick(0)
+  assert.equal(await w.text(SW.CACHES.pages, SCOPE + PAGE), 'newer')
 })
 
 test('a page never saved waits for the server however long it takes', async () => {
