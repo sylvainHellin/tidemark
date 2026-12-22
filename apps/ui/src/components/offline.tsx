@@ -84,7 +84,14 @@ const RESET_HINT = 'Deletes every page saved on this device and loads the app ag
 
 function reset() {
   if (!window.confirm('Delete every page saved on this device and load the app again? Your comments and pages on the server stay.')) return
-  resetOffline().catch((e) => toast.error(`Could not reset the offline data: ${(e as Error).message}`))
+  resetOffline().then((done) => {
+    if (done) return
+    toast.warning('The reset is not finished', {
+      id: 'reset-offline',
+      duration: Infinity,
+      description: 'An older or broken offline worker still runs in this browser. Close every other Tidemark tab and the app, then open it again.',
+    })
+  }).catch((e) => toast.error(`Could not reset the offline data: ${(e as Error).message}`))
 }
 
 /** Desktop sidebar: the reset as a row, off while there is no server to load the app from again. */

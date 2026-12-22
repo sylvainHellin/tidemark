@@ -161,9 +161,10 @@ The server polls the file every half second, one poller per file for all its rea
 `report.js` rebuilds the page around the new `<main>` once the reader is not in a dialog, a menu or a selection, and keeps the scroll position, focus and caret, folds, open details, the panel, the search, highlight mode, the bar's settings and the answers (template README, Review rounds).
 
 The app keeps itself and every page opened in it readable with no connection: a service worker (`apps/ui/public/sw.js`, served at `/sw.js`) asks the server first, for the app and for a page, and shows the saved copy when the server fails, cannot be reached or has not answered in full within 3 seconds.
-An answer that comes later is saved for the next open, an open page follows its file as above, and the app loads its list again.
+An answer that comes later is saved for the next open, an open page follows its file as above, and the app loads its list again when it differs from the one shown.
+A change to a page (status, tags, title, sent) drops the saved list, so an older one never shows after it, and the new list is saved a second later.
 A page the server answers with 404 or 410 when it is opened is no longer kept.
-The template's files, images and fonts come from the saved copy first, with a newer one fetched in the background.
+The template's files, images and fonts, and the app's theme, come from the saved copy first, with a newer one fetched in the background.
 Download for offline in a page's More menu saves the page with the images it references.
 Installed on the Home Screen or as a desktop app, and not in a browser tab, it also downloads every Open page with what it references, the pages changed last first and up to 150 MB, when the list loads and again on reconnecting or returning to the app, at most every 30 minutes; the Save Open pages offline switch (sidebar, or the phone's header menu) turns that off, for instance on a cellular-heavy day.
 A page that leaves the Open list or no longer fits the 150 MB is removed again, unless it was opened or saved with Download for offline.
@@ -171,6 +172,7 @@ Offline, a permanent link `/p/<id>` still opens: the worker redirects it, as the
 That reader is the one at `/app/` when the worker saved only the phone entry point's app, as on a Web Clip, and the root's otherwise.
 A page that moved and was saved under both addresses opens at the one the server sent last, and so does an id two live pages share, where the server would answer 409; the worker shows its offline notice when no saved page has the id, when the saved copies' dates cannot tell them apart, and for the template's placeholder id `report-slug`.
 Reset offline data (sidebar, or the phone's header menu) deletes everything saved on the device, Download for offline included, with the worker, and loads the app again from the server.
+When the worker does not confirm it, as an older version of it does not, the app deletes what is saved and asks the reader to close every other Tidemark tab and the app and open it again.
 Service workers need HTTPS or localhost, so offline reading works behind `tailscale serve` or on `127.0.0.1`, not on a plain `http://` tailnet address.
 A comment saved while another device's newer save is pending reaches the server the next time the page is opened on the same device.
 If a tab is closed while its reader types and another tab of the same page on the same device holds newer data, the other device's comment can be lost.

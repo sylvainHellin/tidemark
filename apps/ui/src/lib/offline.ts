@@ -210,16 +210,21 @@ export const canReset = supported
 
 /** Everything this device keeps for offline use deleted, the worker with it, and the app loaded again from the server,
     which sets both up anew. The switch keeps its setting. The worker deletes the caches, since it knows what is still
-    being written, for every tab open on it; the app does when the worker is broken, a reason to reset. */
-export async function resetOffline(): Promise<void> {
+    being written, for every tab open on it. false when a worker runs here and does not say it is done (it is broken, or
+    from a version that does not know the message): the app then deletes the caches itself, but that worker may fill them
+    again until the last tab open on it is closed, so nothing is loaded again. */
+export async function resetOffline(): Promise<boolean> {
   const reg = await navigator.serviceWorker.getRegistration(APP_ROOT.href)
-  const done = reg?.active ? await ask<{ ok?: boolean }>({ type: 'tidemark:reset' }, 5000).catch(() => null) : null
+  const running = !!(reg?.active || navigator.serviceWorker.controller)
+  const done = running ? await ask<{ ok?: boolean }>({ type: 'tidemark:reset' }, 5000).catch(() => null) : null
   await reg?.unregister()
   if (!done?.ok) {
     const names = await caches.keys()
     await Promise.all(names.filter((n) => n.startsWith('tidemark-')).map((n) => caches.delete(n)))
+    if (running) return false
   }
   location.reload()
+  return true
 }
 
 /** WebKit keeps a Home Screen app's storage when asked: asked once, and not again once granted. */

@@ -5711,6 +5711,10 @@ class AppOffline(InApp):
             for _ in range(2):  # a second try, with the registration gone and the old worker still there, says the same
                 self.page.get_by_role("button", name="Reset offline data").click()
                 note = self.page.get_by_text("Close every other Tidemark tab and the app, then open it again")
+                for _ in range(80):
+                    if not self.page.evaluate("() => caches.keys()"):
+                        break
+                    self.page.wait_for_timeout(100)
                 expect(note).to_be_visible(timeout=8000)
                 self.assertTrue(self.page.evaluate("() => window.before"), "the app loaded again as if the reset were done")
                 self.assertEqual(self.page.evaluate("() => caches.keys()"), [])
