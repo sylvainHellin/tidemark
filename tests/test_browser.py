@@ -1151,6 +1151,20 @@ class FullStorage(Browser):
         self.page.evaluate("bn.review.setNotes('A note.')")
         self.assertEqual(self.notice().count(), 0, "everything is saved again")
 
+    def test_a_refused_write_of_a_setting_shows_no_notice(self):
+        """The Vim switch is not something typed: a write of it that failed neither shows the notice nor keeps it up
+        once the answer is saved."""
+        self.open(self.write(sections(self.BODY), "full-setting"))
+        self.page.evaluate(self.FULL)
+        self.page.evaluate("bn.review.vim(!bn.review.vim())")
+        self.assertEqual(self.notice().count(), 0, "nothing typed is unsaved")
+        box = self.page.locator(".q-input")
+        box.fill("Because")
+        self.assertTrue(self.notice().is_visible())
+        self.page.evaluate("() => { Storage.prototype.setItem = window.storageSet; }")
+        box.fill("Because it is")
+        self.assertEqual(self.notice().count(), 0, "the answer is saved, the setting alone is not")
+
     def test_a_browser_that_blocks_storage_says_so_when_the_page_opens(self):
         self.page.add_init_script("Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } })")
         self.open(self.write(sections(self.BODY), "blocked"))
