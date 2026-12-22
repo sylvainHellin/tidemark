@@ -170,10 +170,11 @@ A Syncthing folder that does not resume is named at the end, and the deploy exit
 
 A deploy with pending steps runs supervised: when it fails after the stop, it puts back and deletes nothing.
 The service stays stopped and the folders paused, and it prints the failing step, the backup, the commit that ran before and the commands to go back, which are also the backup's `restore.sh`.
-Until that is settled, as after a deploy killed outright (`kill -9`, power loss), the next run reports the unfinished backup and stops.
+Until that is settled, as after a deploy killed outright (`kill -9`, power loss), the next run reports the unfinished backup and stops, and the unit does not start the service, after a reboot either: its `ExecCondition` looks for a backup with a `commit` and no `outcome` while no deploy holds `deploy.lock`.
 
-- To go back, read `restore.sh` and run it with `bash`: it puts back `_data`, the listed files, the commit and `dist`, starts the service, resumes the folders and marks the backup as settled.
-  What it replaces in `_data` and `dist` moves to `_data.failed` and `dist.failed` in the backup, and the files the steps may have created are only listed.
+- To go back, read `restore.sh` and run it with `bash`: it puts back `_data`, the listed files, the commit and `dist`, marks the backup as settled, starts the service and resumes the folders.
+  Each run first moves what it replaces (`_data`, the listed files, `dist`) to a new folder `replaced.*` in the backup and prints its path, and the files the steps may have created are only listed.
+  A `restore.sh` that was cut off does nothing and exits non-zero.
 - To go on from the files as they are, or after restoring by hand, run the deploy with `TIDEMARK_PROCEED=1`: it runs the pending steps and resumes the folders.
   If that fails, everything stays stopped again, and the `restore.sh` of each unfinished backup, run newest first, lead back to the start.
 

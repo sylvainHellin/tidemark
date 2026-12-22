@@ -31,7 +31,7 @@ DIST=$CHECKOUT/apps/ui/dist
 PAUSED=$STATE/syncthing-paused  # the folder ids to resume
 work='' prev='' backup='' data='' plan='' conflicts='' doing=''
 unfinished=''  # the backups without an outcome; while there is one, a failed deploy resumes no folder
-stopped=false supervised=false
+stopped=false supervised=false deployed=false
 
 say() { echo "deploy: $*"; }
 die() { say "$*" >&2; exit 1; }
@@ -145,7 +145,7 @@ back_up() {  # _data and every file the steps write; the ones they may create ar
   done <<<"$files"
 }
 
-write_restore() {  # restore.sh, for the operator, before anything it undoes. It may run twice, and refuses when it was cut off.
+write_restore() {  # restore.sh, for the operator. It may run twice, and refuses when it was cut off.
   {
     cat <<'END'
 [[ $(tail -n 1 "$0") == "# complete" ]] || { echo "$0 was cut off: nothing done" >&2; exit 1; }
@@ -233,7 +233,7 @@ finish() {
   set +e
   if $stopped && $supervised; then
     wait_for_operator >&2
-  elif ((code)); then
+  elif ((code)) && ! $deployed; then
     if $stopped; then roll_back; fi
     say "FAILED, nothing deployed" >&2
   fi
@@ -327,12 +327,13 @@ main() {
   service start
   doing="waiting for the new version to answer"
   healthy || die "no 200 from http://127.0.0.1:$PORT/api/items within $WAIT s"
-  stopped=false
+  trap '' INT TERM HUP PIPE  # it is deployed: no signal, nor a closed ssh connection, changes that
+  stopped=false deployed=true
   echo "deployed $target" >"$backup/outcome"
   if [[ -n $unfinished ]]; then
     while read -r b; do echo "a later deploy went on from there: $backup" >"$b/outcome"; done <<<"$unfinished"
   fi
-  say "${target:0:7} answers on port $PORT; backup: $backup"
+  say "${target:0:7} answers on port $PORT; backup: $backup" || true
 }
 
 main "$@"  # one function, read whole before it runs: the switch replaces this file
