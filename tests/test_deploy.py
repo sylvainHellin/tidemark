@@ -378,7 +378,7 @@ class Deploy(unittest.TestCase):
         self.events.write_text("")
         for end in ends:
             script.write_text(whole[:end])
-            ran = subprocess.run(["bash", script], env=self.env, capture_output=True, text=True)
+            ran = subprocess.run(["bash", script], env=self.env, capture_output=True, text=True, errors="replace")
             self.assertNotEqual(ran.returncode, 0, whole[:end])
         self.assertIn("cut off", ran.stderr)
         self.assertEqual((self.happened(), self.snapshot(), [*backup.glob("replaced.*")]), ([], left, []))

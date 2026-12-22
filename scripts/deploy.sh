@@ -144,10 +144,13 @@ back_up() {  # _data and every file the steps write; the ones they may create ar
   done <<<"$files"
 }
 
-write_restore() {  # restore.sh, for the operator; with the data once the steps start. It may run twice.
+write_restore() {  # restore.sh, for the operator, before anything it undoes. It may run twice, and refuses when it was cut off.
   {
-    printf 'set -euo pipefail\nbackup=%q data=%q checkout=%q unit=%q paused=%q\n' \
-      "$backup" "$data" "$CHECKOUT" "$UNIT" "$PAUSED"
+    cat <<'END'
+[[ $(tail -n 1 "$0") == "# complete" ]] || { echo "$0 was cut off: nothing done" >&2; exit 1; }
+END
+    printf 'set -euo pipefail\nbackup=%q data=%q checkout=%q unit=%q paused=%q\nearlier=%q  # unfinished backups\n' \
+      "$backup" "$data" "$CHECKOUT" "$UNIT" "$PAUSED" "$unfinished"
     cat <<'END'
 systemctl --user stop "$unit"
 replaced=$(mktemp -d "$backup/replaced.XXXXXX")
@@ -158,32 +161,25 @@ put_back() {  # <path in the backup> <where it goes>
   if [[ -e $2 || -L $2 ]]; then mv "$2" "$replaced/$1"; fi
   cp -aT "$backup/$1" "$2"
 }
-END
-    if [[ -e $backup/steps-started ]]; then
-      cat <<'END'
-put_back _data "$data"
-while read -r f; do put_back "files$f" "$f"; done <"$backup/written"
-echo "the steps may have created these files; look at each before you delete it:"; cat "$backup/created"
-END
-    fi
-    cat <<'END'
+if [[ -e $backup/steps-started ]]; then  # else the data is as it was
+  put_back _data "$data"
+  while read -r f; do put_back "files$f" "$f"; done <"$backup/written"
+  echo "the steps may have created these files; look at each before you delete it:"; cat "$backup/created"
+fi
 git -C "$checkout" reset --keep "$(<"$backup/commit")"
 uv sync --no-dev --frozen --project "$checkout"
 if [[ -d $backup/dist ]]; then put_back dist "$checkout/apps/ui/dist"; fi
-END
-    if [[ -n $unfinished ]]; then
-      echo 'echo "an earlier deploy was unfinished too: the service stays stopped and Syncthing paused"'
-    else
-      cat <<'END'
-systemctl --user start "$unit"
-if [[ -e $paused ]]; then
-  while read -r id; do syncthing cli config folders "$id" paused set false </dev/null; done <"$paused"
-  mv "$paused" "$backup/"
+if [[ -n $earlier ]]; then
+  echo "an earlier deploy was unfinished too: the service stays stopped and Syncthing paused"
+else
+  systemctl --user start "$unit"
+  if [[ -e $paused ]]; then
+    while read -r id; do syncthing cli config folders "$id" paused set false </dev/null; done <"$paused"
+    mv "$paused" "$backup/"
+  fi
 fi
-END
-    fi
-    cat <<'END'
 echo "restored by restore.sh" >"$backup/outcome"
+# complete
 END
   } >"$backup/restore.sh"
 }
@@ -322,7 +318,6 @@ main() {
     read_plan "$CHECKOUT"  # again: a page may have come since, and the steps now run from here
     back_up
     touch "$backup/steps-started"
-    write_restore
     doing="running the migrate steps"
     migrate "$CHECKOUT"
   fi
