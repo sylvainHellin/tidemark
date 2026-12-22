@@ -2,7 +2,7 @@
 
 scripts/deploy.sh runs it on the server with the service stopped: it asks for the pending steps and every file they
 write (`--list --json`), backs those up and runs the steps. When one fails the service stays stopped for an operator.
-<lessons_dir>/_data/migrations.json records the steps done, so each runs once per data folder.
+migrations.json in the data folder records the steps done, so each runs once per data folder.
 """
 
 from __future__ import annotations
@@ -23,15 +23,11 @@ class Step:
     """One change. A step cut off halfway runs again from its start, so `run` must be idempotent."""
     id: str  # its name in migrations.json: never reused, never renamed
     title: str
-    files: Callable[[Config], list[Path]]  # every file `run` would write or create outside _data, which is saved whole
+    files: Callable[[Config], list[Path]]  # every file `run` would write or create outside data_dir, which is saved whole
     run: Callable[[Config], None]
 
 
 STEPS: list[Step] = []  # in the order they run; a new step goes last
-
-
-def data_dir(cfg: Config) -> Path:
-    return cfg.lessons_dir / "_data"
 
 
 def _done(path: Path) -> list[dict]:
@@ -56,7 +52,7 @@ def _record(path: Path, done: list[dict]) -> None:
 
 
 def _run(cfg: Config, args) -> None:
-    record = data_dir(cfg) / "migrations.json"
+    record = cfg.data_dir / "migrations.json"
     done = _done(record)
     ids = {d["id"] for d in done}
     pending = [s for s in STEPS if s.id not in ids]
@@ -64,7 +60,7 @@ def _run(cfg: Config, args) -> None:
         steps = [{"id": s.id, "title": s.title, "files": [str(f.resolve()) for f in s.files(cfg)]} for s in pending]
         if args.json:
             served = [str(p.resolve()) for p in (*cfg.roots.values(), cfg.lessons_dir)]
-            print(json.dumps({"data_dir": str(data_dir(cfg).resolve()), "roots": served, "pending": steps}, indent=2))
+            print(json.dumps({"data_dir": str(cfg.data_dir.resolve()), "roots": served, "pending": steps}, indent=2))
             return
         for s in steps:
             print(f"{s['id']}: {s['title']}", *s["files"], sep="\n  ")

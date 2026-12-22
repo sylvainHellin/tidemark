@@ -118,7 +118,7 @@ GNU_STUBS = {
 # Writes a page, creates another and changes _data, then does what THEN says.
 STEP = """
 import os, signal
-from tidemark.migrate import Step, data_dir
+from tidemark.migrate import Step
 
 def files(cfg):
     return [cfg.roots["documents"] / name for name in ("page.html", "new/created.html")]
@@ -128,8 +128,8 @@ def run(cfg):
     page.write_text("migrated")
     created.parent.mkdir(exist_ok=True)
     created.write_text("created")
-    (data_dir(cfg) / "items.json").write_text("migrated")
-    (data_dir(cfg) / "added.json").write_text("added")
+    (cfg.data_dir / "items.json").write_text("migrated")
+    (cfg.data_dir / "added.json").write_text("added")
     THEN
 
 STEPS = [Step("fake", "a fake step", files, run)]
