@@ -7,10 +7,9 @@
      assets/*, app/assets/*         Vite's content-hashed files: cache first
      the app shell, pages           network first, asked with the saved copy's ETag (If-None-Match); the saved copy when it
                                     is current (304), when the server fails or cannot be reached, or when the whole
-                                    file has not come within 3 s (WAIT); a later answer is saved for the next open.
-                                    After one such wait the next requests take the saved copy at once, until the server
-                                    answers something or 10 s pass (inTime). A new shell is saved after the files it
-                                    names (save), and older builds' files are then deleted (prune)
+                                    file has not come within 3 s (WAIT, each request its own); a later answer is saved
+                                    for the next open. A new shell is saved after the files it names (save), and older
+                                    builds' files are then deleted (prune)
      _template/*, lessons/_assets/*, same-origin images, fonts, CSS, JS
                                     stale-while-revalidate: the saved copy at once, then a background request with its
                                     ETag, so the next open is current; a reload asks the network first
@@ -197,8 +196,6 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     var SW = TidemarkSW
     var scope = self.registration.scope
     var online = true
-    var AGAIN = 10000
-    var stalledAt = -Infinity // when a request last went past SW.WAIT, with no answer from the server since
 
     function cacheable(res) {
       return !!res && res.status === 200 && res.type === 'basic' && !res.redirected
@@ -219,7 +216,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     }
     function fetchNet(input, init) {
       return fetch(input, init).then(
-        function (res) { stalledAt = -Infinity; net(true); return res },
+        function (res) { net(true); return res },
         function (e) { net(false); throw e },
       )
     }
@@ -315,17 +312,15 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     }
 
     /* The server's answer when it comes within SW.WAIT, else what saved() finds on this device, else the server's answer
-       however late. After a request that went past the wait, the next ones of the same open (the app's lists, the page
-       in its frame) do not wait again, until the server answers something or AGAIN has passed. */
+       however late. */
     function inTime(answer, saved) {
-      var wait = Date.now() - stalledAt < AGAIN ? 0 : SW.WAIT
       var late = false
       var timer = new Promise(function (done) {
-        setTimeout(function () { late = true; done(null) }, wait)
+        setTimeout(function () { late = true; done(null) }, SW.WAIT)
       })
       return Promise.race([answer.catch(function () { return null }), timer]).then(function (res) {
         if (res) return res
-        if (late && wait) { stalledAt = Date.now(); net(false) }
+        if (late) net(false)
         return saved().then(function (hit) { return hit || answer })
       })
     }
