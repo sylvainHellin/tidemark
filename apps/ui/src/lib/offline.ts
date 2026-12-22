@@ -71,6 +71,7 @@ async function probe(): Promise<void> {
       /* no answer from the worker: asked again */
     }
   }
+  clearTimeout(probeTimer)
   probeTimer = undefined
   if (workerOffline) setWorkerOffline(!online)
 }
@@ -209,12 +210,12 @@ function onMessage(e: MessageEvent) {
 
 /** Once, at start: the worker, the online and offline events, and the list of saved pages. */
 export function startOffline(): void {
-  const net = () => {
-    if (navigator.onLine) workerOffline = false
+  // back online says nothing of the server: the worker asks it at once, and only its answer ends workerOffline
+  window.addEventListener('online', () => {
     emit()
-  }
-  window.addEventListener('online', net)
-  window.addEventListener('offline', net)
+    if (workerOffline) probe()
+  })
+  window.addEventListener('offline', emit)
   if (!supported()) return
   const first = !navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('message', onMessage)
