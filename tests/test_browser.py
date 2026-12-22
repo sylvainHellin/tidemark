@@ -54,20 +54,36 @@ def sections(content: str) -> str:
     return f"<h2>First</h2><p>Intro.</p>{content}<h2>Second</h2>{FILLER}"
 
 
-def check_build():
+def check_build(dist: Path = UI_DIST):
     """Raise when the built app is older than its sources: each App* test would otherwise run old code or wait 30 s for
     something that build does not have. Called on import, so either test runner reports it once and at once."""
-    index = UI_DIST / "index.html"
+    index = dist / "index.html"
     if not index.exists():
         return  # never built: the App* tests skip
-    files = [p for d in ("src", "public") for p in (UI_DIST.parent / d).rglob("*") if p.is_file()]
+    files = [p for d in ("src", "public") for p in (dist.parent / d).rglob("*") if p.is_file()]
     newest = max(files, key=lambda p: p.stat().st_mtime)
     if newest.stat().st_mtime > index.stat().st_mtime:
-        raise RuntimeError(f"the app build is stale: {newest.relative_to(app.REPO)} is newer than "
-                           f"{index.relative_to(app.REPO)}; run scripts/build-ui.sh")
+        raise RuntimeError(f"the app build is stale: {newest.relative_to(dist.parent)} is newer than "
+                           f"{index.relative_to(dist.parent)}; run scripts/build-ui.sh")
 
 
 check_build()
+
+
+class CheckBuild(unittest.TestCase):
+    """check_build(), which this module calls on import, on a small app folder of its own."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ui = Path(tmp.name)
+        for name in ("index.html", "package.json", "src/main.tsx", "public/reader.css"):
+            (self.ui / name).parent.mkdir(exist_ok=True)
+            (self.ui / name).write_text(f"{name}\n")
+
+    def test_a_missing_build_stops_the_run_and_names_the_build_script(self):
+        with self.assertRaisesRegex(RuntimeError, "not built.*scripts/build-ui.sh"):
+            check_build(self.ui / "dist")
 
 
 class Browser(unittest.TestCase):
