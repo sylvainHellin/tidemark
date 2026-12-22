@@ -4111,9 +4111,10 @@ class AppReadingList(InApp):
             route.continue_()
 
         self.ctx.route(lambda url: "/api/items/" in url, hold)
-        with self.page.expect_request(lambda r: r.method == "PATCH" and "/api/items/" in r.url):
-            self.page.locator("[data-sonner-toast]", has_text="Added to reading list").get_by_role("button", name="Undo").click()
-        for _ in range(50):
+        # no expect_request: a change goes through the service worker, and Playwright reports the page's request only once
+        # the worker has answered it, which here waits for the held one
+        self.page.locator("[data-sonner-toast]", has_text="Added to reading list").get_by_role("button", name="Undo").click()
+        for _ in range(250):
             if held:
                 break
             self.page.wait_for_timeout(20)
