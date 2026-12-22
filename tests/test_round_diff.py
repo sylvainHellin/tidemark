@@ -196,6 +196,16 @@ class RoundDiff(unittest.TestCase):
         self.assertEqual(posts, [], "no write request")
         self.assertEqual(errors, [])
 
+    def test_compare_views_show_no_storage_notice_in_a_browser(self):
+        # sandboxed, they have no local storage, but nothing can be typed there either
+        self.heron_rounds()
+        page = self.browser().new_context(service_workers="block").new_page()
+        for query in ("round=2&compare=1", "compare=1"):
+            with self.subTest(query=query):
+                page.goto(f"{self.base}{URL}?{query}")
+                page.wait_for_selector("mark.bn-ins")
+                self.assertEqual(page.get_by_role("alert").all_inner_texts(), [])
+
     def test_compare_view_shows_its_marks_and_offers_no_mark_as_read_anywhere_in_a_browser(self):
         # report.js starts the change marks off on a live page; the compare view exists to show them
         self.heron_rounds()
