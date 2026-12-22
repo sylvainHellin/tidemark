@@ -57,6 +57,7 @@ iOS `gesture*` events and Safari's own zoom cannot be produced headless.
 | 32 | Waiting / revising / attention state **R** | ✓ | ✓ | queued (lesson agent busy), running, attention (fake job); 2026-11-06 D: "Waiting for the tutor…" |
 | 33 | Auto reload when the revise job is done **R** | ✓ | ✓ | iframe reloaded, "Page revised" (2026-11-06 D: job reported done with curl) |
 | 34 | Review sync between devices | ✓ | ✓ | D answer → P; P answer → D after `localStorage.clear()`; P answer while D open → D reloads on focus |
+| 56 | Refresh on focus / visible | ✓ | ✓s | focus → lists + review pull |
 | 57 | Month board, ‹ › Today, ← →, opens on the newest lesson's month | ✓ | ✓ | Nov → Oct → Sep, → key, Today; P: same header, search below |
 | 58 | Day chips, click opens, hover preview, "+N more" popover | ✓ | n/a | 5 lessons on 3 Nov → 3 chips + "+2 more" → popover with 5 rows; chip → `#/r/<url>`; P uses the list (59) |
 | 59 | Phone: compact month with dots, list by day, tap a day scrolls | n/a | ✓ | 2, 3 and 5 Nov tapped: the day's heading lands under the header (room added below the last day) |
@@ -126,6 +127,7 @@ status menu as the desktop. Lessons come from the tutor skill and are listed at 
 34. Review sync (`review-sync.js`): the server puts it and the stored review state into the head of every page it serves, so the page itself pulls, pushes while reading and on leaving; the app no longer runs its own copy (`src/lib/sync.ts` removed). **W+M**
 
 ## Board, reading and look (redesign 2026-11-06)
+56. Refresh the pages when the window gets focus / becomes visible. **W+M**
 57. Month (the list's switch) shows the pages as a calendar board by the date in their name: header = month, ‹ ›, Today; Mon-first 7-column grid; ← → change the month; opens on the newest page's month; the month is kept per list (`#/`, `#/p/<id>`, `#/unlinked`, an area) while a page is open. **new**
 58. A day shows its pages as one-line chips: the project's colour as a small dot (ring = open, ring with a centre = sent, filled = done, grey = archived) + the title; click opens the page's reader; hover shows the facts (10); more than 3 → "+N more" popover with the whole day; today has its day number filled in the primary colour. **new**
 59. Phone (< 900 px): the month compact (day numbers with coloured dots) and that month's pages listed by day under it; tapping a day scrolls the list to that day. **new**
