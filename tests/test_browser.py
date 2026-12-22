@@ -3360,7 +3360,10 @@ class PageSections(Browser):
         for text in ("Delta", "Epsilon", "Zeta"):
             ob.fill(text)
             ob.press("Enter")
-        remove = lambda text: tools.get_by_role("button", name=f"Remove {text}")  # noqa: E731
+
+        def remove(text: str):
+            return tools.get_by_role("button", name=f"Remove {text}")
+
         remove("Delta").focus()
         self.assertTrue(self.when()["question.down"])
         self.keys("j")
