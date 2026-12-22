@@ -478,10 +478,22 @@ test('reset: a page, an Open page and a Download still on their way do not bring
   await auto
   await down
   await w.tick(0)
-  assert.deepEqual(await w.keys(SW.CACHES.pages), [])
-  assert.deepEqual(await w.keys(SW.CACHES.meta), [])
+  assert.deepEqual(w.names(), []) // w.keys would open the cache and so create it
   await w.open(url('next'))
   assert.deepEqual(await w.keys(SW.CACHES.pages), [url('next')])
+})
+
+test('reset: a late 404 to a page asked before it leaves the copy saved after it', async () => {
+  let release
+  const w = await savedPage({ [PAGE]: { body: 'gone', status: 404, wait: new Promise((r) => { release = r }) } })
+  w.navigate(SCOPE + PAGE)
+  await w.tick(0)
+  await w.ask({ type: 'tidemark:reset' })
+  w.files[PAGE] = 'back'
+  await w.open(SCOPE + PAGE)
+  release()
+  await w.tick(0)
+  assert.equal(await w.text(SW.CACHES.pages, SCOPE + PAGE), 'back')
 })
 
 test('reset: the caches are deleted once the write going on has ended, or after 3 s when it never does', async () => {
