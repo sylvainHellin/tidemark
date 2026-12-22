@@ -1354,6 +1354,24 @@ class FullStorage(Browser):
         self.assertTrue(self.notice().is_visible())
 
 
+class PageStorage(Browser):
+    def test_the_oldest_page_loses_its_folds_with_its_baseline(self):
+        """40 pages keep their baseline and their folds; opening one more drops both of the page opened longest ago."""
+        self.page.add_init_script("""if (!localStorage.getItem('bn-read-lru')) {
+            const lru = {};
+            for (let i = 1; i <= 40; i++) {
+                lru['page-' + i] = i;
+                localStorage.setItem('bn-read:page-' + i, '{}');
+                localStorage.setItem('bn-fold:page-' + i, '{"ids": ["x"]}');
+            }
+            localStorage.setItem('bn-read-lru', JSON.stringify(lru)); }""")
+        self.open(self.write(sections(""), "one-more"))
+        kept = self.page.evaluate("Object.keys(localStorage)")
+        for kind in ("bn-read:", "bn-fold:"):
+            self.assertNotIn(kind + "page-1", kept)
+            self.assertIn(kind + "page-2", kept)
+
+
 class ItemState(Browser):
     """An element with data-item-id gets Read (folds it to its title line) and Archive (hides it, with Undo); the state
     is kept under the item id, so it survives a revision of the page."""
