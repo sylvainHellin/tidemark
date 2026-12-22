@@ -5834,6 +5834,8 @@ class AppOffline(InApp):
         def item():
             self.page.set_viewport_size({"width": 390, "height": 800})
             self.page.get_by_role("button", name="All pages").click(timeout=3000)
+            # the menu slides in, slowly on a loaded machine, and a click waits only 3 s for it to stand still
+            self.page.get_by_role("menu").evaluate("m => Promise.all(m.getAnimations().map(a => a.finished)).then(() => null)")
             return self.page.get_by_role("menuitem", name="Reset offline data")
 
         self.reset_while_the_server_is_stalled(item)
