@@ -456,31 +456,20 @@ const onMac = /^Mac/.test(navigator.platform) && !navigator.maxTouchPoints
 /* Safari, and every browser on an iPhone or iPad */
 const inWebKit = navigator.vendor.startsWith('Apple')
 
-/* A box the page places on the window itself, not in one of its own boxes: position fixed, or absolute with no
-   positioned box around it (offsetParent then names the body, positioned or not), as report.css places the skip link. */
-const hasBoxOnWindow = (w: Window) => {
-  const { body } = w.document
-  const position = (el: Element) => w.getComputedStyle(el).position
-  const bodyIsStatic = position(body) === 'static'
-  return [...body.querySelectorAll<HTMLElement>('*')].some((el) =>
-    /^(absolute|fixed)$/.test(position(el)) && el.getClientRects().length > 0 &&
-    (el.offsetParent === null || (el.offsetParent === body && bodyIsStatic)))
-}
-
 /** The scroll such a key does in the page's window, which a key event made by script does not: what the browser itself
     scrolls. A page is in Chrome seven eighths of the window less its scroll-padding (the page's sticky bar), in WebKit
-    four fifths of that, or of the whole window when the page has a box placed on the window (WebKit then drops the
-    scroll-padding), and on macOS, in both, all of that height but 40 px where that is more. A line is 40 px,
+    four fifths of the whole window (it drops the scroll-padding for a page with a box placed on the window, such as the
+    skip link report.js adds), and on macOS, in both, all of that height but 40 px where that is more. A line is 40 px,
     in WebKit on Linux the window's size less its scroll-padding to the power of two thirds. The page's scroll-behavior
     decides whether it glides. */
 function scrollAsKey(w: Window, e: KeyboardEvent) {
   const s = w.document.scrollingElement || w.document.documentElement
   const cs = w.getComputedStyle(s)
   const clear = s.clientHeight - (parseFloat(cs.scrollPaddingTop) || 0) - (parseFloat(cs.scrollPaddingBottom) || 0)
-  const k = e.key
-  const height = inWebKit && /^(Page(Up|Down)| )$/.test(k) && hasBoxOnWindow(w) ? s.clientHeight : clear
+  const height = inWebKit ? s.clientHeight : clear
   const page = Math.max(height * (inWebKit ? 0.8 : 0.875), onMac ? height - 40 : 0, 1)
   const line = (size: number) => (inWebKit && navigator.platform.startsWith('Linux') ? Math.floor(Math.max(size, 1) ** (2 / 3)) : 40)
+  const k = e.key
   if (k === 'Home' || k === 'End') return w.scrollTo({ top: k === 'Home' ? 0 : s.scrollHeight, behavior: 'auto' })
   const down = line(clear)
   const across = line(s.clientWidth)
