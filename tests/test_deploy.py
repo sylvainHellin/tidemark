@@ -11,6 +11,7 @@ On macOS, which has no flock and BSD versions of realpath and cp, small programs
 
 from __future__ import annotations
 
+import fcntl
 import http.server
 import json
 import os
@@ -472,6 +473,23 @@ class Deploy(unittest.TestCase):
         ran = self.deploy()
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         self.assertEqual(self.happened()[2:5], ["stop", "migrate", "start v3 v3"])
+
+    def test_a_signal_during_the_steps_leaves_everything_to_the_operator(self):
+        self.release("v2", step="os.kill(os.getppid(), signal.SIGTERM)")
+        ran = self.deploy()
+        self.assert_waits_for_the_operator(ran, "running the migrate steps")
+        self.assertEqual((ran.returncode, self.happened()[-1]), (143, "stop"))
+
+    def test_a_second_deploy_at_the_same_time_does_nothing(self):
+        self.release("v2")
+        self.state.mkdir()
+        with (self.state / "deploy.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            ran = self.deploy()
+            self.assertEqual((ran.returncode, ran.stderr), (1, "deploy: another deploy is running\n"))
+            self.assertEqual((self.happened(), self.snapshot()), ([], self.before))
+        ran = self.deploy()
+        self.assertEqual((ran.returncode, self.version()), (0, "v2"), ran.stdout + ran.stderr)
 
     def test_a_folder_syncthing_does_not_resume_fails_the_deploy(self):
         self.release("v2", step="pass")
