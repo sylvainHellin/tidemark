@@ -554,6 +554,21 @@ test('lists shown while the server was away are loaded again once it answers a l
   assert.equal(listsPosted(w), 1)
 })
 
+test('a list whose late answer is a gateway error or breaks off is loaded again once the server answers a later request', async () => {
+  for (const late of [{ status: 504 }, { cut: true }]) {
+    let release
+    const w = await savedList({ 'api/items': { body: '', wait: new Promise((r) => { release = r }), ...late }, [PAGE]: 'page' })
+    const got = askList(w)
+    await w.tick(3000)
+    assert.equal(got.text, 'open')
+    release()
+    await w.tick(0)
+    assert.equal(listsPosted(w), 0)
+    await w.open(SCOPE + PAGE)
+    assert.equal(listsPosted(w), 1, JSON.stringify(late))
+  }
+})
+
 test('one list that keeps failing beside one that answers is not asked in a loop', async () => {
   const w = await savedList({ 'api/items': { body: '', down: true }, 'api/projects': 'projects' })
   askList(w)

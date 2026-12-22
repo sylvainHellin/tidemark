@@ -408,11 +408,12 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         if (!hit) return fetchNet(req).then(function (res) { e.waitUntil(save(s, res)); return res })
         var asked = ask(s, hit, req.redirect), shown = null // shown: a copy of the saved list the app was given
         var answer = asked.then(function (res) {
-          if (shown) owed.delete(s.key)
+          if (res.status === 304 && shown) owed.delete(s.key)
           if (res.status === 304 || res.status >= 500) return hit
           if ((res.status === 404 || res.status === 410) && s.notify && !s.shell) e.waitUntil(forget(s))
           if (!cacheable(res)) return res
           return res.clone().blob().then(function () { // a connection lost halfway rejects: the saved copy answers
+            if (shown) owed.delete(s.key)
             var newer = shown && differ(shown, res.clone())
             e.waitUntil(save(s, res).then(function (ok) { return ok && newer }).then(function (yes) {
               if (yes) return post({ type: 'tidemark:lists' })
