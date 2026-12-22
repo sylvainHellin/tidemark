@@ -2266,7 +2266,7 @@
       if (groups.length) go(cur, true); else render();
     }
     function applyFilter() {
-      var items = main.querySelectorAll('tbody > tr, section.entry, [data-filter-item], .question');
+      var items = main.querySelectorAll('tbody > tr, section.entry, .question');
       [].forEach.call(items, function (it) {
         it.classList.toggle('bn-out', !!lastQ && !it.querySelector('mark.bn-hit'));
       });
@@ -4891,19 +4891,15 @@
                               { capture: true, passive: false });
 
     /* The recommended option: its first "(recommended)", the change view's deleted words aside, goes into a marker in
-       the accent colour (the text stays as written, so the revision hash does not change); data-recommended on an
-       option without it adds the marker. */
+       the accent colour (the text stays as written, so the revision hash does not change). */
     function markRecommended(li) {
       var walk = document.createTreeWalker(li, NodeFilter.SHOW_TEXT), t, m;
       while ((t = walk.nextNode()) && (t.parentNode.closest('.bn-del') || !(m = /\(recommended\)/i.exec(t.nodeValue)))) {}
-      if (t) {
-        var tag = el('span', 'q-rec-tag'), rest = t.splitText(m.index);
-        rest.splitText(m[0].length);
-        rest.parentNode.insertBefore(tag, rest);
-        tag.appendChild(rest);
-      } else if (li.hasAttribute('data-recommended') && li.getAttribute('data-recommended') !== 'false') {
-        li.appendChild(ui(el('span', 'q-rec-tag', ' (recommended)')));
-      } else return;
+      if (!t) return;
+      var tag = el('span', 'q-rec-tag'), rest = t.splitText(m.index);
+      rest.splitText(m[0].length);
+      rest.parentNode.insertBefore(tag, rest);
+      tag.appendChild(rest);
       li.classList.add('q-rec');
     }
 

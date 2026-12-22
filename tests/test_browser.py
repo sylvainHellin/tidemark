@@ -384,7 +384,7 @@ class QuestionCards(Browser):
     SINGLE = ("<div class='question' data-id='queue' data-type='single'><p class='q-text'>Which queue?</p>"
               "<ul><li data-value='postgres'>Postgres queue table (recommended)</li><li>RQ with Redis</li></ul></div>")
     MULTI = ("<div class='question' data-id='tools' data-type='multi'><p class='q-text'>Which tools?</p>"
-             "<ul><li>Alpha</li><li data-recommended>Beta</li><li>Gamma</li></ul></div>")
+             "<ul><li>Alpha</li><li data-value='Beta'>Beta (recommended)</li><li>Gamma</li></ul></div>")
     CLOSED = ("<div class='question' data-id='yesno' data-type='single' data-other='false'><p class='q-text'>Ship it?</p>"
               "<ul><li>Yes</li><li>No</li></ul></div>")
 
@@ -1091,17 +1091,17 @@ class QuestionCards(Browser):
         self.card("tools").get_by_label("Beta").check()
         self.assertIn("- Beta (recommended)", self.export(), "the export says the reader took the recommended option")
 
-        p = self.write(sections(self.MULTI.replace("<li data-recommended>Beta</li>", "<li data-recommended>Beta (recommended)</li>")),
-                       "q-rec-dropped", "dropped.html")
+        p = self.write(sections(self.MULTI), "q-rec-dropped", "dropped.html")
         self.open(p)
-        p.write_text(page_html(sections(self.MULTI), "q-rec-dropped"))  # the revision drops the words, data-recommended stays
+        p.write_text(page_html(sections(self.MULTI.replace("Beta (recommended)", "Beta")), "q-rec-dropped"))
         self.open(p)
         beta = self.card("tools").locator("li.q-opt").nth(1)
         self.assertEqual(beta.locator(".bn-del").count(), 1, "the change view shows the deleted marker")
-        self.assertEqual(beta.locator(".q-rec-tag:visible").count(), 1, "data-recommended still marks the option")
-        self.assertEqual(beta.locator(".q-opt-btn").get_attribute("title"), "Comment on Beta (recommended)")
+        self.assertEqual(beta.locator(".q-rec-tag").count(), 0, "a deleted marker marks nothing")
+        self.assertEqual(beta.locator(".q-opt-btn").get_attribute("title"), "Comment on Beta")
         beta.locator("input").check()
-        self.assertIn("- Beta (recommended) [Beta]", self.export())
+        self.assertIn("- Beta", self.export())
+        self.assertNotIn("(recommended)", self.export())
 
     def test_details_under_the_question_read_as_quiet_body_text(self):
         """div.q-detail under the bold question: regular weight, the body font, the muted colour, smaller than the

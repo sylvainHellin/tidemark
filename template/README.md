@@ -123,7 +123,7 @@ The options are the card's own `ul` or `ol`; a list inside `q-detail` stays a li
 `data-type` is `single` (radio buttons), `multi` (checkboxes) or `text` (a free-text box, no list).
 `data-id` is the stable key the export reports, and `data-value` on an option is optional: without it the option's text is its key, a line break (`<br>`) counted as a space and words the change view shows deleted left out, as in its label.
 
-The recommended option says "(recommended)" in its text, usually at the end, or carries `data-recommended` on its `li`; either way `report.js` shows "(recommended)" in the accent colour, so it stands out at a glance; the row itself looks like the others.
+The recommended option says "(recommended)" in its text, usually at the end; `report.js` shows "(recommended)" in the accent colour, so it stands out at a glance; the row itself looks like the others.
 The text stays as written, and the export repeats "(recommended)" with the chosen option.
 
 A choice question also ends its list with Other, the reader's own option, typed into that row itself (typing chooses it); the radio or checkbox sits in the middle of every row, and the export reports what the reader wrote as `Other: <text>`, beside the ticked options of a `multi` card.
@@ -388,7 +388,7 @@ Space `m` opens the group Mark: `m r` marks a revised page as read, and in the a
   `?theme=dark` or `?theme=light` in the URL forces a mode without storing it, which is how the screenshots are taken.
 - `/` focuses the search; Enter and Shift+Enter step through the matches, and Esc clears them.
   Matching ignores case and accents and spans inline formatting.
-  The outline shows a match count per section, and the funnel button hides table rows, question cards, `section.entry` blocks and `[data-filter-item]` elements without a match.
+  The outline shows a match count per section, and the funnel button hides table rows, question cards and `section.entry` blocks without a match.
 - The outline highlights the current section while scrolling; below 1100 px it collapses into the list button in the top bar.
 - Every h2 and h3 in the outline collapses: a chevron in the left gutter, shown on hover, hides everything up to the next heading of the same or a higher level.
   Alt+click on a chevron collapses or expands every section at that level, and a collapsed section keeps its chevron visible and gets a ▸ in the outline.
