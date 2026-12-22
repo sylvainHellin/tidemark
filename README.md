@@ -134,7 +134,7 @@ The id must be sent as written: letters, digits and `. _ ~ -`, with no `%` escap
 On a server, run `tidemark serve` as a service (a systemd user unit or a launchd agent), not in a terminal.
 
 ```bash
-cd apps/ui && pnpm install && pnpm build && cd ../..
+scripts/build-ui.sh               # apps/ui/dist, with the versions in the lockfile
 tidemark serve                    # http://127.0.0.1:8320, or the config's host and port
 ```
 
