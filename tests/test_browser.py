@@ -5454,7 +5454,8 @@ class AppLiveUpdate(InApp):
 
 class AppOffline(InApp):
     """What the app's offline worker opens for a page it saved: the server's version, asked for each time, and the saved
-    copy when the server does not answer within 3 s or cannot be reached."""
+    copy when the server does not answer within 3 s or cannot be reached. In a browser tab it saves only what is
+    opened."""
 
     DOC_ID = "app-offline"
     PLAIN = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Plain</title></head><body><main><h1>Plain</h1><p>Plain text.</p></main></body></html>'
@@ -5540,6 +5541,19 @@ class AppOffline(InApp):
         self.page = self.ctx.new_page()
         self.page.goto(self.base + "/#/r/documents%2Fplain.html")
         self.page.frame_locator("iframe").locator("main p", has_text="Plain text.").wait_for(timeout=10000)
+
+    def test_a_browser_tab_saves_only_the_pages_opened_and_the_installed_app_all_open_ones(self):
+        page_url = f"{self.base}/documents/page.html"
+        self.save_plain()
+        self.page.wait_for_timeout(2000)
+        self.assertFalse(self.page.evaluate("async (u) => !!(await caches.match(u))", page_url))
+        self.assertEqual(self.page.get_by_text("Save Open pages offline").count(), 0)
+        self.ctx.add_init_script("""const mm = window.matchMedia.bind(window)
+            window.matchMedia = (q) => q === '(display-mode: standalone)' ? { matches: true } : mm(q)""")
+        self.page.goto(self.base + "/#/")
+        self.page.reload()
+        self.wait_cached(self.page, page_url)
+        expect(self.page.get_by_text("Save Open pages offline")).to_be_visible()
 
     def test_a_compare_view_of_a_saved_page_is_the_servers_never_the_saved_page(self):
         f = self.dir / "docs" / "page.html"

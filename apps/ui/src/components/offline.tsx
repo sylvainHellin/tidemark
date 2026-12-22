@@ -1,10 +1,10 @@
 /* The offline badge (bottom of the screen while the app has no connection, or while the Open pages are being saved),
-   the mark on a list row whose page this device can show offline, and the switch for saving every Open page
-   (src/lib/offline.ts). */
+   the mark on a list row whose page this device can show offline, and the switch for saving every Open page,
+   only in the installed app (src/lib/offline.ts). */
 import { CloudCheckIcon, CloudDownloadIcon, WifiOffIcon } from 'lucide-react'
 import { rootUrl } from '@/lib/api'
 import { useCommands } from '@/lib/commands'
-import { setAutoSave, useAutoSave, useOffline, useSavedPages, useSaving } from '@/lib/offline'
+import { installed, setAutoSave, useAutoSave, useOffline, useSavedPages, useSaving } from '@/lib/offline'
 import { useStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
@@ -47,7 +47,8 @@ function toggleAuto(on: boolean) {
 /** Desktop sidebar: the switch as a row. */
 export function AutoSaveRow({ className }: { className?: string }) {
   const on = useAutoSave()
-  useCommands(() => [{ id: 'app.autosave', name: on ? 'Stop saving Open pages offline' : AUTO_LABEL, run: () => toggleAuto(!on) }], 2)
+  useCommands(() => (installed ? [{ id: 'app.autosave', name: on ? 'Stop saving Open pages offline' : AUTO_LABEL, run: () => toggleAuto(!on) }] : []), 2)
+  if (!installed) return null
   return (
     <label title={AUTO_HINT} className={cn('flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-[12.5px] text-muted-foreground hover:text-foreground', className)}>
       <span className="flex-1">{AUTO_LABEL}</span>
@@ -59,6 +60,7 @@ export function AutoSaveRow({ className }: { className?: string }) {
 /** Phone header menu: the switch as a menu row. */
 export function AutoSaveMenuItem() {
   const on = useAutoSave()
+  if (!installed) return null
   return (
     <DropdownMenuItem
       onSelect={(e) => {

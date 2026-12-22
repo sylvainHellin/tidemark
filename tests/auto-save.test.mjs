@@ -2,7 +2,7 @@
 //     node --test tests/*.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AUTO_KEY, autoSaver, notSavedCount, readAutoSetting, writeAutoSetting } from '../apps/ui/src/lib/auto-save.ts'
+import { AUTO_KEY, autoSaver, isInstalled, notSavedCount, readAutoSetting, writeAutoSetting } from '../apps/ui/src/lib/auto-save.ts'
 
 const items = [
   { url: '/documents/a/old.html', status: 'open', changed: 10 },
@@ -126,4 +126,12 @@ test('the setting: on unless the reader turned it off, kept in localStorage', ()
   const broken = { getItem: () => { throw new Error('private mode') }, setItem: () => { throw new Error('private mode') } }
   assert.equal(readAutoSetting(broken), true)
   writeAutoSetting(broken, false)
+})
+
+test('installed: the app opened from the home screen or the dock, not a browser tab', () => {
+  const win = (mode, standalone) => ({ matchMedia: (q) => ({ matches: q === `(display-mode: ${mode})` }), navigator: { standalone } })
+  assert.equal(isInstalled(win('standalone')), true)
+  assert.equal(isInstalled(win('browser')), false)
+  assert.equal(isInstalled(win('browser', true)), true) // iOS's own flag for a Home Screen app
+  assert.equal(isInstalled(win('browser', false)), false) // Safari on iOS
 })

@@ -1,11 +1,11 @@
 /* Offline reading: registers the service worker (public/sw.js, served at the app root), tracks whether the app is
    offline (navigator.onLine, or the worker saying a request failed or got no answer in time), keeps the set of pages
-   saved on this device, downloads pages for offline reading (prefetchPages), has the worker save every Open page
-   unless the reader turned that off (autoSave, auto-save.ts). */
+   saved on this device, downloads pages for offline reading (prefetchPages), has the worker save every Open page in
+   the installed app unless the reader turned that off (autoSave, auto-save.ts). */
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { APP_ROOT, rootUrl } from './api'
-import { AUTO_BUDGET, autoSaver, notSavedCount, readAutoSetting, writeAutoSetting, type AutoReason, type AutoResult } from './auto-save'
+import { AUTO_BUDGET, autoSaver, isInstalled, notSavedCount, readAutoSetting, writeAutoSetting, type AutoReason, type AutoResult } from './auto-save'
 import { askWorker, type Msg } from './worker-ask'
 
 export interface PrefetchResult {
@@ -70,8 +70,11 @@ export async function prefetchPages(urls: string[], { budget = 50e6 }: { budget?
   return r
 }
 
+/** Whether Open pages are saved here at all: only in the installed app. */
+export const installed = typeof window !== 'undefined' && isInstalled(window)
+
 const runAuto = autoSaver({
-  enabled: () => autoOn,
+  enabled: () => installed && autoOn,
   online: () => supported() && !isOffline(),
   now: () => Date.now(),
   toUrl: (u) => rootUrl(u.replace(/^\//, '')),
@@ -87,7 +90,7 @@ let shownNotSaved = 0
 
 /** Have the worker save every Open page of `items` (the list just loaded from the server), evict the ones it saved that
     are no longer open or no longer fit the budget, and say once how many Open pages this device cannot show offline
-    (a page opened or saved with Download stays). Nothing when the switch is off. */
+    (a page opened or saved with Download stays). Nothing in a browser tab or when the switch is off. */
 export async function autoSave(items: { url: string; status: string; changed: number }[], reason: AutoReason): Promise<void> {
   let r: AutoResult | null
   try {

@@ -1,6 +1,8 @@
 /* Every Open page downloaded for the train: when the app asks its offline worker to save the pages whose status is
    open (public/sw.js, tidemark:auto), and the switch that turns it off. iOS cannot tell Wi-Fi from cellular, so the
    reader turns it off on a cellular-heavy day instead (.agents/research/2026-11-21-pwa-offline.md, section 2).
+   Only in the installed app (isInstalled): a browser tab keeps its own storage, so on a phone each link opened in
+   Safari would download all of them a second time.
    No imports, so tests/auto-save.test.mjs runs it under node; offline.ts wires it to the worker. */
 
 export const AUTO_KEY = 'ap-auto-offline'
@@ -8,6 +10,11 @@ export const AUTO_KEY = 'ap-auto-offline'
 export const AUTO_EVERY = 30 * 60_000
 /** The pages and files of the Open list the worker keeps at most. */
 export const AUTO_BUDGET = 150e6
+
+/** Whether this is the installed app (Home Screen, dock) and not a browser tab. */
+export function isInstalled(w: { matchMedia(q: string): { matches: boolean }; navigator: object }): boolean {
+  return w.matchMedia('(display-mode: standalone)').matches || (w.navigator as { standalone?: boolean }).standalone === true
+}
 
 export interface AutoResult {
   pages: number
