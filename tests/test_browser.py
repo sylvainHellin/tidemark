@@ -5527,15 +5527,37 @@ class AppOffline(InApp):
         self.assertGreater(took, 2.5, "the server was not asked first")
         self.assertLess(took, 3.5)
 
-    def test_a_stalled_server_gives_the_saved_page_in_the_app_after_3_s_for_each_file_in_turn(self):
+    def test_a_page_the_server_sends_after_the_worker_took_over_is_saved_on_the_first_visit(self):
+        asked, go = threading.Event(), threading.Event()
+        self.addCleanup(go.set)
+        get = app.Handler.do_GET
+
+        def held(handler):  # the page is asked for before the worker is there, and sent once it controls the app
+            if handler.path == "/sw.js":
+                asked.wait(10)
+            if handler.path == "/documents/plain.html" and not asked.is_set():
+                asked.set()
+                go.wait(10)
+            get(handler)
+
+        with mock.patch.object(app.Handler, "do_GET", held):
+            self.page.goto(self.base + "/#/r/documents%2Fplain.html", wait_until="commit")
+            self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
+            self.wait_cached(self.page, self.base + "/api/items")  # what the app loaded is saved by now
+            go.set()
+            self.wait_cached(self.page, self.base + "/documents/plain.html")
+
+    def test_a_stalled_server_gives_the_saved_page_in_the_app_after_3_s_for_the_app_and_3_s_for_the_page(self):
         self.save_plain()
+        for path in ("/", "/api/theme.css"):
+            self.wait_cached(self.page, self.base + path)
         self.page.close()
         self.page = self.ctx.new_page()
         self.stall()
         start = time.monotonic()
         self.page.goto(self.base + "/#/r/documents%2Fplain.html", wait_until="commit")
         self.page.frame_locator("iframe").locator("main p", has_text="Plain text.").wait_for(timeout=20000)
-        self.assertLess(time.monotonic() - start, 10.5, "more than the shell, its theme and the page waited, 3 s each")
+        self.assertLess(time.monotonic() - start, 7.5, "more than the app and the page waited, 3 s each")
 
     def test_a_page_opened_from_the_saved_copy_updates_in_place_once_the_server_answers(self):
         self.addCleanup(live.close_all)
@@ -5550,19 +5572,70 @@ class AppOffline(InApp):
         self.assertTrue(self.page.evaluate("() => window.same && document.querySelector('iframe').contentWindow.same"),
                         "the app or the page was loaded again")
 
-    def test_a_status_just_set_comes_back_once_the_slow_server_has_answered(self):
+    def open_status(self) -> None:
+        """Open the page in the app, its list saved, and note every status its button shows from then on."""
         self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
         self.wait_cached(self.page, self.base + "/api/items")
-        status = self.frame.locator(".bn-app-status")
+        self.status = self.frame.locator(".bn-app-status")
+
+    def mark_done(self) -> None:
         with self.page.expect_response(lambda r: r.request.method == "PATCH" and "/api/items/" in r.url):
-            status.click()
+            self.status.click()
             self.frame.get_by_role("menuitem", name="Done").click()
-        expect(status).to_have_attribute("aria-label", "Status: Done")
+        expect(self.status).to_have_attribute("aria-label", "Status: Done")
+        self.page.evaluate("""() => {
+          window.seen = []
+          setInterval(() => {
+            const b = document.querySelector('iframe').contentDocument.querySelector('.bn-app-status')
+            const label = b && b.getAttribute('aria-label')
+            if (!seen.includes(label)) seen.push(label)
+          }, 20)
+        }""")
+
+    def test_a_status_just_set_stays_while_the_slow_server_is_asked_for_the_list(self):
+        self.open_status()
+        self.mark_done()
         go = self.stall("/api/items")
         self.page.evaluate("window.dispatchEvent(new Event('online'))")  # the app loads its lists again
-        expect(status).to_have_attribute("aria-label", "Status: Open", timeout=5000)  # after 3 s the list saved before
+        self.page.wait_for_timeout(4000)  # past the 3 s after which a saved list would be shown
         go.set()
-        expect(status).to_have_attribute("aria-label", "Status: Done", timeout=5000)
+        self.page.wait_for_timeout(1000)
+        self.assertEqual(self.page.evaluate("seen"), ["Status: Done"])
+
+    def test_a_status_set_while_a_list_is_on_its_way_stays_when_the_list_comes(self):
+        self.open_status()
+        got = threading.Event()
+        items = app.Handler._json
+
+        def late(handler, obj, *a):  # the list as it was before the change, sent after it
+            if handler.command == "GET" and handler.path == "/api/items" and not got.is_set():
+                got.set()
+                threading.Event().wait(2)
+            items(handler, obj, *a)
+
+        with mock.patch.object(app.Handler, "_json", late):
+            self.page.evaluate("window.dispatchEvent(new Event('online'))")
+            self.assertTrue(got.wait(5))
+            self.mark_done()
+            self.page.wait_for_timeout(4000)
+        self.assertEqual(self.page.evaluate("seen"), ["Status: Done"])
+
+    def test_a_list_that_always_takes_more_than_3_s_is_not_asked_for_again_and_again(self):
+        self.open_status()
+        self.page.wait_for_timeout(500)
+        asked = []
+        get = app.Handler.do_GET
+
+        def slow(handler):
+            if handler.path == "/api/items":
+                asked.append(time.monotonic())
+                threading.Event().wait(3.4)
+            get(handler)
+
+        with mock.patch.object(app.Handler, "do_GET", slow):
+            self.page.evaluate("window.dispatchEvent(new Event('online'))")
+            self.page.wait_for_timeout(8000)
+        self.assertEqual(len(asked), 1)
 
     def test_with_the_network_cut_the_saved_page_opens(self):
         self.save_plain()
@@ -5614,6 +5687,35 @@ class AppOffline(InApp):
         self.assertFalse(self.page.evaluate("async (u) => !!(await caches.match(u))", plain), "the late answer was saved")
         self.page.goto(self.base + "/#/r/documents%2Fplain.html")
         self.wait_cached(self.page, plain)
+
+    def test_reset_that_the_worker_does_not_acknowledge_is_not_reported_as_done(self):
+        worker = (UI_DIST / "sw.js").read_text()
+        self.assertIn("'tidemark:reset'", worker)
+        old = worker.replace("d.type === 'tidemark:reset'", "d.type === 'tidemark:not-known-yet'").encode()
+        get = app.Handler.do_GET
+
+        def older(handler):  # the worker of a version before Reset offline data, which does not know the message
+            if handler.path != "/sw.js":
+                return get(handler)
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/javascript")
+            handler.send_header("Content-Length", str(len(old)))
+            handler.end_headers()
+            handler.wfile.write(old)
+
+        with mock.patch.object(app.Handler, "do_GET", older):
+            self.save_plain()
+            self.page.goto(self.base + "/#/")
+            self.page.evaluate("() => { window.before = true }")
+            self.page.on("dialog", lambda d: d.accept())
+            for _ in range(2):  # a second try, with the registration gone and the old worker still there, says the same
+                self.page.get_by_role("button", name="Reset offline data").click()
+                note = self.page.get_by_text("Close every other Tidemark tab and the app, then open it again")
+                expect(note).to_be_visible(timeout=8000)
+                self.assertTrue(self.page.evaluate("() => window.before"), "the app loaded again as if the reset were done")
+                self.assertEqual(self.page.evaluate("() => caches.keys()"), [])
+                self.assertEqual(self.page.evaluate("async () => (await navigator.serviceWorker.getRegistrations()).length"), 0)
+                self.page.evaluate("async () => { await caches.open('tidemark-left-over') }")
 
     def test_a_compare_view_of_a_saved_page_is_the_servers_never_the_saved_page(self):
         f = self.dir / "docs" / "page.html"

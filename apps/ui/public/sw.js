@@ -444,6 +444,23 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       })
     }
 
+    /* A change to a page that the server took (its status, tags, title, sent) makes the saved lists old: they are deleted
+       before the app hears that it worked, so none can be shown after it, and an older answer still on its way is not
+       saved. New ones are saved once a second has passed without a change. */
+    var changes = 0
+    function change(e, s) {
+      return fetch(e.request).then(function (res) {
+        if (res.status >= 300) return res
+        var lists = LISTS.map(function (rel) { return plan({ url: new URL(rel, scope).href, method: 'GET' }) })
+        lists.forEach(function (l) { l.life = s.life })
+        var mine = ++changes
+        e.waitUntil(new Promise(function (r) { setTimeout(r, 1000) }).then(function () {
+          if (mine === changes && s.life === life) return warm(lists.map(function (l) { return l.key }))
+        }))
+        return Promise.all(lists.map(forget)).then(function () { return res })
+      })
+    }
+
     /* A page the reader opened is the reader's: auto no longer evicts it (auto's own requests do not pass here). */
     function handle(e, s) {
       var res = serve(e, s)
@@ -836,8 +853,9 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     })
     self.addEventListener('fetch', function (e) {
       var s = strategyOf(e.request)
-      if (closed || s.kind === 'network') return
-      e.respondWith(handle(e, s))
+      if (closed) return
+      if (s.kind === 'change') e.respondWith(change(e, s))
+      else if (s.kind !== 'network') e.respondWith(handle(e, s))
     })
     self.addEventListener('message', function (e) {
       var d = e.data || {}, port = e.ports && e.ports[0]

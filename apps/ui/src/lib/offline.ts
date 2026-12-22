@@ -140,7 +140,10 @@ function loadedUrls(): string[] {
     }
   }
   add(window)
-  document.querySelectorAll('iframe').forEach((f) => f.contentWindow && add(f.contentWindow))
+  document.querySelectorAll('iframe').forEach((f) => {
+    if (f.src) out.add(f.src.split('#')[0]) // the page may still be on its way, its frame's location about:blank
+    if (f.contentWindow) add(f.contentWindow)
+  })
   return [...out]
 }
 
