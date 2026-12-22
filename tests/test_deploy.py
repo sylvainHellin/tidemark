@@ -368,6 +368,34 @@ class Deploy(unittest.TestCase):
                     self.assertEqual((replaced / file).read_text(), edit)
                 seen.add(replaced)
 
+    def test_a_restore_script_that_was_cut_off_refuses(self):
+        self.release("v2", step=FAILS)
+        backup = self.assert_waits_for_the_operator(self.deploy(), "running the migrate steps")
+        script, left = backup / "restore.sh", self.snapshot()
+        whole = script.read_text()
+        first, *lines = whole.splitlines(keepends=True)
+        ends = [*range(1, len(first)), *(len(first) + sum(map(len, lines[:n])) for n in range(len(lines)))]
+        self.events.write_text("")
+        for end in ends:
+            script.write_text(whole[:end])
+            ran = subprocess.run(["bash", script], env=self.env, capture_output=True, text=True)
+            self.assertNotEqual(ran.returncode, 0, whole[:end])
+        self.assertIn("cut off", ran.stderr)
+        self.assertEqual((self.happened(), self.snapshot(), [*backup.glob("replaced.*")]), ([], left, []))
+
+    def test_a_deploy_killed_as_its_steps_start_leaves_a_whole_restore_script(self):
+        self.release("v2", step=KILLS)
+        cat = self.home / "bin" / "cat"  # kills a deploy that still writes once the steps have started
+        cat.write_text('#!/bin/bash\nif compgen -G "$TIDEMARK_STATE/backups/*/steps-started" >/dev/null; then kill -9 $PPID; fi\n'
+                       'exec /bin/cat "$@"\n')
+        cat.chmod(0o755)
+        self.assertEqual(self.deploy().returncode, -signal.SIGKILL)
+        cat.unlink()
+        [backup] = (self.state / "backups").iterdir()
+        self.sh("bash", backup / "restore.sh")
+        self.assertEqual((self.snapshot(), self.service.read_text()),
+                         (self.before | {"docs/new/created.html": "created"}, "active"))
+
     def test_a_migrated_version_that_does_not_answer_is_stopped_and_nothing_is_put_back(self):
         self.release("v2", step="pass")
         self.mute = {"v2"}
@@ -388,10 +416,10 @@ class Deploy(unittest.TestCase):
         ran = self.deploy()
         backup = self.assert_waits_for_the_operator(ran, "backing up the data")
         self.assertIn("disk gone", ran.stderr)
-        self.assertNotIn("put_back _data", ran.stderr)
         self.assertNotIn("migrate", self.happened())
+        (self.data / "items.json").write_text("after the failure")
         self.sh("bash", backup / "restore.sh")
-        self.assertEqual(self.snapshot(), self.before)
+        self.assertEqual(self.snapshot(), self.before | {"lessons/_data/items.json": "after the failure"})
         self.assertEqual((self.service.read_text(), self.paused()), ("active", []))
 
     def test_a_code_deploy_that_does_not_answer_puts_the_old_version_back(self):
