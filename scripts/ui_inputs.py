@@ -17,25 +17,27 @@ from pathlib import Path
 UI_DIR = Path(__file__).resolve().parent.parent / "apps" / "ui"
 
 
-def ignore_files_above(ui: Path) -> list[Path]:
-    """The ignore files Tailwind's scanner obeys above `ui`: .ignore in every folder, .gitignore up to the top of the
-    repository, and the repository's info/exclude."""
-    files, in_repo = [], True
+def ignore_files_above(ui: Path) -> dict[str, Path]:
+    """The ignore files Tailwind's scanner obeys above `ui`, by the name they are hashed under: .ignore in every folder,
+    .gitignore up to the top of the repository, and the repository's info/exclude."""
+    files, in_repo = {}, True
     for folder in ui.parents:
-        files.append(folder / ".ignore")
+        above = os.path.relpath(folder, ui)
+        files[f"{above}/.ignore"] = folder / ".ignore"
         if in_repo:
-            files.append(folder / ".gitignore")
+            files[f"{above}/.gitignore"] = folder / ".gitignore"
         if in_repo and (folder / ".git").exists():
             in_repo = False
             exclude = subprocess.run(["git", "-C", folder, "rev-parse", "--git-path", "info/exclude"],
                                      check=True, capture_output=True, text=True).stdout.strip()
-            files.append(folder / exclude)  # a worktree's is in the main checkout
-    return [f for f in files if f.is_file()]
+            # A worktree's is in the main checkout: a fixed name, so that both hash the same.
+            files[".git/info/exclude"] = folder / exclude
+    return {name: f for name, f in files.items() if f.is_file()}
 
 
 def fingerprint(ui: Path = UI_DIR) -> str:
     ui = Path(ui).resolve()
-    files = {os.path.relpath(f, ui): f for f in ignore_files_above(ui)}
+    files = ignore_files_above(ui)
     for folder, dirs, names in os.walk(ui):
         folder = Path(folder)
         if folder == ui:
