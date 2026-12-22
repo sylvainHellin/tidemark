@@ -3104,10 +3104,15 @@
       if (!ls) return d;
       try { var v = JSON.parse(ls.getItem(k)); return v == null ? d : v; } catch (e) { return d; }
     }
-    var unsaved = {}, unsavedBox = null; // the keys whose last write failed, and the notice shown while there are any
+    /* The keys of what the reader types (comments, answers, notes) whose last write failed, and the notice shown
+       while there are any; a setting or a round that was not saved is no reason to export. */
+    var unsaved = {}, unsavedBox = null;
     function put(k, v) {
       if (!ls) return;
-      try { if (v == null) ls.removeItem(k); else ls.setItem(k, JSON.stringify(v)); delete unsaved[k]; } catch (e) { unsaved[k] = true; }
+      var ok = true;
+      try { if (v == null) ls.removeItem(k); else ls.setItem(k, JSON.stringify(v)); } catch (e) { ok = false; }
+      if (k !== KEY && k !== AKEY && k !== NKEY) return;
+      if (ok) delete unsaved[k]; else unsaved[k] = true;
       showUnsaved();
     }
     function showUnsaved() { if (unsavedBox) unsavedBox.hidden = !reviewable() || (!!ls && !Object.keys(unsaved).length); }
