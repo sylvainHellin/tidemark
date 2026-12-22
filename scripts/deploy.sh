@@ -131,7 +131,7 @@ back_up() {  # _data and every file the steps write; the ones they may create ar
   if [[ -d $data ]]; then cp -a "$data" "$backup/_data"; else mkdir "$backup/_data"; fi
   mkdir "$backup/files"
   touch "$backup/written" "$backup/created"
-  files=$(jq -r '.pending[].files[]' <<<"$plan")
+  files=$(jq -r '.pending[].files[]' <<<"$plan" | sort -u)
   while read -r f; do
     if [[ -z $f ]]; then
       continue
@@ -149,16 +149,20 @@ write_restore() {  # restore.sh, for the operator; with the data once the steps 
     printf 'set -euo pipefail\nbackup=%q data=%q checkout=%q unit=%q paused=%q\n' \
       "$backup" "$data" "$CHECKOUT" "$UNIT" "$PAUSED"
     cat <<'END'
-put_back() {  # what is there now moves to <backup>/<name>.failed
-  if [[ -e $2 && ! -e $backup/$1.failed ]]; then mv "$2" "$backup/$1.failed"; fi
+systemctl --user stop "$unit"
+replaced=$(mktemp -d "$backup/replaced.XXXXXX")
+echo "what this run replaces moves to $replaced"
+put_back() {  # <path in the backup> <where it goes>
+  if [[ -e $replaced/$1 ]]; then return; fi  # put back already, in this run
+  mkdir -p "$(dirname "$replaced/$1")" "$(dirname "$2")"
+  if [[ -e $2 || -L $2 ]]; then mv "$2" "$replaced/$1"; fi
   cp -aT "$backup/$1" "$2"
 }
-systemctl --user stop "$unit"
 END
     if [[ -e $backup/steps-started ]]; then
       cat <<'END'
 put_back _data "$data"
-while read -r f; do mkdir -p "$(dirname "$f")"; cp -a --remove-destination "$backup/files$f" "$f"; done <"$backup/written"
+while read -r f; do put_back "files$f" "$f"; done <"$backup/written"
 echo "the steps may have created these files; look at each before you delete it:"; cat "$backup/created"
 END
     fi
