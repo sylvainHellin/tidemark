@@ -451,7 +451,7 @@ const scrollKey = (e: KeyboardEvent) =>
   !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === ' ' || (!e.shiftKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End)$/.test(e.key)))
 
 /* An iPad calls itself a Mac too, but has touch points and scrolls by a fraction of the window. */
-const onMac = /^Mac/.test(navigator.platform) && !navigator.maxTouchPoints
+const onMac = navigator.platform.startsWith('Mac') && !navigator.maxTouchPoints
 /* Safari, and every browser on an iPhone or iPad */
 const inWebKit = navigator.vendor.startsWith('Apple')
 
