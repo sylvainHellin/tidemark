@@ -259,7 +259,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       post({ type: 'tidemark:net', online: ok })
     }
     function isList(s) {
-      return s.cache === SW.CACHES.api && !/\.css$/.test(s.key)
+      return s.cache === SW.CACHES.api && !s.key.endsWith('.css')
     }
     function fetchNet(input, init) {
       var began = ++turn
