@@ -1342,7 +1342,7 @@ class FullStorage(Browser):
         self.page.keyboard.press("Control+Enter")
         self.assertFalse(self.page.get_by_text("Notes saved.").is_visible(), "no message claims the notes are saved")
         self.assertTrue(self.notice().is_visible(), "nor does one cover the notice")
-        self.page.evaluate("Storage.prototype.setItem = window.storageSet")
+        self.page.evaluate("() => { Storage.prototype.setItem = window.storageSet; }")
         box.fill("Because it is")
         self.assertTrue(self.notice().is_visible(), "the notes are still unsaved")
         self.page.evaluate("bn.review.setNotes('A note.')")

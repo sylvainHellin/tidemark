@@ -3104,10 +3104,13 @@
       if (!ls) return d;
       try { var v = JSON.parse(ls.getItem(k)); return v == null ? d : v; } catch (e) { return d; }
     }
+    var unsaved = {}, unsavedBox = null; // the keys whose last write failed, and the notice shown while there are any
     function put(k, v) {
       if (!ls) return;
-      try { if (v == null) ls.removeItem(k); else ls.setItem(k, JSON.stringify(v)); } catch (e) {}
+      try { if (v == null) ls.removeItem(k); else ls.setItem(k, JSON.stringify(v)); delete unsaved[k]; } catch (e) { unsaved[k] = true; }
+      showUnsaved();
     }
+    function showUnsaved() { if (unsavedBox) unsavedBox.hidden = !!ls && !Object.keys(unsaved).length; }
     var store = load(KEY, []);
     if (!(store instanceof Array)) store = [];
     var answers = load(AKEY, {});
@@ -3779,7 +3782,7 @@
       put(NKEY, notes.trim() ? notes : null);
       notesVim.normal();
       closeNotes();
-      say(notes.trim() ? 'Notes saved.' : '');
+      say(notes.trim() && ls && !unsaved[NKEY] ? 'Notes saved.' : '');
     }
     notesTa.addEventListener('keydown', notesDone);
     listen(window, 'resize', fitNotes);
@@ -3869,10 +3872,14 @@
     var toast = ui(el('div', 'bn-toast'));
     toast.setAttribute('role', 'status');
     toast.hidden = true;
-    /* The send line, the toast and the item toast stack in one column under the bar, so none covers another. */
+    /* The notices stack in one column under the bar, so none covers another. */
     var notices = ui(el('div', 'bn-notices'));
+    unsavedBox = el('div', 'bn-unsaved', 'This browser cannot save what you type: its storage is full or blocked. Export before you leave the page.');
+    unsavedBox.setAttribute('role', 'alert');
+    notices.appendChild(unsavedBox);
     notices.appendChild(toast);
     document.body.appendChild(notices);
+    showUnsaved();
     function say(msg, ms) {
       if (!msg) { toast.hidden = true; return; }
       toast.textContent = msg;
