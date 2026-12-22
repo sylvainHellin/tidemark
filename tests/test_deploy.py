@@ -127,7 +127,7 @@ def run(cfg):
 STEPS = [Step("fake", "a fake step", files, run)]
 """
 FAILS = 'raise RuntimeError("no such luck")'
-KILLS = "os.kill(os.getppid(), signal.SIGKILL)"  # deploy.sh, at its worst moment
+KILLS = "os.kill(os.getppid(), signal.SIGKILL); os._exit(1)"  # deploy.sh and the step, as a power loss would
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -331,6 +331,42 @@ class Deploy(unittest.TestCase):
         self.assertIn("tidemark-test.service is inactive\n", ran.stderr)
         self.assertIn("has uncommitted changes", ran.stderr)
         self.assertEqual(self.happened(), [])
+
+    def test_an_unfinished_backup_stops_the_next_deploy_until_told_to_proceed(self):
+        self.release("v2", step=KILLS)
+        self.deploy()
+        [unfinished] = (self.state / "backups").iterdir()
+        self.assertEqual((unfinished / "commit").read_text().strip(), self.before["commit"])
+        self.assertEqual((unfinished / "_data" / "items.json").read_text(), "items")
+        half_migrated = self.snapshot()
+
+        def assert_stops():
+            ran = self.deploy()
+            self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertIn(f"unfinished backup: {unfinished} (", ran.stderr)
+            self.assertIn(self.before["commit"][:7], ran.stderr)
+            self.assertIn("TIDEMARK_PROCEED=1", ran.stderr)
+            self.assertEqual((self.happened(), self.snapshot()), ([], half_migrated))
+        assert_stops()
+
+        self.release("v3", step=FAILS)  # rolls back to the half-migrated files, so the first backup still counts
+        self.assertNotEqual(self.deploy(TIDEMARK_PROCEED="1").returncode, 0)
+        assert_stops()
+
+        self.release("v4", step="pass")
+        ran = self.deploy(TIDEMARK_PROCEED="1")
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertEqual((self.version(), self.service.read_text(), self.paused()), ("v4", "active", []))
+        ran = self.deploy()
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_a_deploy_rolled_back_does_not_stop_the_next(self):
+        self.release("v2", step=FAILS)
+        self.deploy()
+        self.release("v3", step="pass")
+        ran = self.deploy()
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertEqual(self.happened()[2:5], ["stop", "migrate", "start v3 v3"])
 
     def test_a_folder_syncthing_does_not_resume_fails_the_deploy(self):
         self.release("v2", step="pass")
