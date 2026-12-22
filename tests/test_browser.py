@@ -1,9 +1,10 @@
-"""The page template in a real browser (headless Chromium through Playwright).
+"""The page template in real browsers (headless Chromium and WebKit through Playwright).
 
-Setup once per machine: `uv run playwright install chromium-headless-shell`; without that browser the tests skip.
+Before the first run on a machine: `uv run playwright install chromium-headless-shell webkit`; the tests of an engine
+that is not installed skip. Before the first run in a checkout, and after a change in apps/ui: `scripts/build-ui.sh`.
 Pages are built in a temporary folder, link template/report.css and report.js by file URL, and open from disk.
-The App* tests run the built app: `scripts/build-ui.sh` builds it; a missing build, or one from
-other sources (scripts/ui_inputs.py), stops the module.
+The App* tests run that build; with no build, or one from other sources (scripts/ui_inputs.py), the module stops on
+import.
 """
 
 from __future__ import annotations

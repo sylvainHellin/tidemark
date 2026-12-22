@@ -95,7 +95,10 @@ It prints the path link with a note on stderr when the server is unreachable, do
 `open` and `url` warn when a page links `report.css` but not `report.js`, since such a page renders without its bar (search, comments, Export, Send to agent).
 
 Tests: `uv run pytest` and `node --test tests/*.test.mjs`.
-The browser tests (`tests/test_browser.py`) open pages in headless Chromium through Playwright; run `uv run playwright install chromium-headless-shell` once per machine, else they skip.
+The browser tests (`tests/test_browser.py`) open pages in headless Chromium and WebKit through Playwright and need two things first:
+
+- Both engines: `uv run playwright install chromium-headless-shell webkit`, once per machine and again when Playwright's version changes; the tests of a missing engine skip.
+- The app build: `scripts/build-ui.sh`, once per checkout and again after a change in `apps/ui`; without a build of the current sources, pytest stops at collection and names the script.
 
 ## Where things live
 
