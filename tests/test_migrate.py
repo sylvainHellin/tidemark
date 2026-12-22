@@ -92,6 +92,14 @@ class Migrate(unittest.TestCase):
         self.assertEqual(self.migrate([]), (0, "", ""))
         self.assertFalse(self.data.exists())
 
+    def test_a_configured_data_dir_holds_the_record(self):
+        conf, state = Path(os.environ["TIDEMARK_CONFIG"]), self.home / "state"
+        conf.write_text(f'data_dir = "{state}"\n' + conf.read_text())
+        self.assertEqual(self.migrate([self.step("one")])[0], 0)
+        self.assertEqual([p.name for p in state.iterdir()], ["migrations.json"])
+        self.assertFalse(self.data.exists())
+        self.assertEqual(json.loads(self.migrate([], "--list", "--json")[1])["data_dir"], str(state))
+
     def test_an_unreadable_record_runs_nothing(self):
         self.data.mkdir(parents=True)
         for text in ("{", "[]", '{"done": [1]}'):
