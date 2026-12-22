@@ -3318,6 +3318,32 @@ class PageSections(Browser):
         self.keys("]", "]")
         self.assertEqual(self.where(), "Gamma", "and the page keys work again")
 
+    def test_the_card_keys_work_from_remove_and_space_and_enter_press_it(self):
+        tools = self.page.locator(".question[data-id='tools']")
+        ob = tools.get_by_role("textbox", name="Your own option")
+        for text in ("Delta", "Epsilon", "Zeta"):
+            ob.fill(text)
+            ob.press("Enter")
+        remove = lambda text: tools.get_by_role("button", name=f"Remove {text}")  # noqa: E731
+        remove("Delta").focus()
+        self.assertTrue(self.when()["question.down"])
+        self.keys("j")
+        self.assertEqual(self.focus(), "input Epsilon")
+        remove("Delta").focus()
+        self.keys("k")
+        self.assertEqual(self.focus(), "input Gamma")
+        remove("Delta").focus()
+        self.keys("Escape")
+        self.assertEqual(self.focus(), "body")
+        self.assertEqual(self.where(), "Which tools?", "Esc gives the keys back to the page cursor, on the card")
+        self.assertEqual(self.answers()["tools"]["added"], ["Delta", "Epsilon", "Zeta"])
+        remove("Delta").focus()
+        self.keys("Space")
+        self.assertEqual(self.answers()["tools"]["added"], ["Epsilon", "Zeta"], "Space presses the button, it does not choose")
+        remove("Zeta").focus()
+        self.keys("Enter")
+        self.assertEqual(self.answers()["tools"]["added"], ["Epsilon"])
+
     def test_a_text_card_types_its_keys_into_the_box(self):
         self.at("Beta body")
         self.keys("]", "q", "]", "q", "]", "q")
