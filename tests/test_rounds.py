@@ -152,6 +152,31 @@ class RoundHistory(unittest.TestCase):
         (self.docs / "link").symlink_to(self.docs / "real")
         self.check_listed_once(self.docs / "link" / "_data")
 
+    # The spelling tests fail without the identity check only on a disk that ignores case (a Mac's); elsewhere another
+    # spelling names another folder.
+    def test_a_page_with_rounds_is_listed_once_with_a_data_folder_spelled_in_another_case(self):
+        on_disk = self.docs / "area" / "state"
+        on_disk.mkdir()
+        self.check_listed_once(self.docs / "area" / "STATE")
+        for copy in (self.store() / "pages").iterdir():
+            url = f"/documents/area/state/rounds/{ts.RID}/pages/{copy.name}"
+            self.assertEqual(self.raw(url)[0], 404, url)
+        self.assertNotIn(str(on_disk.resolve() / "rounds"), self.index.stamps, "not walked")
+
+    def test_the_data_folder_is_not_served_under_another_spelling(self):
+        lessons = self.cfg.lessons_dir
+        for folder in ("_data", "state"):  # the default place, then a configured one with the old copy left behind
+            self.use_data_dir(lessons / folder)
+            (lessons / folder).mkdir(exist_ok=True)
+            (lessons / folder / "s.json").write_text("{}")
+            (self.docs / "area" / "refs.html").write_text(
+                f'<img src="../lessons/{folder.upper()}/s.json">')
+            self.index.scan()
+            for url in (f"/lessons/{folder}/s.json", f"/lessons/{folder.upper()}/s.json", "/lessons/_DATA/s.json",
+                        "/lessons/_Data/s.json", f"/documents/lessons/{folder.upper()}/s.json"):
+                with self.subTest(folder=folder, url=url):
+                    self.assertEqual(self.raw(url)[0], 404)
+
     def test_a_link_into_the_data_folder_is_not_served(self):
         self.use_data_dir(self.cfg.lessons_dir / "state")
         self.two_rounds()
