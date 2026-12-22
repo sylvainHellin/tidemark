@@ -5621,6 +5621,41 @@ class AppOffline(InApp):
             self.page.wait_for_timeout(4000)
         self.assertEqual(self.page.evaluate("seen"), ["Status: Done"])
 
+    def test_after_a_status_change_the_saved_list_still_opens_and_shows_the_status_just_set(self):
+        self.open_status()
+        self.mark_done()
+        self.page.wait_for_timeout(300)
+        self.page.close()
+        self.page = self.ctx.new_page()
+        self.stall("/api/items")
+        self.page.goto(self.base + "/#/", wait_until="commit")
+        start = time.monotonic()
+        self.page.locator("main").get_by_role("link", name="Plain").wait_for(timeout=10000)
+        self.assertLess(time.monotonic() - start, 4.5)
+        expect(self.page.locator("main").get_by_role("link", name="Page")).to_have_count(0)  # Done: not in the Open list
+        self.page.goto(self.base + "/#/r/documents%2Fpage.html")
+        expect(self.page.frame_locator("iframe").locator(".bn-app-status")).to_have_attribute("aria-label", "Status: Done")
+
+    def test_a_status_set_while_a_saved_list_is_shown_does_not_keep_the_newer_list_away(self):
+        self.open_status()
+        self.page.wait_for_timeout(500)
+        plain = next(i["id"] for i in library.list_items() if i["url"] == "/documents/plain.html")
+        get = app.Handler.do_GET
+
+        def slow(handler):
+            if handler.path == "/api/items":
+                threading.Event().wait(5)
+            get(handler)
+
+        with mock.patch.object(app.Handler, "do_GET", slow):
+            self.page.evaluate("window.dispatchEvent(new Event('online'))")  # the app loads its lists again
+            library.update_items({"ids": [plain], "status": "archived"})  # on another device
+            self.page.wait_for_timeout(3400)  # the saved list is shown
+            self.mark_done()
+            self.page.evaluate("location.hash = '#/'")
+            self.page.get_by_role("button", name="Reset offline data").wait_for()
+            expect(self.page.locator("main").get_by_role("link", name="Plain")).to_have_count(0, timeout=9000)
+
     def test_a_list_that_always_takes_more_than_3_s_is_not_asked_for_again_and_again(self):
         self.open_status()
         self.page.wait_for_timeout(500)

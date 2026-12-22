@@ -626,43 +626,29 @@ test('a list whose late answer is a gateway error or breaks off is loaded again 
   }
 })
 
-test('a change the server took: the saved lists go before it is answered, an older list on its way is not saved, and the new lists are', async () => {
-  for (const [path, method] of [['api/items/a', 'PATCH'], ['api/items', 'PATCH'], ['api/items/a/sent', 'POST'], ['api/send', 'POST']]) {
-    let release
-    const w = await savedList({ 'api/items': { body: 'open', wait: new Promise((r) => { release = r }) }, 'api/projects': 'projects', 'api/items/a': '{}', 'api/items/a/sent': '{}', 'api/send': '{}' })
-    await w.put(SW.CACHES.api, SCOPE + 'api/projects', 'older projects', null)
-    await w.put(SW.CACHES.api, SCOPE + 'api/theme.css', 'theme', null)
-    askList(w)
-    await w.tick(0)
-    w.files['api/items'] = path === 'api/items' ? '{}' : 'done'
-    assert.equal((await w.write(path, method)).status, 200)
-    assert.deepEqual(await w.keys(SW.CACHES.api), [SCOPE + 'api/theme.css'], path)
-    release()
-    await w.tick(0)
-    assert.deepEqual(await w.keys(SW.CACHES.api), [SCOPE + 'api/theme.css'], path)
-    await w.tick(1000)
-    assert.equal(await w.text(SW.CACHES.api, ITEMS), w.files['api/items'], path)
-    assert.equal(await w.text(SW.CACHES.api, SCOPE + 'api/projects'), 'projects', path)
-  }
-})
-
-test('changes one after the other have the lists fetched once, after the last', async () => {
-  const w = await savedList({ 'api/items': 'done', 'api/projects': 'projects', 'api/items/a': '{}' })
-  for (let i = 0; i < 3; i++) {
-    await w.write('api/items/a')
-    await w.tick(600)
-  }
-  await w.tick(1000)
-  assert.deepEqual(w.fetched.map((f) => f[0]).filter((p) => p !== 'api/items/a').sort(), ['api/items', 'api/projects'])
-})
-
-test('a change the server refused, one it never got, and one that touches no list leave the saved lists', async () => {
-  const w = await savedList({ 'api/items/a': { body: '{}', status: 409 }, 'api/reviews/a': '{}' })
-  assert.equal((await w.write('api/items/a')).status, 409)
-  await w.write('api/reviews/a', 'POST')
+test('a change leaves the saved lists, whether the server took it, refused it or never got it', async () => {
+  const w = await savedList({ 'api/items/a': '{}', 'api/items': '{}', 'api/items/b': { body: '{}', status: 409 } })
+  assert.equal((await w.write('api/items/a')).status, 200)
+  assert.equal((await w.write('api/items')).status, 200)
+  assert.equal((await w.write('api/items/b')).status, 409)
+  assert.equal(await w.text(SW.CACHES.api, ITEMS), 'open')
   w.down = true
   await assert.rejects(w.write('api/items/a'))
+  await w.tick(2000)
   assert.equal(await w.text(SW.CACHES.api, ITEMS), 'open')
+})
+
+test('a change made while a saved list is on screen: the newer list still on its way is saved and announced', async () => {
+  let release
+  const w = await savedList({ 'api/items': { body: 'done', wait: new Promise((r) => { release = r }) }, 'api/items/a': '{}' })
+  const got = askList(w)
+  await w.tick(3000)
+  assert.equal(got.text, 'open')
+  await w.write('api/items/a')
+  release()
+  await w.tick(0)
+  assert.equal(listsPosted(w), 1)
+  assert.equal(await w.text(SW.CACHES.api, ITEMS), 'done')
 })
 
 test('one list that keeps failing beside one that answers is not asked in a loop', async () => {
