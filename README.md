@@ -164,7 +164,12 @@ On an iPhone, open the `base_url` address in Safari and use Share, Add to Home S
 It builds the new version in a temporary worktree while the old service runs, since the service reads `template/` and `apps/ui/dist` from its checkout on every request, then stops the service, switches the checkout and `dist`, starts it again and waits up to 20 s for a 200 from `/api/items`.
 When `tidemark migrate --list` names pending steps, it also pauses the Syncthing folders that hold the served roots, `_data` or a file to write, backs up `_data` and every listed file to `~/.local/state/tidemark/backups/<timestamp>/` (otherwise only `items.json`), runs the steps, and names any new `*.sync-conflict-*` file once Syncthing has resumed.
 A failed build leaves the old service untouched; a failure or signal after the stop puts back the commit, `dist` and the files the steps changed.
-Only a deploy killed outright (`kill -9`, power loss) puts nothing back: the next run resumes Syncthing and finishes the pending steps, and the backup folder holds the files as they were.
+A Syncthing folder that does not resume is named at the end, and the deploy exits non-zero even when the new version runs.
+
+Only a deploy killed outright (`kill -9`, power loss) puts nothing back.
+The next run then reports the stopped service, the folders still paused and the unfinished backup, and stops.
+Run it again with `TIDEMARK_PROCEED=1` to deploy from the files as they are: it finishes the pending steps and resumes Syncthing.
+To go back first when the steps had started, `git reset --keep` the checkout to the commit in the backup's `commit` file, copy its `_data` over the data folder and the tree under `files/` over `/`, and delete the files `created` lists.
 The variables at the top of the script point it at a test setup.
 
 An open page follows its file: `GET /api/pages/events?url=<page url>` is a Server-Sent Events stream that sends `change` with the file's new revision (the `X-Tidemark-Revision` header the page answers with) within about a second of a write, and `gone` when the file is deleted or moved.

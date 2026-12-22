@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -37,6 +38,8 @@ STUBS = {
         elif verb == "is-active":
             print(state.read_text())
             sys.exit(state.read_text() != "active")
+        elif verb == os.environ.get("FAKE_KILL_ON"):
+            os.kill(os.getppid(), 9)
         else:
             state.write_text({"start": "active", "stop": "inactive"}[verb])
             versions = [(checkout / "apps/ui" / f).read_text() for f in ("src/main.tsx", "dist/index.html")]
@@ -255,6 +258,7 @@ class Deploy(unittest.TestCase):
         return {"commit": self.sh("git", "-C", self.checkout, "rev-parse", "HEAD").strip(), **files}
 
     def deploy(self, **env: str) -> subprocess.CompletedProcess:
+        time.sleep(1 - time.time() % 1)  # a backup is named by its second, and the fake build takes less than one
         self.events.write_text("")
         return subprocess.run([self.checkout / "scripts" / "deploy.sh"], env=self.env | env, capture_output=True,
                               text=True, timeout=60)
@@ -325,7 +329,7 @@ class Deploy(unittest.TestCase):
         self.assertEqual(self.deploy().returncode, -signal.SIGKILL)
         self.assertEqual((self.paused(), self.service.read_text()), (["documents", "lessons"], "inactive"))
         (self.checkout / "steps.py").write_text("# changed by hand")
-        ran = self.deploy()
+        ran = self.deploy(TIDEMARK_PROCEED="1")
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("still paused from a deploy that was cut off: documents lessons\n", ran.stderr)
         self.assertIn("tidemark-test.service is inactive\n", ran.stderr)
@@ -343,8 +347,8 @@ class Deploy(unittest.TestCase):
         def assert_stops():
             ran = self.deploy()
             self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-            self.assertIn(f"unfinished backup: {unfinished} (", ran.stderr)
-            self.assertIn(self.before["commit"][:7], ran.stderr)
+            self.assertIn(f"unfinished backup: {unfinished} ({self.before['commit'][:7]} ran before; the migrate steps "
+                          "had started)\n", ran.stderr)
             self.assertIn("TIDEMARK_PROCEED=1", ran.stderr)
             self.assertEqual((self.happened(), self.snapshot()), ([], half_migrated))
         assert_stops()
@@ -359,6 +363,15 @@ class Deploy(unittest.TestCase):
         self.assertEqual((self.version(), self.service.read_text(), self.paused()), ("v4", "active", []))
         ran = self.deploy()
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_a_deploy_killed_before_its_steps_says_that_the_data_is_as_it_was(self):
+        self.release("v2")
+        self.assertEqual(self.deploy(FAKE_KILL_ON="start").returncode, -signal.SIGKILL)
+        ran = self.deploy()
+        self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn(f"({self.before['commit'][:7]} ran before; no migrate step had started, the data is as it was)\n",
+                      ran.stderr)
+        self.assertEqual(self.happened(), [])
 
     def test_a_deploy_rolled_back_does_not_stop_the_next(self):
         self.release("v2", step=FAILS)

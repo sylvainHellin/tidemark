@@ -9,7 +9,10 @@
 # Any failure or signal after the stop puts back the commit, dist and, when steps ran, _data and the page files.
 # Steps write files that Syncthing carries to the Mac, so its folders holding them are paused until the outcome is sure.
 #
-# Backups: $TIDEMARK_STATE/backups/<timestamp>/ (items.json; with pending steps all of _data and every file they list).
+# Backups: $TIDEMARK_STATE/backups/<timestamp>/ (items.json; with pending steps all of _data and every file they list;
+# `commit`, the one that ran before; `steps-started`, when the backup was complete and the steps began; `outcome`, once
+# the deploy or its way back is complete). One without an outcome is of a deploy that was killed or could not restore:
+# the files may be half migrated, so the next run stops there unless TIDEMARK_PROCEED=1.
 # A test setup sets every variable below; the unit must run the checkout on the port, or nothing happens.
 set -euo pipefail
 
@@ -19,11 +22,12 @@ PORT=${TIDEMARK_PORT:-8095}
 STATE=${TIDEMARK_STATE:-$HOME/.local/state/tidemark}
 WAIT=${TIDEMARK_WAIT:-20}  # seconds the started service has to answer
 SYNCTHING=${SYNCTHING_CONFIG:-$HOME/.local/state/syncthing/config.xml}
+PROCEED=${TIDEMARK_PROCEED:-}  # 1: deploy from the files as they are, although an earlier backup is unfinished
 export TIDEMARK_CONFIG=${TIDEMARK_CONFIG:-$HOME/.config/tidemark/config.toml}  # names the data folder and the roots
 
 DIST=$CHECKOUT/apps/ui/dist
 PAUSED=$STATE/syncthing-paused  # the folder ids to resume; left behind only by a deploy that was killed
-work='' prev='' backup='' data='' plan='' conflicts=''
+work='' prev='' backup='' data='' plan='' conflicts='' unfinished=''
 stopped=false migrating=false broken=false
 
 say() { echo "deploy: $*"; }
@@ -126,6 +130,13 @@ restore() {  # the failed state of _data stays in the backup folder
   $ok
 }
 
+unfinished_backups() {
+  local b
+  for b in "$STATE"/backups/*; do
+    if [[ -e $b/commit && ! -e $b/outcome ]]; then echo "$b"; fi
+  done
+}
+
 # ---------- the way back ----------
 
 roll_back() {
@@ -145,6 +156,7 @@ roll_back() {
     rm -rf "$DIST"
     mv "$work/dist.prev" "$DIST"
   fi
+  if [[ $(git -C "$CHECKOUT" rev-parse HEAD) == "$prev" ]]; then echo "rolled back to $prev" >"$backup/outcome"; fi
   service start
   if healthy; then say "the previous version answers again"; else say "THE PREVIOUS VERSION DOES NOT ANSWER"; fi
 }
@@ -170,15 +182,22 @@ finish() {
 # ---------- deploy ----------
 
 report_leftovers() {  # of a deploy that was killed; first, since any check may end this one
-  local state; state=$(service is-active || true)
+  local state b; state=$(service is-active || true)
   if [[ $state != active ]]; then say "$UNIT is $state" >&2; fi
   if [[ -s $PAUSED ]]; then say "Syncthing folders still paused from a deploy that was cut off: $(still_paused)" >&2; fi
+  unfinished=$(unfinished_backups)
+  if [[ -z $unfinished ]]; then return; fi
+  while read -r b; do
+    if [[ -e $b/steps-started ]]; then state="the migrate steps had started"; else state="no migrate step had started, the data is as it was"; fi
+    say "unfinished backup: $b ($(cut -c1-7 "$b/commit") ran before; $state)" >&2
+  done <<<"$unfinished"
+  [[ $PROCEED == 1 ]] || die "nothing done: put the files of a started migration back or keep them as they are (README, Deploy), then run with TIDEMARK_PROCEED=1"
 }
 
 pending() { [[ $(jq '.pending | length' <<<"$plan") != 0 ]]; }
 
 main() {
-  local tool start target
+  local tool start target b
   for tool in systemctl jq flock curl uv pnpm; do
     command -v "$tool" >/dev/null || die "$tool is missing (this runs on the home server)"
   done
@@ -209,26 +228,32 @@ main() {
     conflicts=$(list_conflicts)
     pause_syncthing
   fi
+  backup=$STATE/backups/$(date +%Y-%m-%dT%H-%M-%S)
+  mkdir -p "$STATE/backups"
+  mkdir "$backup"
   stopped=true
+  echo "$prev" >"$backup/commit"
   service stop
   git -C "$CHECKOUT" merge --quiet --ff-only "$target"
   sync_venv "$CHECKOUT"
   if [[ -e $DIST ]]; then mv "$DIST" "$work/dist.prev"; fi
   mv "$work/src/apps/ui/dist" "$DIST"
 
-  backup=$STATE/backups/$(date +%Y-%m-%dT%H-%M-%S)
-  mkdir -p "$STATE/backups"
-  mkdir "$backup"
   if [[ -e $data/items.json ]]; then cp -a "$data/items.json" "$backup/"; fi
   if pending; then
     plan=$(migrate "$CHECKOUT" --list --json)  # again: a page may have come since, and the steps now run from here
     back_up
     migrating=true
+    touch "$backup/steps-started"
     migrate "$CHECKOUT"
   fi
   service start
   healthy || die "no 200 from http://127.0.0.1:$PORT/api/items within $WAIT s"
   stopped=false
+  echo "deployed $target" >"$backup/outcome"
+  if [[ -n $unfinished ]]; then
+    while read -r b; do echo "a later deploy went on from there: $backup" >"$b/outcome"; done <<<"$unfinished"
+  fi
   say "${target:0:7} answers on port $PORT; backup: $backup"
 }
 
