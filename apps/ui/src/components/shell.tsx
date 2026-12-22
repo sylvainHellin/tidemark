@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { IconTip, ProjectDot } from './bits'
-import { AutoSaveMenuItem, AutoSaveRow } from './offline'
+import { AutoSaveMenuItem, AutoSaveRow, ResetOfflineMenuItem, ResetOfflineRow } from './offline'
 import { ThemeButton } from './theme-toggle'
 
 export function LogoMark({ className }: { className?: string }) {
@@ -204,6 +204,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
       </div>
       <div className="flex flex-col gap-px border-t px-2 py-2">
         <AutoSaveRow />
+        <ResetOfflineRow />
         <a href={VAULT} target="_blank" rel="noopener" className="flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.04] hover:text-foreground">
           Vault <ArrowUpRightIcon className="size-3" />
         </a>
@@ -268,6 +269,7 @@ function FilterMenu({ route }: { route: Route }) {
         ])}
         <DropdownMenuSeparator />
         <AutoSaveMenuItem />
+        <ResetOfflineMenuItem />
       </DropdownMenuContent>
     </DropdownMenu>
   )

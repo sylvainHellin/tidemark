@@ -1,10 +1,11 @@
 /* The offline badge (bottom of the screen while the app has no connection, or while the Open pages are being saved),
-   the mark on a list row whose page this device can show offline, and the switch for saving every Open page,
-   only in the installed app (src/lib/offline.ts). */
-import { CloudCheckIcon, CloudDownloadIcon, WifiOffIcon } from 'lucide-react'
+   the mark on a list row whose page this device can show offline, and the offline settings: the switch for saving
+   every Open page, only in the installed app, and Reset offline data (src/lib/offline.ts). */
+import { CloudCheckIcon, CloudDownloadIcon, Trash2Icon, WifiOffIcon } from 'lucide-react'
+import { toast } from 'sonner'
 import { rootUrl } from '@/lib/api'
 import { useCommands } from '@/lib/commands'
-import { installed, setAutoSave, useAutoSave, useOffline, useSavedPages, useSaving } from '@/lib/offline'
+import { canReset, installed, resetOffline, setAutoSave, useAutoSave, useOffline, useSavedPages, useSaving } from '@/lib/offline'
 import { useStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
@@ -74,6 +75,45 @@ export function AutoSaveMenuItem() {
       <CloudDownloadIcon className="text-muted-foreground" />
       <span className="flex-1">{AUTO_LABEL}</span>
       <Switch size="sm" checked={on} tabIndex={-1} aria-hidden className="pointer-events-none" />
+    </DropdownMenuItem>
+  )
+}
+
+const RESET_LABEL = 'Reset offline data'
+const RESET_HINT = 'Deletes every page saved on this device and loads the app again from the server'
+
+function reset() {
+  if (!window.confirm('Delete every page saved on this device and load the app again? Your comments and pages on the server stay.')) return
+  resetOffline().catch((e) => toast.error(`Could not reset the offline data: ${(e as Error).message}`))
+}
+
+/** Desktop sidebar: the reset as a row, off while there is no server to load the app from again. */
+export function ResetOfflineRow() {
+  const offline = useOffline()
+  const can = canReset() && !offline
+  useCommands(() => (can ? [{ id: 'app.reset-offline', name: RESET_LABEL, run: reset }] : []), 2)
+  if (!canReset()) return null
+  return (
+    <button
+      type="button"
+      title={RESET_HINT}
+      disabled={offline}
+      onClick={reset}
+      className="flex h-7 items-center rounded-md px-2 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.04] hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+    >
+      {RESET_LABEL}
+    </button>
+  )
+}
+
+/** Phone header menu: the reset as a menu row. */
+export function ResetOfflineMenuItem() {
+  const offline = useOffline()
+  if (!canReset()) return null
+  return (
+    <DropdownMenuItem disabled={offline} onSelect={reset} className="gap-2.5">
+      <Trash2Icon className="text-muted-foreground" />
+      <span className="flex-1">{RESET_LABEL}</span>
     </DropdownMenuItem>
   )
 }

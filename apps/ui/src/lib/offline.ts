@@ -1,7 +1,8 @@
 /* Offline reading: registers the service worker (public/sw.js, served at the app root), tracks whether the app is
    offline (navigator.onLine, or the worker saying a request failed or got no answer in time), keeps the set of pages
    saved on this device, downloads pages for offline reading (prefetchPages), has the worker save every Open page in
-   the installed app unless the reader turned that off (autoSave, auto-save.ts). */
+   the installed app unless the reader turned that off (autoSave, auto-save.ts), and deletes all of it
+   (resetOffline). */
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { APP_ROOT, rootUrl } from './api'
@@ -184,6 +185,20 @@ export function startOffline(): void {
     .register(rootUrl('sw.js'), { scope: APP_ROOT.href })
     .then(persistOnce)
     .catch((e) => first && console.warn('tidemark: no offline worker:', e))
+}
+
+/** Whether there is an offline worker and storage to reset here. */
+export const canReset = supported
+
+/** Everything this device keeps for offline use deleted, the worker with it, and the app loaded again from the server,
+    which sets both up anew. The switch keeps its setting. */
+export async function resetOffline(): Promise<void> {
+  ask({ type: 'tidemark:auto-stop' }).catch(() => {}) // not waited for: a broken worker is a reason to reset
+  const reg = await navigator.serviceWorker.getRegistration(APP_ROOT.href)
+  await reg?.unregister()
+  const names = await caches.keys()
+  await Promise.all(names.filter((n) => n.startsWith('tidemark-')).map((n) => caches.delete(n)))
+  location.reload()
 }
 
 /** WebKit keeps a Home Screen app's storage when asked: asked once, and not again once granted. */

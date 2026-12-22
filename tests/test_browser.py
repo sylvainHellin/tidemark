@@ -5455,7 +5455,7 @@ class AppLiveUpdate(InApp):
 class AppOffline(InApp):
     """What the app's offline worker opens for a page it saved: the server's version, asked for each time, and the saved
     copy when the server does not answer within 3 s or cannot be reached. In a browser tab it saves only what is
-    opened."""
+    opened, and Reset offline data deletes all of it."""
 
     DOC_ID = "app-offline"
     PLAIN = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Plain</title></head><body><main><h1>Plain</h1><p>Plain text.</p></main></body></html>'
@@ -5554,6 +5554,18 @@ class AppOffline(InApp):
         self.page.reload()
         self.wait_cached(self.page, page_url)
         expect(self.page.get_by_text("Save Open pages offline")).to_be_visible()
+
+    def test_reset_offline_data_deletes_the_saved_pages_and_the_worker(self):
+        self.save_plain()
+        self.page.goto(self.base + "/#/")
+        self.page.evaluate("async () => { window.before = true; await caches.open('tidemark-left-over') }")
+        # the app that loads again would set up a new worker at once: kept out, so what the reset left can be seen
+        self.ctx.add_init_script("navigator.serviceWorker.register = () => new Promise(() => {})")
+        self.page.on("dialog", lambda d: d.accept())
+        self.page.get_by_role("button", name="Reset offline data").click()
+        self.page.wait_for_function("() => !window.before", timeout=10000)
+        self.assertEqual(self.page.evaluate("() => caches.keys()"), [])
+        self.assertEqual(self.page.evaluate("async () => (await navigator.serviceWorker.getRegistrations()).length"), 0)
 
     def test_a_compare_view_of_a_saved_page_is_the_servers_never_the_saved_page(self):
         f = self.dir / "docs" / "page.html"
