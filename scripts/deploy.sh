@@ -13,7 +13,8 @@
 # Backups: $TIDEMARK_STATE/backups/<timestamp>/ (dist and items.json; with pending steps all of _data and every file they
 # list; `commit`, the one that ran before; `steps-started`, when the backup was complete and the steps began;
 # `restore.sh`, the commands to go back; `outcome`, once the deploy or its way back is complete). The next run stops at
-# one without an outcome unless TIDEMARK_PROCEED=1.
+# one without an outcome unless TIDEMARK_PROCEED=1, and the unit (ExecCondition in the dotfiles) does not start then,
+# after a reboot for instance, unless a deploy holds deploy.lock.
 # A test setup sets every variable below; the unit must run the checkout on the port, or nothing happens.
 set -euo pipefail
 
@@ -153,6 +154,7 @@ END
       "$backup" "$data" "$CHECKOUT" "$UNIT" "$PAUSED" "$unfinished"
     cat <<'END'
 systemctl --user stop "$unit"
+rm -f "$backup/outcome"
 replaced=$(mktemp -d "$backup/replaced.XXXXXX")
 echo "what this run replaces moves to $replaced"
 put_back() {  # <path in the backup> <where it goes>
@@ -169,6 +171,7 @@ fi
 git -C "$checkout" reset --keep "$(<"$backup/commit")"
 uv sync --no-dev --frozen --project "$checkout"
 if [[ -d $backup/dist ]]; then put_back dist "$checkout/apps/ui/dist"; fi
+echo "restored by restore.sh" >"$backup/outcome"  # before the start, which the unit refuses without it
 if [[ -n $earlier ]]; then
   echo "an earlier deploy was unfinished too: the service stays stopped and Syncthing paused"
 else
@@ -178,7 +181,6 @@ else
     mv "$paused" "$backup/"
   fi
 fi
-echo "restored by restore.sh" >"$backup/outcome"
 # complete
 END
   } >"$backup/restore.sh"
