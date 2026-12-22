@@ -1,18 +1,18 @@
 /* App frame. Desktop (>= 900 px): a narrow sidebar. Phone: a slim header + bottom tab bar. The readers use the whole screen.
    Below All pages, the reading list (the pages with the tag reading-list), then the task list (the pages with the tag
-   task-list). The sidebar's lower list narrows the one list: the projects (and "Not linked yet"), then the areas (group, then its
+   task-list), then the lessons. The sidebar's lower list narrows the one list: the projects (and "Not linked yet"), then the areas (group, then its
    sub-areas once the group is picked), counted for the status picked in the list; on a phone the header title is the
    same picker. */
 import { useState, type ReactNode } from 'react'
-import { ArrowUpRightIcon, BookmarkIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, ListChecksIcon, PlusIcon, RefreshCwIcon, SquareCheckIcon } from 'lucide-react'
+import { ArrowUpRightIcon, BookIcon, BookmarkIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, RefreshCwIcon, SquareCheckIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { VAULT } from '@/lib/api'
 import { areaGroups, groupOf } from '@/lib/areas'
 import { useCommands, type Cmd } from '@/lib/commands'
 import type { Route } from '@/lib/router'
-import { areaHash, navigate, projectHash, readingHash, tasksHash } from '@/lib/router'
-import { activeJobCount, filterItems, useStore } from '@/lib/store'
-import { onReadingList, onTaskList } from '@/lib/tags'
+import { areaHash, lessonsHash, navigate, projectHash, readingHash, tasksHash } from '@/lib/router'
+import { filterItems, useStore } from '@/lib/store'
+import { isLesson, onReadingList, onTaskList } from '@/lib/tags'
 import { toggleMode, useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -40,14 +40,14 @@ export function LogoMark({ className }: { className?: string }) {
 
 /** Refresh, one for the frame: the sidebar, the phone header and the palette run it and show it busy together. */
 function useRefresh() {
-  const refreshAll = useStore((s) => s.refreshAll)
+  const loadPages = useStore((s) => s.loadPages)
   const [busy, setBusy] = useState(false)
   return {
     busy,
     run: async () => {
       setBusy(true)
       try {
-        await refreshAll()
+        await loadPages()
         toast.success('Updated')
       } catch (e) {
         toast.error((e as Error).message)
@@ -77,6 +77,7 @@ function useProjectCounts() {
     unlinked: shown.filter((l) => !l.projects.length).length,
     reading: shown.filter(onReadingList).length,
     tasks: shown.filter(onTaskList).length,
+    lessons: shown.filter(isLesson).length,
   }
 }
 
@@ -109,23 +110,15 @@ function AreaList({ route }: { route: Route }) {
   )
 }
 
-const section = (r: Route) => (r.name === 'new' || r.name === 'add' ? 'new' : r.name === 'jobs' ? 'jobs' : 'pages')
-
 const sideItem =
   'flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-sidebar-foreground transition-colors duration-150 hover:bg-foreground/[0.04] hover:text-foreground aria-[current=page]:bg-foreground/[0.06] aria-[current=page]:font-medium aria-[current=page]:text-foreground'
 
-function NavItem({ href, icon, label, active, badge, count }: { href: string; icon: ReactNode; label: string; active: boolean; badge?: number; count?: number }) {
+function NavItem({ href, icon, label, active, count }: { href: string; icon: ReactNode; label: string; active: boolean; count?: number }) {
   return (
     <a href={href} aria-current={active ? 'page' : undefined} className={cn(sideItem, '[&_svg]:size-[15px] [&_svg]:text-muted-foreground aria-[current=page]:[&_svg]:text-foreground')}>
       {icon}
       <span className="flex-1">{label}</span>
       {count ? <span className="text-[11.5px] font-normal text-faint tabular-nums">{count}</span> : null}
-      {badge ? (
-        <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-primary tabular-nums" title={`${badge} active`}>
-          <span className="size-1.5 animate-tl-pulse rounded-full bg-primary" />
-          {badge}
-        </span>
-      ) : null}
     </a>
   )
 }
@@ -133,9 +126,7 @@ function NavItem({ href, icon, label, active, badge, count }: { href: string; ic
 type Refresh = ReturnType<typeof useRefresh>
 
 function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
-  const jobs = useStore((s) => s.jobs)
-  const { total, per, ids, unlinked, reading, tasks } = useProjectCounts()
-  const sec = section(route)
+  const { total, per, ids, unlinked, reading, tasks, lessons } = useProjectCounts()
   const areas = useAreas(route)
   const dark = useTheme((s) => s.mode) === 'dark'
   // the sidebar's links and buttons (mounted on a phone too, where the header and tab bar offer the same)
@@ -147,8 +138,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
       ...go('app.all', 'All pages', '#/', route.name === 'home', ['home', 'homepage', 'go home', 'back home', 'library']),
       ...go('app.reading', 'Reading list', readingHash, route.name === 'reading', ['read later', 'bookmarks']),
       ...go('app.tasks', 'Task list', tasksHash, route.name === 'tasks', ['to do', 'todo', 'tasks', 'to answer', 'action']),
-      ...go('app.new', 'New lesson', '#/new', sec === 'new'),
-      ...go('app.jobs', 'Jobs', '#/jobs', sec === 'jobs'),
+      ...go('app.lessons', 'Lessons', lessonsHash, route.name === 'lessons'),
       ...ids.flatMap((id) => go(`app.project.${id}`, `Project: ${id}`, projectHash(id), route.name === 'project' && route.id === id)),
       ...(unlinked ? go('app.unlinked', 'Not linked yet', '#/unlinked', route.name === 'unlinked') : []),
       ...(areas.total
@@ -170,7 +160,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
           Tidemark
         </a>
         <ThemeButton size="icon-sm" iconClassName="size-3.5" />
-        <IconTip label="Refresh the pages and jobs">
+        <IconTip label="Refresh the pages">
           <Button variant="ghost" size="icon-sm" onClick={refresh.run} disabled={refresh.busy} aria-label="Refresh">
             <RefreshCwIcon className={cn('size-3.5', refresh.busy && 'animate-spin')} />
           </Button>
@@ -180,8 +170,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
         <NavItem href="#/" icon={<BookOpenIcon />} label="All pages" active={route.name === 'home'} count={total} />
         <NavItem href={readingHash} icon={<BookmarkIcon />} label="Reading list" active={route.name === 'reading'} count={reading} />
         <NavItem href={tasksHash} icon={<SquareCheckIcon />} label="Task list" active={route.name === 'tasks'} count={tasks} />
-        <NavItem href="#/new" icon={<PlusIcon />} label="New lesson" active={sec === 'new'} />
-        <NavItem href="#/jobs" icon={<ListChecksIcon />} label="Jobs" active={sec === 'jobs'} badge={activeJobCount(jobs)} />
+        <NavItem href={lessonsHash} icon={<BookIcon />} label="Lessons" active={route.name === 'lessons'} count={lessons} />
       </nav>
       <div className="mt-6 flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-3">
         <div className="mb-1 px-2 text-[11.5px] font-medium text-faint">Projects</div>
@@ -213,9 +202,9 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
   )
 }
 
-/** Phone: the header title picks the list: all pages, the reading list, the task list, one project, not linked, one area. */
+/** Phone: the header title picks the list: all pages, the reading list, the task list, the lessons, one project, not linked, one area. */
 function FilterMenu({ route }: { route: Route }) {
-  const { total, per, ids, unlinked, reading, tasks } = useProjectCounts()
+  const { total, per, ids, unlinked, reading, tasks, lessons } = useProjectCounts()
   const { groups, area } = useAreas(route)
   const label =
     route.name === 'project'
@@ -228,7 +217,9 @@ function FilterMenu({ route }: { route: Route }) {
             ? 'Reading list'
             : route.name === 'tasks'
               ? 'Task list'
-              : 'All pages'
+              : route.name === 'lessons'
+                ? 'Lessons'
+                : 'All pages'
   const row = (key: string, href: string, icon: ReactNode, text: string, n: number, on: boolean) => (
     <DropdownMenuItem key={key} onSelect={() => navigate(href)} className="gap-2.5">
       {icon}
@@ -250,6 +241,7 @@ function FilterMenu({ route }: { route: Route }) {
         {row('all', '#/', <BookOpenIcon className="text-muted-foreground" />, 'All pages', total, route.name === 'home')}
         {row('reading', readingHash, <BookmarkIcon className="text-muted-foreground" />, 'Reading list', reading, route.name === 'reading')}
         {row('tasks', tasksHash, <SquareCheckIcon className="text-muted-foreground" />, 'Task list', tasks, route.name === 'tasks')}
+        {row('lessons', lessonsHash, <BookIcon className="text-muted-foreground" />, 'Lessons', lessons, route.name === 'lessons')}
         {unlinked
           ? row('un', '#/unlinked', <span className="mx-1 size-[7px] shrink-0 rounded-full border-[1.5px] border-dashed border-faint" />, 'Not linked yet', unlinked, route.name === 'unlinked')
           : null}
@@ -276,12 +268,10 @@ function FilterMenu({ route }: { route: Route }) {
 }
 
 function MobileHeader({ route, refresh }: { route: Route; refresh: Refresh }) {
-  const list = route.name === 'home' || route.name === 'project' || route.name === 'unlinked' || route.name === 'area' || route.name === 'reading' || route.name === 'tasks'
-  const title = route.name === 'new' || route.name === 'add' ? 'New lesson' : route.name === 'jobs' ? 'Jobs' : 'Pages'
   return (
     <header className="sticky top-0 z-30 border-b border-foreground/[0.06] bg-background/80 pt-[var(--safe-top)] backdrop-blur-xl backdrop-saturate-150 desk:hidden">
       <div className="flex h-[var(--header-h)] items-center gap-1 px-2">
-        {list ? <FilterMenu route={route} /> : <h1 className="min-w-0 flex-1 truncate px-2 text-base font-semibold tracking-[-0.015em]">{title}</h1>}
+        <FilterMenu route={route} />
         <span className="flex-1" />
         <ThemeButton iconClassName="size-[17px]" />
         <Button variant="ghost" size="icon" onClick={refresh.run} disabled={refresh.busy} aria-label="Refresh">
@@ -292,35 +282,28 @@ function MobileHeader({ route, refresh }: { route: Route; refresh: Refresh }) {
   )
 }
 
+/** Phone: all pages and the two lists put together by hand; a list picked in the header (a project, an area, the lessons)
+    counts as Pages. */
 function TabBar({ route }: { route: Route }) {
-  const jobs = useStore((s) => s.jobs)
-  const n = activeJobCount(jobs)
-  const sec = section(route)
-  const tab = (key: string, href: string, icon: ReactNode, label: string, badge?: number) => (
+  const here = route.name === 'reading' || route.name === 'tasks' ? route.name : 'pages'
+  const tab = (key: typeof here, href: string, icon: ReactNode, label: string) => (
     <a
       href={href}
-      aria-current={sec === key ? 'page' : undefined}
+      aria-current={here === key ? 'page' : undefined}
       className={cn(
-        'relative flex h-[var(--tabbar-h)] flex-1 flex-col items-center justify-center gap-[3px] text-[10.5px] font-medium text-muted-foreground transition-colors duration-150',
-        sec === key && 'text-primary',
+        'flex h-[var(--tabbar-h)] flex-1 flex-col items-center justify-center gap-[3px] text-[10.5px] font-medium text-muted-foreground transition-colors duration-150',
+        here === key && 'text-primary',
       )}
     >
-      <span className="relative [&_svg]:size-5 [&_svg]:stroke-[1.75]">
-        {icon}
-        {badge ? (
-          <span className="absolute -top-1 -right-2.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground tabular-nums ring-2 ring-background">
-            {badge}
-          </span>
-        ) : null}
-      </span>
+      <span className="[&_svg]:size-5 [&_svg]:stroke-[1.75]">{icon}</span>
       {label}
     </a>
   )
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-foreground/[0.06] bg-background/75 pb-[var(--safe-bottom)] backdrop-blur-xl backdrop-saturate-150 desk:hidden">
       {tab('pages', '#/', <BookOpenIcon />, 'Pages')}
-      {tab('new', '#/new', <PlusIcon />, 'New')}
-      {tab('jobs', '#/jobs', <ListChecksIcon />, 'Jobs', n)}
+      {tab('reading', readingHash, <BookmarkIcon />, 'Reading list')}
+      {tab('tasks', tasksHash, <SquareCheckIcon />, 'Task list')}
     </nav>
   )
 }

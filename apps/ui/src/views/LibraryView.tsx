@@ -1,6 +1,6 @@
 /* The one list: #/ (every page), #/p/<id> (one project), #/unlinked (no project), #/reports?area=a (one area),
    #/reading (the reading list: the pages with the tag reading-list), #/tasks (the task list: the pages with the tag
-   task-list); a page marked Done leaves the Open tab of either list and keeps its tag.
+   task-list), #/lessons (the lessons); a page marked Done leaves the Open tab of these lists and keeps its tag.
    Every page has one status (open, sent, done, archived) and tags; the status tabs (Open by default, Sent, Done,
    Archived, All) and the Tags menu filter the list, the search matches title, topic, summary, path, projects and tags.
    The header is two lines: search, Select and List / Month; then the status tabs and the Tags menu, with the picked
@@ -26,7 +26,7 @@ import { addMonths, MONTHS, plural, WDAYS, ymKey } from '@/lib/format'
 import { copyText, useIsDesktop } from '@/lib/hooks'
 import { hereUrl, itemHash, projectHash } from '@/lib/router'
 import { filterItems, matchesSearch, useStore, type StatusFilter } from '@/lib/store'
-import { onList, rankTags, TAG_LISTS, type TagList } from '@/lib/tags'
+import { isLesson, onList, rankTags, TAG_LISTS, type TagList } from '@/lib/tags'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -48,7 +48,7 @@ import { defaultMonth, itemColor, Legend, MonthGrid, MonthNav, MonthSummary, Mon
 import { LessonsEmptyHowto } from '@/components/lessons'
 import { SavedMark } from '@/components/offline'
 
-export type ListScope = { kind: 'all' } | { kind: 'project'; id: string } | { kind: 'unlinked' } | { kind: 'area'; area: string } | { kind: TagList }
+export type ListScope = { kind: 'all' } | { kind: 'project'; id: string } | { kind: 'unlinked' } | { kind: 'area'; area: string } | { kind: 'lessons' } | { kind: TagList }
 
 export const scopeKey = (s: ListScope) => (s.kind === 'project' ? `p:${s.id}` : s.kind === 'area' ? `a:${s.area}` : s.kind)
 
@@ -56,6 +56,7 @@ export function inScope(i: Item, s: ListScope): boolean {
   if (s.kind === 'project') return i.projects.includes(s.id)
   if (s.kind === 'unlinked') return !i.projects.length
   if (s.kind === 'area') return inArea(i.area, s.area)
+  if (s.kind === 'lessons') return isLesson(i)
   if (isTagList(s)) return onList(s.kind, i)
   return true
 }
@@ -149,9 +150,11 @@ function ScopeHeader({ scope, count }: { scope: ListScope; count: number }) {
       ? ['Not linked yet', 'Pages without a project. Open one and use “Link to projects” in its bar.']
       : scope.kind === 'area'
         ? [scope.area, 'The pages under this folder.']
-        : isTagList(scope)
-          ? [TAG_LISTS[scope.kind].title, `${LIST_UI[scope.kind].about} Use “Add to ${TAG_LISTS[scope.kind].name}” in a page’s More menu.`]
-          : [null, null]
+        : scope.kind === 'lessons'
+          ? ['Lessons', 'The pages with the tag lesson.']
+          : isTagList(scope)
+            ? [TAG_LISTS[scope.kind].title, `${LIST_UI[scope.kind].about} Use “Add to ${TAG_LISTS[scope.kind].name}” in a page’s More menu.`]
+            : [null, null]
   if (!title) return null
   return (
     <section className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b pb-3 desk:mb-1">

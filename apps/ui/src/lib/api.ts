@@ -8,7 +8,6 @@ export type Status = 'open' | 'sent' | 'done' | 'archived'
 export const STATUSES: Status[] = ['open', 'sent', 'done', 'archived']
 /** What the reader can pick; sent is set by Send to agent only. */
 export const SETTABLE: Status[] = ['open', 'done', 'archived']
-export const LESSON_TAG = 'lesson'
 
 /** One page of the one list (GET api/items): a page under the server's roots or a tutor lesson. */
 export interface Item {
@@ -47,33 +46,6 @@ export interface Project {
   notes?: string
 }
 
-export interface InboxItem {
-  id: string
-  url: string
-  title: string
-  note: string
-  added: number
-  lessons?: string[]
-}
-
-export type JobStatus = 'queued' | 'running' | 'attention' | 'done' | 'failed' | 'cancelled'
-
-export interface Job {
-  id: string
-  created: number
-  status: JobStatus
-  kind: 'lesson' | 'revise'
-  slug: string | null
-  error: string | null
-  links: { id: string; url: string; title: string; note: string }[]
-  focus: string
-  project: string
-  search?: boolean
-  title?: string
-  started?: number
-  finished?: number
-}
-
 /** The app root seen from an address of the app: `./` normally, `../` from the phone entry point `<root>/app/`. */
 export const appRootOf = (href: string) => new URL(/\/app\/(index\.html)?$/.test(new URL(href).pathname) ? '../' : './', href)
 export const APP_ROOT = appRootOf(location.href)
@@ -99,21 +71,5 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
   return j as T
 }
 
-export const isActive = (j: Job) => j.status === 'queued' || j.status === 'running' || j.status === 'attention'
-
 export const VAULT = 'obsidian://open?vault=notes'
 export const registryUrl = (id: string) => `${VAULT}&file=${encodeURIComponent(id)}`
-
-/** Same pattern as src/tidemark/server/jobs.py URL_RE + _trim_url: what the server will collect from a text. */
-export function findLinks(text: string): string[] {
-  const out: string[] = []
-  for (const m of text.matchAll(/https?:\/\/[^\s<>"']+/g)) {
-    let u = m[0]
-    while (u && '.,;:!?]>)'.includes(u[u.length - 1])) {
-      if (u.endsWith(')') && (u.match(/\(/g) || []).length >= (u.match(/\)/g) || []).length) break
-      u = u.slice(0, -1)
-    }
-    if (u && !out.includes(u)) out.push(u)
-  }
-  return out
-}

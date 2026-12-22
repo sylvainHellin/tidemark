@@ -1,7 +1,7 @@
 {
   "name": "Tidemark",
   "short_name": "Tidemark",
-  "description": "Report pages, lessons, links and the tutor's jobs.",
+  "description": "Report pages and lessons.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

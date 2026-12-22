@@ -7,11 +7,7 @@ export function LessonsEmptyHowto() {
       <p className="mb-2 text-[15px] font-semibold tracking-[-0.01em] text-foreground">No pages yet</p>
       <p className="mb-2">The list shows the .html pages under the server's roots and the tutor's lessons.</p>
       <p>
-        Start one under{' '}
-        <a className="font-medium text-primary underline-offset-4 hover:underline" href="#/new">
-          New lesson
-        </a>
-        , or ask any agent: <code className="rounded-[4px] bg-foreground/[0.05] px-1.5 py-0.5 font-mono text-xs">tutor me on …</code>. The tutor skill files the lesson here.
+        Ask any agent for a lesson: <code className="rounded-[4px] bg-foreground/[0.05] px-1.5 py-0.5 font-mono text-xs">tutor me on …</code>. The tutor skill files it here.
       </p>
       <p className="mt-2">Started inside a repo that a vault project note names, the lesson is linked to that project. Link more later from the lesson's bar.</p>
     </div>

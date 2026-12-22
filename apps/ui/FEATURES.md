@@ -25,12 +25,12 @@ iOS `gesture*` events and Safari's own zoom cannot be produced headless.
 |---|---|---|---|---|
 | 1 | One build at `/` and `/app/`, root-relative URLs | ✓ | ✓ | test server and live (`/tutor/`, `/tutor/app/`): assets, `review-sync.js` from `<root>/lessons/` |
 | 2 | Trailing-slash fix | ✓ | ✓ | live `https://…/tutor` → `/tutor/` |
-| 3 | Desktop sidebar (All pages / New / Jobs badge / projects / areas / vault) **L** | ✓ | n/a | phone uses the tab bar (4) |
-| 4 | Phone header + tab bar (Pages / New / Jobs) + badge, 44 px targets, safe areas **L** | n/a | ✓ | desktop uses the sidebar (3) |
+| 3 | Desktop sidebar (All pages / Reading list / Task list / Lessons / projects / areas / vault) **L** | ✓ | n/a | phone uses the tab bar (4) |
+| 4 | Phone header + tab bar (Pages / Reading list / Task list), 44 px targets, safe areas **L** | n/a | ✓ | desktop uses the sidebar (3) |
 | 5 | Web Clip: manifest, icons, apple meta, standalone | ✓ | ✓ | served at both paths (curl); iOS standalone itself not testable headless |
 | 6 | Refresh button, toast "Updated" | ✓ | ✓ | sidebar button / header button |
 | 7 | Toasts (errors, confirmations) | ✓ | ✓ | e.g. "Write a topic or select a link", PATCH errors via store |
-| 8 | Document title per view | ✓ | ✓ | lesson title, New, Jobs, project |
+| 8 | Document title per view | ✓ | ✓ | lesson title, Lessons, project |
 | 9 | The one list, newest change first; List / Month **L** | ✓ | ✓ | 152 pages (149 reports, 3 tutor lessons) under Today / Yesterday / month headings; Month shows the same filtered pages on the board, footer "10 pages in November · 2 projects · 2 done" |
 | 10 | Lesson facts (topic, title, summary, date, projects, tags, counts, revised, status) **R** | ✓ | ✓ | D: hover preview of a chip, "+N" popover rows (title, topic · projects); P: list rows (title, projects, status) |
 | 11 | Projects with counts + "Not linked yet" **R** | ✓ | ✓ | D: sidebar list (dot, name, count); P: header list menu; the tile shelf was replaced |
@@ -40,7 +40,7 @@ iOS `gesture*` events and Safari's own zoom cannot be produced headless.
 | 15 | Search, `/` focuses it **R** | ✓ | ✓ | `/` + "urdf" → 1 chip in November, footer "Oct 2026 (1)" jumps; no match → "No match in November"; Esc clears |
 | 16 | Status tabs Open / Sent / Done / Archived / All **L** | ✓ | ✓ | Open 149, Done 2, Archived 1, All 152; Done after a status change lists the changed page first; 2026-11-26 as tabs: all five and the Tags button on one line at 390 px |
 | 17 | Stats **R** | ✓ | ✓ | the board footer (9) |
-| 18 | Empty library how-to, empty jobs | ✓ | ✓ | server on an empty lessons dir |
+| 18 | Empty library how-to | ✓ | ✓ | server on an empty lessons dir |
 | 19 | one iframe per page route, a link followed in the page moves the route (no extra history) | ✓ | ✓s | D: a cross-link adds exactly one entry (the hash), Back returns to the first lesson; P: same iframe switched |
 | 20 | reader.css + stacked wide tables **R** | ✓s | ✓ | P: `#tutor-app-css` present, 3 tables stacked (also after a cross-link); D loads it too, its rules apply < 720 px only |
 | 21 | ~~"Opened" ping~~ | n/a | n/a | removed with the one list: nothing showed it |
@@ -57,28 +57,6 @@ iOS `gesture*` events and Safari's own zoom cannot be produced headless.
 | 32 | Waiting / revising / attention state **R** | ✓ | ✓ | queued (lesson agent busy), running, attention (fake job); 2026-11-06 D: "Waiting for the tutor…" |
 | 33 | Auto reload when the revise job is done **R** | ✓ | ✓ | iframe reloaded, "Page revised" (2026-11-06 D: job reported done with curl) |
 | 34 | Review sync between devices | ✓ | ✓ | D answer → P; P answer → D after `localStorage.clear()`; P answer while D open → D reloads on focus |
-| 35 | Topic textarea | ✓ | ✓ | |
-| 36 | Project select (active first) | ✓ | ✓s | D via keyboard (a mouse click on an option clipped by the list edge hit nothing in the harness) |
-| 37 | Search the web checkbox, default on | ✓ | ✓ | job JSON `search` |
-| 38 | Multi-link textarea + live count | ✓ | ✓ | prose with 3 links (one in parentheses) → "Add 3 links" → 3 items |
-| 39 | Paste from clipboard (appends) | ✓s | ✓ | headless Chrome denies clipboard-read: fallback toast checked, then `readText` stubbed to check appending |
-| 40 | Note for added links | ✓ | ✓ | |
-| 41 | Ctrl/Cmd+Enter adds | ✓ | n/a | no hardware keyboard on the phone |
-| 42 | New links auto-selected, titles refreshed | ✓ | ✓ | Wikipedia title arrived |
-| 43 | Select / unselect / clear / count | ✓ | ✓ | |
-| 44 | Delete link with confirmation | ✓s | ✓ | AlertDialog, selection pruned |
-| 45 | "lesson ✓" marks on used links | ✓ | ✓ | after the job reported done |
-| 46 | Make a lesson (refuses empty, clears topic + selection) | ✓ | ✓ | job JSON: items, focus, project, search |
-| 47 | Jobs on the New page | ✓ | ✓ | "Recent jobs" (right column / below on the phone) |
-| 48 | Drafts restored after reload **R** | ✓ | ✓ | topic, project, search, links text, note, selection; 2026-11-06 D: topic |
-| 49 | `#/add?u=&n=` | ✓s | ✓ | link added, selected, `#/new` |
-| 50 | Home Screen / Shortcut help | ✓ | ✓ | collapsible |
-| 51 | Job states and badges | ✓ | ✓ | queued, running, attention, done, failed, cancelled |
-| 52 | Log viewer, refreshed, pinned to the end **R** | ✓ | ✓ | 2026-11-06: opened at both sizes, last stub line visible |
-| 53 | Stop / Cancel **R** | ✓ | ✓ | D: Stop running, Cancel queued; P: Stop; 2026-11-06 D: Stop on the attention job → cancelled |
-| 54 | Polling 5 s while active (20 s idle), "A lesson is ready" + Read, list reload | ✓ | ✓ | toast captured; a job created by another client appeared within 20 s |
-| 55 | Polling never resets or blurs typing **R** | ✓ | ✓ | 2 poll cycles while typing: same DOM node, value, focus, caret (2026-11-06 D: 12 s of typing, 5 s polls) |
-| 56 | Refresh on focus / visible | ✓ | ✓s | focus → lists + review pull |
 | 57 | Month board, ‹ › Today, ← →, opens on the newest lesson's month | ✓ | ✓ | Nov → Oct → Sep, → key, Today; P: same header, search below |
 | 58 | Day chips, click opens, hover preview, "+N more" popover | ✓ | n/a | 5 lessons on 3 Nov → 3 chips + "+2 more" → popover with 5 rows; chip → `#/r/<url>`; P uses the list (59) |
 | 59 | Phone: compact month with dots, list by day, tap a day scrolls | n/a | ✓ | 2, 3 and 5 Nov tapped: the day's heading lands under the header (room added below the last day) |
@@ -104,17 +82,16 @@ iOS `gesture*` events and Safari's own zoom cannot be produced headless.
 | 79 | Task list: `#/tasks`, its sidebar and header entries, Add to task list in the page's More menu, the row menu and the select bar, Space k, `tidemark tags` | ✓ | ✓ | Browser tests `AppTaskList` (empty state and title on `#/tasks`, the sidebar entry below Reading list, the page's More menu adds and then reads Remove from task list, the row menu offers it below the reading-list item and Undo puts the page back, a page marked Done keeps its tag and leaves the Open tab, the phone header picker lists it after Reading list, the palette finds it as "todo"), `AppTaskListSelect` (the select bar adds 2 picked pages with their other tags kept, a failed page stays selected with "Added 1 of 2 to the task list; 1 failed", the five buttons show whole from 320 to 899 px), `AppLeader` (Space k); unit tests `tests/tags.test.mjs`, `tests/page-commands.test.mjs`, `tests/test_tags_cli.py`. Manual run 2026-12-17, Chromium (Playwright) on a scratch server over copies of 4 pages, 1280×800 and 390×844, light. Screens: `.sync/screens/2026-12-17_task-list-*.png` |
 
 Not ported: nothing. Changed on purpose: the phone's one-tap Learning/Understood pill is now the same
-status menu as the desktop; the phone's "Make a lesson" bottom sheet is the New page itself
-(topic, project and search are always visible); the phone tab "Links" is now "New" (`#/links` still works)
-plus a "Jobs" tab.
+status menu as the desktop. Lessons come from the tutor skill and are listed at `#/lessons`; `#/new`, `#/links`,
+`#/jobs` and `#/add` show the list.
 
 ## App shell
 1. One build served at `/` and `/app/` (Vite `base: './'`); API, lessons and assets resolved against the app root (`./` or `../`). **W+M**
 2. Trailing-slash fix behind `tailscale serve` (`/tutor` → `/tutor/`). **W**
-3. Desktop: sidebar with All pages (count) / Reading list (count) / New lesson / Jobs (active-job badge), the projects with "Not linked yet", the areas, Vault link. **W** (+ jobs nav **new**)
-4. Phone: header (list picker, with All pages, Reading list, the projects and the areas, or title + refresh), bottom tab bar Pages / New / Jobs with active-job badge, 44 px targets, safe-area insets. **M**
+3. Desktop: sidebar with All pages (count) / Reading list (count) / Task list (count) / Lessons (count), the projects with "Not linked yet", the areas, Vault link. **W**
+4. Phone: header (list picker, with All pages, Reading list, Task list, Lessons, the projects and the areas), bottom tab bar Pages / Reading list / Task list, 44 px targets, safe-area insets. **M**
 5. Web Clip: manifest, icons 180/192/512, apple meta tags, standalone display, theme colour. **M**
-6. Refresh button (reload the pages + inbox, toast "Updated"). **M**
+6. Refresh button (reload the pages, toast "Updated"). **M**
 7. Toasts for errors and confirmations (Sonner). **W+M**
 8. Document title per view. **W**
 
@@ -144,35 +121,9 @@ plus a "Jobs" tab.
 29. A lesson made after the list loaded is found at `#/l/<slug>` (reload once before "No lesson …"). **M**
 30. ~~Review bar under the page~~: removed with the lesson reader; the page's comments button counts what is ready and Send to agent in its More menu sends it. **W+M**
 31. ~~Send to tutor~~: removed, since it queued a tuios revise job; the page's own Send to agent (More menu, `template/agent-send.js`) sends its export to the agent session that wrote it. **new**
-32. ~~Waiting / revising / attention state of a revise job in the reader~~: removed with the lesson reader; nothing in the app starts a revise job since Send to tutor went, and the Jobs view still shows any. **W+M**
+32. ~~Waiting / revising / attention state of a revise job in the reader~~: removed with the lesson reader; nothing in the app starts a revise job since Send to tutor went. **W+M**
 33. ~~Auto reload when a revise job finishes~~: removed with 32. **W+M**
 34. Review sync (`review-sync.js`): the server puts it and the stored review state into the head of every page it serves, so the page itself pulls, pushes while reading and on leaving; the app no longer runs its own copy (`src/lib/sync.ts` removed). **W+M**
-
-## New lesson (`#/new`, also `#/links`)
-35. Topic textarea ("What do you want to learn?"). **W+M**
-36. Project select (active projects first). **W+M**
-37. "Search the web for more sources" checkbox, on by default. **W+M**
-38. Shared link inbox: multi-link textarea (any text with links in it), live count of links found. **W+M**
-39. Paste-from-clipboard button that appends to the textarea. **M**
-40. Note for the added links. **W+M**
-41. Ctrl/Cmd+Enter adds the links. **W**
-42. Newly added links are auto-selected; titles refreshed a moment later. **W+M**
-43. Select / unselect links, clear selection, count "N links selected / topic only". **W+M**
-44. Delete a link (with confirmation). **W+M**
-45. "lesson ✓" marks on links already used, linking to the lesson. **W+M**
-46. Make a lesson → `POST api/jobs` {items, focus, project, search}; refuses empty; clears topic + selection on success. **W+M**
-47. Lessons in progress shown on the page. **W**
-48. Drafts (topic, links text, note, project, search, selection) in localStorage, restored on reload; selections of deleted links forgotten. **W+M**
-49. `#/add?u=<url>&n=<note>` (iOS Shortcut target) adds the link, then shows New. **M**
-50. Help: Add to Home Screen and Share-Sheet Shortcut. **M**
-
-## Jobs (`#/jobs`)
-51. Jobs list with status badges: queued ("waits for the job before it"), running (writing / revising, started … ago), attention (waiting in tuios session "tutor"), done (Read), failed (error), cancelled. **W+M**
-52. Log viewer (agent window screen), refreshed while open, stays scrolled to the bottom. **W+M**
-53. Stop (running / attention) and Cancel (queued). **W+M**
-54. 5 s polling while a job is active; "A lesson is ready" toast and list reload. **W+M**
-55. Polling refreshes lists only: never resets, re-mounts or blurs what is being typed. **W+M**
-56. Refresh the pages and jobs when the window gets focus / becomes visible. **W+M**
 
 ## Board, reading and look (redesign 2026-11-06)
 57. Month (the list's switch) shows the pages as a calendar board by the date in their name: header = month, ‹ ›, Today; Mon-first 7-column grid; ← → change the month; opens on the newest page's month; the month is kept per list (`#/`, `#/p/<id>`, `#/unlinked`, an area) while a page is open. **new**

@@ -4183,7 +4183,7 @@ class AppLessons(InApp):
             super().setUp()
 
     def tutor_lesson(self):
-        d = self.dir / "lessons" / "how-knots-hold"
+        d = self.dir / "lessons" / "2026-12-01_how-knots-hold"
         d.mkdir(parents=True)
         (d / "index.html").write_text('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>How knots hold</title>'
                                       '</head><body><main><h1>How knots hold</h1></main></body></html>')
@@ -4260,7 +4260,7 @@ class AppTaskList(InApp):
         self.assertEqual(self.page.title(), "Task list · Tidemark")
         nav = self.page.locator("aside nav").first.get_by_role("link")
         expect(nav).to_have_text([re.compile("^All pages"), re.compile("^Reading list"), re.compile("^Task list"),
-                                  re.compile("^New lesson"), re.compile("^Jobs")])
+                                  re.compile("^Lessons")])
         expect(self.page.locator("aside").get_by_role("link", name=re.compile("^Task list"))).to_have_attribute("aria-current", "page")
 
     def test_more_menu_adds_the_page_and_the_list_shows_it(self):
@@ -4612,9 +4612,9 @@ class AppViewPalette(InApp):
     def test_lists_only_the_actions_the_view_offers(self):
         self.open_list()
         self.page.keyboard.press("Control+K")
-        for name in ("Show Done", "Show All", "Month view", "Search", "New lesson", "Jobs", "Dark mode"):
+        for name in ("Show Done", "Show All", "Month view", "Search", "Task list", "Lessons", "Dark mode"):
             expect(self.option(name)).to_have_count(1)
-        for name in ("Show Open", "List view", "All pages", "Previous month", "Make a lesson", "Light mode"):
+        for name in ("Show Open", "List view", "All pages", "Previous month", "New lesson", "Jobs", "Light mode"):
             expect(self.option(name)).to_have_count(0)
         self.page.keyboard.press("Escape")
         self.page.get_by_role("radio", name="Month").click()
@@ -4623,11 +4623,11 @@ class AppViewPalette(InApp):
             expect(self.option(name)).to_have_count(1)
         expect(self.option("Month view")).to_have_count(0)
         self.page.keyboard.press("Escape")
-        self.page.goto(self.base + "/#/new")
-        self.page.get_by_role("button", name="Make a lesson").wait_for()
+        self.page.goto(self.base + "/#/lessons")
+        expect(self.page.locator("aside").get_by_role("link", name="Lessons")).to_have_attribute("aria-current", "page")
         self.page.keyboard.press("Control+K")
-        expect(self.option("Make a lesson")).to_have_count(1)
-        for name in ("Month view", "Show Done", "Search", "New lesson"):
+        expect(self.option("All pages")).to_have_count(1)
+        for name in ("Month view", "Lessons"):
             expect(self.option(name)).to_have_count(0)
 
     def test_a_command_does_what_its_button_does(self):
@@ -4676,7 +4676,7 @@ class AppViewPalette(InApp):
         expect(search).to_be_focused()
 
     def test_a_command_the_view_no_longer_offers_does_not_run(self):
-        self.page.goto(self.base + "/#/jobs")
+        self.page.goto(self.base + "/#/reading")
         self.page.evaluate("() => { location.hash = '#/' }")
         self.page.get_by_role("link", name="Tide tables").first.wait_for()
         self.page.keyboard.press("Control+K")
@@ -4685,21 +4685,24 @@ class AppViewPalette(InApp):
         self.page.keyboard.press("Control+K")
         expect(self.option("Mark selected Archived")).to_have_count(1)
         self.page.go_back()
-        self.page.wait_for_url("**/#/jobs")
+        self.page.wait_for_url("**/#/reading")
         patches = []
         self.page.on("request", lambda r: patches.append(r.url) if r.method == "PATCH" else None)
         self.option("Mark selected Archived").click()
         expect(self.palette()).to_have_count(0)
         self.page.wait_for_timeout(300)
-        self.assertEqual(patches, [], "the Jobs view has no selection to archive")
+        self.assertEqual(patches, [], "the empty reading list has no selected page to archive")
         with urllib.request.urlopen(self.base + "/api/items") as r:
             tides = next(i for i in json.loads(r.read())["items"] if i["url"] == "/documents/tides.html")
         self.assertEqual(tides["status"], "open")
 
-    def test_mod_k_leaves_an_open_select_alone(self):
-        self.page.goto(self.base + "/#/new")
-        self.page.get_by_role("button", name="Make a lesson").wait_for()
-        self.page.get_by_role("combobox", name="Project").click()
+    def test_mod_k_leaves_an_open_tags_menu_alone(self):
+        with urllib.request.urlopen(self.base + "/api/items") as r:
+            rid = json.loads(r.read())["items"][0]["id"]
+        urllib.request.urlopen(urllib.request.Request(f"{self.base}/api/items/{rid}", method="PATCH", data=b'{"tags": ["sea"]}',
+                                                      headers={"Content-Type": "application/json"})).close()
+        self.open_list()
+        self.page.get_by_role("button", name="Tags").click()
         listbox = self.page.get_by_role("listbox")
         expect(listbox).to_be_visible()
         self.page.keyboard.press("Control+K")
@@ -6239,11 +6242,11 @@ class GoHome(InApp):
     def test_the_app_palette_finds_all_pages_by_home_and_library(self):
         for query in ("home", "library"):
             with self.subTest(query=query):
-                self.page.goto(self.base + "/#/jobs")
+                self.page.goto(self.base + "/#/tasks")
                 self.page.wait_for_load_state()
                 # From #/ the goto only changes the hash, so the app may still show home, which offers no All pages,
                 # when Ctrl+K takes the commands on offer.
-                expect(self.page.locator('nav a[href="#/jobs"]').first).to_have_attribute("aria-current", "page")
+                expect(self.page.locator('nav a[href="#/tasks"]').first).to_have_attribute("aria-current", "page")
                 self.page.keyboard.press("Control+K")
                 palette = self.page.get_by_role("dialog", name="Commands")
                 expect(palette).to_be_visible()
@@ -6602,7 +6605,7 @@ class HomeByName(InApp):
     def test_the_app_palette_finds_all_pages_by_homepage(self):
         for query in ("homepage", "go home"):
             with self.subTest(query=query):
-                self.page.goto(self.base + "/#/jobs")
+                self.page.goto(self.base + "/#/tasks")
                 self.page.wait_for_load_state()
                 self.page.keyboard.press("Control+K")
                 palette = self.page.get_by_role("dialog", name="Commands")

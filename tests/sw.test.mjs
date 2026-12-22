@@ -494,7 +494,7 @@ test('a new shell whose hashed asset cannot be cached is not saved (it would not
 // install (offline.ts LISTS, sent with tidemark:warm once the worker controls the app).
 const STORE = readFileSync(new URL('../apps/ui/src/lib/store.ts', import.meta.url), 'utf8')
 const OFFLINE = readFileSync(new URL('../apps/ui/src/lib/offline.ts', import.meta.url), 'utf8')
-const loadPagesSrc = STORE.slice(STORE.indexOf('async loadPages()'), STORE.indexOf('async loadInbox()'))
+const loadPagesSrc = STORE.slice(STORE.indexOf('async loadPages()'), STORE.indexOf('async patchItem('))
 const LIST_CALLS = [...loadPagesSrc.matchAll(/api<[^>]*>\('([\w/.-]+)'\)/g)].map((m) => `api/${m[1]}`).sort()
 const LISTS = [...OFFLINE.match(/const LISTS = \[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).sort()
 

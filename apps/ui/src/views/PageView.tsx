@@ -394,7 +394,7 @@ function mountBar(d: Document, a: BarActions): boolean {
   return true
 }
 
-/** #/l/<slug> (old links, lesson-to-lesson links inside a page, the tutor's jobs): the page reader of that lesson. */
+/** #/l/<slug> (old links, lesson-to-lesson links inside a page): the page reader of that lesson. */
 export function LessonRedirect({ slug }: { slug: string }) {
   const pages = useStore((s) => s.pages)
   const loaded = useStore((s) => s.pagesLoaded)

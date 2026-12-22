@@ -4,12 +4,11 @@
      #/unlinked         the list of pages without a project
      #/reading          the reading list: the pages with the tag reading-list
      #/tasks            the task list: the pages with the tag task-list
+     #/lessons          the lessons: the pages with the tag lesson, the tutor's included
      #/reports[?area=a]  the list of one area (first folders under a root); without an area, the whole list
      #/l/<slug>         a lesson by its slug (a tutor lesson, or a page with the lesson tag: page-<hash>); goes on to #/r/<url>
      #/r/<url>          read one page in the app, a lesson included (url: its server path, encoded)
-     #/new              new lesson: topic, project, shared link inbox   (#/links: old phone tab, same page)
-     #/jobs             lesson and revision jobs
-     #/add?u=<url>&n=<note>   add a link (iOS Shortcut target), then #/new */
+   Any other route shows the one list, #/new, #/links, #/jobs and #/add of the old screens too. */
 import { useSyncExternalStore } from 'react'
 import { APP_ROOT, appRootOf, pageUrl, rootUrl, type Item } from './api'
 
@@ -20,11 +19,9 @@ export type Route =
   | { name: 'reading' }
   | { name: 'tasks' }
   | { name: 'lesson'; slug: string }
-  | { name: 'new' }
-  | { name: 'jobs' }
+  | { name: 'lessons' }
   | { name: 'area'; area: string }
   | { name: 'page'; url: string }
-  | { name: 'add'; url: string; note: string }
 
 export function parse(hash: string): Route {
   const h = hash.replace(/^#\/?/, '')
@@ -43,15 +40,10 @@ export function parse(hash: string): Route {
   if (parts[0] === 'unlinked') return { name: 'unlinked' }
   if (parts[0] === 'reading') return { name: 'reading' }
   if (parts[0] === 'tasks') return { name: 'tasks' }
-  if (parts[0] === 'new' || parts[0] === 'links') return { name: 'new' }
-  if (parts[0] === 'jobs') return { name: 'jobs' }
+  if (parts[0] === 'lessons') return { name: 'lessons' }
   if (parts[0] === 'reports') {
     const area = new URLSearchParams(qs || '').get('area') || ''
     return area ? { name: 'area', area } : { name: 'home' }
-  }
-  if (parts[0] === 'add') {
-    const q = new URLSearchParams(qs || '')
-    return { name: 'add', url: q.get('u') || q.get('url') || q.get('text') || '', note: q.get('n') || q.get('note') || '' }
   }
   return { name: 'home' }
 }
@@ -80,11 +72,11 @@ export function navigate(hash: string, opts: { replace?: boolean } = {}) {
   }
 }
 
-export const lessonHash = (slug: string) => `#/l/${encodeURIComponent(slug)}`
 export const projectHash = (id: string) => `#/p/${encodeURIComponent(id)}`
 export const pageHash = (url: string) => `#/r/${encodeURIComponent(url.replace(/^\//, ''))}`
 export const readingHash = '#/reading'
 export const tasksHash = '#/tasks'
+export const lessonsHash = '#/lessons'
 export const areaHash = (area = '') => (area ? `#/reports?area=${encodeURIComponent(area)}` : '#/')
 /** Where a page of the list opens: the page reader, for a lesson too. */
 export const itemHash = (i: Pick<Item, 'url'>) => pageHash(i.url)

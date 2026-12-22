@@ -165,10 +165,6 @@
 }
 
 @keyframes tl-load { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
-@keyframes tl-pulse { 50% { opacity: .35; } }
-@keyframes tl-ping { 0% { transform: scale(1); opacity: .55; } 80%, 100% { transform: scale(2.4); opacity: 0; } }
-.animate-tl-pulse { animation: tl-pulse 1.4s ease-in-out infinite; }
-.animate-tl-ping { animation: tl-ping 1.6s cubic-bezier(0, 0, .2, 1) infinite; }
 .scrollbar-none { scrollbar-width: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
 @keyframes tl-flash { from { background: color-mix(in oklch, var(--primary) 9%, transparent); } to { background: transparent; } }

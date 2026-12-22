@@ -32,14 +32,6 @@ export function ago(ts?: number | null): string {
   return new Date(ts * 1000).toISOString().slice(0, 10)
 }
 
-export function host(u: string): string {
-  try {
-    return new URL(u).host.replace(/^www\./, '')
-  } catch {
-    return u
-  }
-}
-
 /* 12 soft hues, evenly spread; FNV-1a picks one per project id */
 const HUES = [25, 55, 85, 125, 160, 190, 215, 245, 275, 305, 335, 5]
 

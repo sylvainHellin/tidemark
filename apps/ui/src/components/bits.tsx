@@ -101,10 +101,6 @@ export function StatusBadge({ status, className }: { status: Status; className?:
   )
 }
 
-export function Spinner({ className }: { className?: string }) {
-  return <span aria-hidden className={cn('inline-block size-3.5 shrink-0 animate-spin rounded-full border-[1.5px] border-primary/20 border-t-primary', className)} />
-}
-
 /** A tooltip for an icon button: on hover (and keyboard focus) on desktop; none on a phone. Focus that comes back
     to the button after a menu or dialog closes does not open it. */
 export function IconTip({ label, children, side }: { label: ReactNode; children: ReactNode; side?: 'top' | 'bottom' | 'left' | 'right' }) {
@@ -174,28 +170,6 @@ export function ResponsiveDialog({
         {footer ? <SheetFooter className="flex-row justify-end gap-2 px-4 pt-4 pb-1">{footer}</SheetFooter> : null}
       </SheetContent>
     </Sheet>
-  )
-}
-
-export function PageHeader({ title, description, children, className }: { title: ReactNode; description?: ReactNode; children?: ReactNode; className?: string }) {
-  return (
-    <header className={cn('mb-8 flex items-start gap-4', className)}>
-      <div className="min-w-0 flex-1">
-        <h1 className="text-xl font-semibold tracking-[-0.02em]">{title}</h1>
-        {description ? <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-muted-foreground">{description}</p> : null}
-      </div>
-      {children}
-    </header>
-  )
-}
-
-/** A tiny muted label over a list. */
-export function SectionLabel({ children, aside, className }: { children: ReactNode; aside?: ReactNode; className?: string }) {
-  return (
-    <div className={cn('mt-8 mb-2 flex items-baseline justify-between gap-3', className)}>
-      <h2 className="text-xs font-medium text-muted-foreground">{children}</h2>
-      {aside ? <div className="text-xs text-muted-foreground">{aside}</div> : null}
-    </div>
   )
 }
 

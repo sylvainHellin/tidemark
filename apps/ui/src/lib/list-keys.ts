@@ -7,7 +7,7 @@
 import { useEffect } from 'react'
 
 const KEY = 'bn-vim'
-export const BLOCKING = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"],[data-slot="select-content"]'
+export const BLOCKING = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"]'
 
 /** Vim keys on now: the stored switch, else on unless the main pointer is coarse (a touch screen). */
 export function vimKeys(): boolean {
