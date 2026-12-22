@@ -71,6 +71,8 @@ pause_syncthing() {  # the folders that hold, or lie in, a served root, _data or
   done <<<"$folders"
 }
 
+still_paused() { sort -u "$PAUSED" | paste -sd ' ' -; }
+
 resume_syncthing() {  # then wait for the folders to settle, and name the conflicts that brought
   local id ids end new
   ids=$(sort -u "$PAUSED")
@@ -78,7 +80,7 @@ resume_syncthing() {  # then wait for the folders to settle, and name the confli
   for id in $ids; do
     if ! syncthing PATCH "config/folders/$id" '{"paused": false}'; then
       echo "$id" >>"$PAUSED"
-      say "Syncthing folder $id IS STILL PAUSED: resume it by hand, or deploy again"
+      say "Syncthing folder $id did not resume: do it by hand, or deploy again"
       continue
     fi
     say "Syncthing folder $id resumed"
@@ -158,6 +160,10 @@ finish() {
     rm -rf "$work"
   fi
   if ((code)); then say "FAILED, nothing deployed" >&2; fi
+  if [[ -s $PAUSED ]]; then
+    say "Syncthing folders STILL PAUSED: $(still_paused)" >&2
+    if ((code == 0)); then code=1; fi
+  fi
   exit "$code"
 }
 
