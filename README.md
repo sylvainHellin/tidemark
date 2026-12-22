@@ -98,6 +98,7 @@ Tests: `uv run pytest` and `node --test tests/*.test.mjs`.
 The browser tests (`tests/test_browser.py`) open pages in headless Chromium and WebKit through Playwright and need two things first:
 
 - Both engines: `uv run playwright install chromium-headless-shell webkit`, once per machine and again when Playwright's version changes; the tests of a missing engine skip.
+  On a fresh Linux host add `--with-deps`, which also installs the system libraries the engines need (apt, with sudo).
 - The app build: `scripts/build-ui.sh`, once per checkout and again after a change in `apps/ui` or in an ignore file such as `.gitignore`; without a build of the current sources, pytest stops at collection and names the script.
 
 ## Where things live

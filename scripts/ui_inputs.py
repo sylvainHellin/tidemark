@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print a hash of everything the app build reads, which scripts/build-ui.sh keeps in dist/.inputs-sha256.
 
-Usage: python3 scripts/ui_inputs.py [UI_DIR]     (default: apps/ui of this checkout)
+Usage: uv run --no-project scripts/ui_inputs.py [UI_DIR]     (default: apps/ui of this checkout)
 
 It covers the path and the bytes of every file under UI_DIR but node_modules (pnpm-lock.yaml stands for it) and dist,
 FEATURES.md included, since Tailwind looks for class names in every file there; and the ignore files above UI_DIR, since
