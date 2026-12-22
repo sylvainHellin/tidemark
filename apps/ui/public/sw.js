@@ -20,9 +20,8 @@
                                     (permalinkTarget), and with a query string to the page itself, as the server does
                                     (permalinkLanding); the reader of the root's shell, or of /app/ when only the
                                     phone entry point's shell is saved
-     api/items, api/projects        network first as the pages are, so the list shows on a train
-     PATCH, POST api/items*, api/send
-                                    the server's answer, the saved lists deleted before it is given (change)
+     api/items, api/projects        network first as the pages are, so the list shows on a train; a saved list may be from
+                                    before a change the reader made, which the app lays over it (kept-changes.ts)
      api/theme.css                  stale-while-revalidate, also on a reload: the app shows nothing before it has it
      the rest of api/*, other methods, Range requests, media, other origins, a page's live reload fetch
      (X-Tidemark-Live header, review-sync.js), an earlier round of a page (?round=, with or without &compare=)
@@ -63,7 +62,6 @@ var TidemarkSW = (function () {
     meta: 'tidemark-meta-' + VERSION, // the record of what auto saved
   }
   var API = { 'api/items': 'network-first', 'api/projects': 'network-first', 'api/theme.css': 'swr' }
-  var CHANGES = /^api\/(items(\/|$)|send$)/ // a write here changes what the lists say of a page
   var NEVER = { 'sw.js': 1, healthz: 1, 'index.json': 1 }
   var STATIC = /\.(css|js|mjs|png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|webmanifest)$/i
   var PAGE = /\.html?$/i
@@ -84,7 +82,7 @@ var TidemarkSW = (function () {
   /* r: {url, method, range (a Range header), mode, cache (the request's cache mode), live (an X-Tidemark-Live
      header)}; scope: the registration's scope. */
   function strategy(r, scope) {
-    if (r.range || r.live) return NETWORK
+    if (r.method !== 'GET' || r.range || r.live) return NETWORK
     var u, s
     try {
       u = new URL(r.url)
@@ -94,7 +92,6 @@ var TidemarkSW = (function () {
     }
     if (u.origin !== s.origin || u.pathname.indexOf(s.pathname) !== 0) return NETWORK
     var rel = u.pathname.slice(s.pathname.length)
-    if (r.method !== 'GET') return r.method !== 'HEAD' && CHANGES.test(rel) ? { kind: 'change' } : NETWORK
     if (isRound(u)) return NETWORK
     var key = u.origin + u.pathname + u.search
     var fresh = r.cache === 'no-cache' || r.cache === 'reload' || r.cache === 'no-store'
@@ -465,23 +462,6 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
           }
           return Promise.resolve(hit)
         })
-      })
-    }
-
-    /* A change to a page that the server took (its status, tags, title, sent) makes the saved lists old: they are deleted
-       before the app hears that it worked, so none can be shown after it, and an older answer still on its way is not
-       saved. New ones are saved once a second has passed without a change. */
-    var changes = 0
-    function change(e, s) {
-      return fetch(e.request).then(function (res) {
-        if (res.status >= 300) return res
-        var lists = ['api/items', 'api/projects'].map(function (rel) { return plan({ url: new URL(rel, scope).href, method: 'GET' }) })
-        lists.forEach(function (l) { l.life = s.life })
-        var mine = ++changes
-        e.waitUntil(new Promise(function (r) { setTimeout(r, 1000) }).then(function () {
-          if (mine === changes && s.life === life) return warm(lists.map(function (l) { return l.key }))
-        }))
-        return Promise.all(lists.map(forget)).then(function () { return res })
       })
     }
 
@@ -878,8 +858,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     self.addEventListener('fetch', function (e) {
       var s = strategyOf(e.request)
       if (closed) return
-      if (s.kind === 'change') e.respondWith(change(e, s))
-      else if (s.kind !== 'network') e.respondWith(handle(e, s))
+      if (s.kind !== 'network') e.respondWith(handle(e, s))
     })
     self.addEventListener('message', function (e) {
       var d = e.data || {}, port = e.ports && e.ports[0]

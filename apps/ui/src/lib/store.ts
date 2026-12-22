@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { api, isActive, type InboxItem, type Item, type Job, type Project, type Status } from './api'
 import { useDraft } from './draft'
 import { setProjectOrder } from './format'
+import { keptChanges } from './kept-changes'
 import { lessonHash, navigate } from './router'
 import { serialByKey } from './serial'
 import { TAG_LISTS, type TagList } from './tags'
@@ -76,7 +77,7 @@ interface State {
   cancelJob(id: string): Promise<void>
 }
 
-let changes = 0 // the reader's changes the server has taken (loadPages)
+const kept = keptChanges(localStorage) // the reader's changes the server has taken (loadPages)
 let pollT: ReturnType<typeof setTimeout> | undefined
 
 export const useStore = create<State>()((set, get) => {
@@ -103,7 +104,7 @@ export const useStore = create<State>()((set, get) => {
   /** PATCH api/items/<id> and put the page the server sends back into the list; no toast. */
   async function sendPatch(id: string, body: ItemPatch): Promise<Item> {
     const m = await api<Item>(`items/${encodeURIComponent(id)}`, { method: 'PATCH', body })
-    changes++
+    kept.add([m])
     const next = withUnknown(m)
     set({ pages: newestFirst(get().pages.map((i) => (i.url === next.url ? next : i))) })
     return next
@@ -154,12 +155,10 @@ export const useStore = create<State>()((set, get) => {
     setBoard: (key, ym) => set({ board: { key, ym } }),
 
     async loadPages() {
-      const before = changes
       try {
         const [l, p] = await Promise.all([api<{ items: Item[] }>('items'), api<{ projects: Project[] }>('projects')])
-        if (changes !== before) return await get().loadPages() // the lists may be from before the change: asked for again
         setProjectOrder(p.projects.map((x) => x.id))
-        set({ pages: l.items, projects: p.projects, pagesLoaded: true, loadError: null })
+        set({ pages: newestFirst(kept.over(l.items)), projects: p.projects, pagesLoaded: true, loadError: null })
       } catch (e) {
         set({ pagesLoaded: true, loadError: (e as Error).message })
         throw e
@@ -213,7 +212,7 @@ export const useStore = create<State>()((set, get) => {
     async patchMany(ids, status) {
       try {
         const r = await api<{ items: Item[] }>('items', { method: 'PATCH', body: { ids, status } })
-        changes++
+        kept.add(r.items)
         const next = new Map(r.items.map((m) => [m.url, withUnknown(m)]))
         set({ pages: newestFirst(get().pages.map((i) => next.get(i.url) || i)) })
         return r.items
