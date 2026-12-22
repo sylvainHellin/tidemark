@@ -14,7 +14,6 @@ import json
 import mimetypes
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -1005,7 +1004,11 @@ class HighlightMode(Browser):
 
     def mouse_drag(self, a: tuple[float, float], b: tuple[float, float]) -> None:
         m = self.page.mouse
-        m.move(*a); m.down(); m.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); m.move(*b); m.up()
+        m.move(*a)
+        m.down()
+        m.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        m.move(*b)
+        m.up()
 
     def pointer_drag(self, kind: str, a: tuple[float, float], b: tuple[float, float]) -> dict:
         """A drag by a pen or a finger as pointer and touch events; says which events had their default prevented."""
@@ -2786,7 +2789,9 @@ class PageCursor(Browser):
         self.assertTrue(d["shown"] and 60 < d["top"] < 800, d)
 
     def test_a_wide_table_scrolls_itself_to_show_the_cursor(self):
-        cells = lambda r: "".join(f"<td>r{r}c{c}</td>" for c in range(13))
+        def cells(r: int) -> str:
+            return "".join(f"<td>r{r}c{c}</td>" for c in range(13))
+
         head = "<tr>" + "".join(f"<th>H{c}</th>" for c in range(13)) + "</tr>"
         body = "<p>Before.</p><table>" + head + "".join(f"<tr>{cells(r)}</tr>" for r in range(45)) + "</table><p>After.</p>"
         self.page.set_viewport_size({"width": 390, "height": 800})
@@ -6101,7 +6106,12 @@ class AppLeader(InApp):
     def test_a_held_esc_that_cancels_leaves_the_bar_shown(self):
         # report.js comes late, so the app's Esc listener (wired as soon as the page's document exists) runs first
         serve = app.Handler._template
-        late = lambda h, rel: (threading.Event().wait(0.5) if rel == "report.js" else None, serve(h, rel))[1]
+
+        def late(handler, rel):
+            if rel == "report.js":
+                threading.Event().wait(0.5)
+            return serve(handler, rel)
+
         with mock.patch.object(app.Handler, "_template", late):
             self.open_app()
         inner = self.page.frames[1]
