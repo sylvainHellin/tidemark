@@ -12,8 +12,9 @@
 # lessons_dir = "~/lessons"
 
 # Folder of the server's state: comments, answers, statuses, tags, sends and rounds. No file in it is listed or
-# served as a page, also when it lies under a root. Default: <lessons_dir>/_data. After a change, move the old
-# folder there yourself with the server stopped; nothing is moved for you.
+# served as a page, also when it lies under a root; a folder that is or holds a root or lessons_dir is refused.
+# Default: <lessons_dir>/_data. After a change, move the old folder there yourself with the server stopped; nothing
+# is moved for you.
 # data_dir = "~/lessons/_data"
 
 # Look of new pages: plain, tum, basenord (template/themes/), or a path to your own .css file

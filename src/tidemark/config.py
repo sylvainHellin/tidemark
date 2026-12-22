@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import THEMES_DIR
+from .server.reports import in_folder
 
 FIGURE_BACKENDS = ("texfig", "matplotlib", "none")
 KNOWN_KEYS = {
@@ -213,6 +214,10 @@ def load(path: Path | None = None) -> Config:
 
     cfg.lessons_dir = _path(data, "lessons_dir") or default_lessons_dir()
     cfg.data_dir = _path(data, "data_dir") or default_data_dir(cfg.lessons_dir)
+    for name, folder in (*((f"the root {n}", f) for n, f in cfg.roots.items()), ("lessons_dir", cfg.lessons_dir)):
+        if in_folder(folder.resolve(), cfg.data_dir):  # no file in the data folder is served
+            raise ConfigError(f"{path}: data_dir ({cfg.data_dir}) holds {name} ({folder}), so none of its pages would be "
+                              "served; give the server's state a folder of its own")
     cfg.theme = _str(data, "theme", "") or "plain"
     cfg.lesson_theme = _str(data, "lesson_theme", "") or cfg.theme
     cfg.app_theme = _str(data, "app_theme", "") or cfg.lesson_theme

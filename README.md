@@ -48,7 +48,7 @@ The config is `~/.config/tidemark/config.toml` (`TIDEMARK_CONFIG` overrides the 
 The keys a new machine usually sets:
 
 - `lessons_dir`: the folder that holds the lessons.
-- `data_dir`: the folder of the server's state (comments, statuses, sends, rounds), by default `<lessons_dir>/_data`; to change it, stop the server and move the old folder there.
+- `data_dir`: the folder of the server's state (comments, statuses, sends, rounds), by default `<lessons_dir>/_data`; it may lie in a root or in `lessons_dir`, but not be or hold one; to change it, stop the server and move the old folder there.
 - `theme`, `lesson_theme` and `app_theme`: `plain`, `tum`, `basenord`, or the path to any stylesheet that overrides the template's tokens; `app_theme` gives the library app its colours and fonts and defaults to `lesson_theme`.
 - `figure_backend`: `matplotlib`, `texfig` (with `texfig_dir`), or `none`.
 - `[roots]` and `base_url`: the folders the server publishes and the address it is reached at, for the links `tidemark url` prints.
