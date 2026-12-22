@@ -80,6 +80,7 @@ tidemark lesson new <slug> --title T [--project ID] [...]      # lesson folder i
 tidemark fig build <file.tex|file.py>                          # figure via tex-fig or matplotlib
 tidemark config                                                # effective configuration
 tidemark migrate-items                                         # once, with the server stopped: _data/pages.json into _data/items.json
+tidemark migrate [--list]                                      # run (or list) the pending one-time steps; the deploy script does it
 ```
 
 New pages link `template/` by `file://` path, with the theme and the Vim keys default from the config, so they open from disk with no server.
@@ -156,6 +157,15 @@ The proxy has to pass `text/event-stream` responses through unbuffered, as Caddy
 An old address can stay alive as a redirect: `tailscale serve` on the old port to a loopback site of the proxy that answers `redir https://tidemark.example.com{uri} 308`.
 The app's offline worker on the old address checks `/sw.js` for updates and cannot follow a redirect, so that path answers 200 (no-store) with a worker that deletes the caches, unregisters itself and calls `navigate()` on each open window to the same path on the new address.
 On an iPhone, open the `base_url` address in Safari and use Share, Add to Home Screen.
+
+### Deploy
+
+`scripts/deploy.sh`, run on the server (`ssh homeserver code/side-projects/tidemark/scripts/deploy.sh`), brings the running service to the upstream main.
+It builds the new version in a temporary worktree while the old service runs, since the service reads `template/` and `apps/ui/dist` from its checkout on every request, then stops the service, switches the checkout and `dist`, starts it again and waits up to 20 s for a 200 from `/api/items`.
+When `tidemark migrate --list` names pending steps, it also pauses the Syncthing folders that hold the served roots, `_data` or a file to write, backs up `_data` and every listed file to `~/.local/state/tidemark/backups/<timestamp>/` (otherwise only `items.json`), runs the steps, and names any new `*.sync-conflict-*` file once Syncthing has resumed.
+A failed build leaves the old service untouched; a failure or signal after the stop puts back the commit, `dist` and the files the steps changed.
+Only a deploy killed outright (`kill -9`, power loss) puts nothing back: the next run resumes Syncthing and finishes the pending steps, and the backup folder holds the files as they were.
+The variables at the top of the script point it at a test setup.
 
 An open page follows its file: `GET /api/pages/events?url=<page url>` is a Server-Sent Events stream that sends `change` with the file's new revision (the `X-Tidemark-Revision` header the page answers with) within about a second of a write, and `gone` when the file is deleted or moved.
 The server polls the file every half second, one poller per file for all its readers, with a heartbeat every 20 seconds, and a page holds its stream only while visible; `review-sync.js` then fetches the page's new HTML and hands it to `bn.liveUpdate`, never reloading, so a comment being typed survives.
