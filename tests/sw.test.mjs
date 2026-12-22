@@ -404,10 +404,11 @@ const shellOver = async (files) => {
 }
 
 test('a new shell is served at once and saved with its files, although its icon, manifest and theme answer 404; older files go', async () => {
-  const w = await shellOver({ '': NEW_SHELL, 'assets/index-NEW.js': 'export {}' })
+  const w = await shellOver({ '': NEW_SHELL, 'assets/index-NEW.js': 'export {"new build"}' })
   assert.equal(await (await w.open(SCOPE)).text(), NEW_SHELL)
   assert.equal(await w.text(SW.CACHES.pages, SCOPE), NEW_SHELL)
   assert.deepEqual(await w.keys(SW.CACHES.assets), [SCOPE + 'assets/index-NEW.js'])
+  assert.equal(await w.text(SW.CACHES.assets, SCOPE + 'assets/index-NEW.js'), 'export {"new build"}')
 })
 
 test('a new shell whose hashed asset cannot be cached is not saved (it would not work offline)', async () => {
