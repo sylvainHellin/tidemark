@@ -177,14 +177,22 @@ def skipped_dir(name: str) -> bool:
     return (name.startswith(".") and name not in SERVED_DOT_DIRS) or name in SKIP_DIRS
 
 
-def servable(path: Path, roots: dict[str, Path], data_dir: Path) -> tuple[str, Path] | None:
+def servable(path: Path, roots: dict[str, Path], data_dir: Path,
+             known: dict[Path, bool] | None = None) -> tuple[str, Path] | None:
     """The first root (in config order) that may serve a file, and the file's path under it, judged on the file
     the path resolves to after every symlink: inside the resolved root, with no hidden() segment below it, and
     outside the server's data folder. None for anything else, so a link whose own path is harmless but whose
     target is private or outside every root is refused. The server (pages, assets, listing) and tidemark url and
-    open share this one check."""
+    open share this one check. known keeps, for one scan, which folders lie in the data folder: a folder is then
+    looked up once, not once per file in it."""
     real = _resolve(path)
-    if in_folder(real, data_dir):
+    if known is None:
+        private = in_folder(real, data_dir)
+    else:
+        private = known.get(real.parent)
+        if private is None:
+            private = known[real.parent] = in_folder(real.parent, data_dir)
+    if private:
         return None
     for name, root in roots.items():
         try:
@@ -197,8 +205,22 @@ def servable(path: Path, roots: dict[str, Path], data_dir: Path) -> tuple[str, P
 
 
 def in_folder(real: Path, folder: Path) -> bool:
-    """Whether a resolved path is a folder or lies in it, the folder resolved too (symlinks and ..)."""
-    return real.is_relative_to(_resolve(folder))
+    """Whether a resolved path is a folder or lies in it, the folder resolved too (symlinks and ..). Folders are
+    compared by identity as well, since a disk that ignores case (a Mac's) opens one folder under many spellings
+    and resolving a path keeps the spelling given."""
+    if real.is_relative_to(_resolve(folder)):
+        return True
+    fid = _folder_id(folder)
+    return fid is not None and any(_folder_id(p) == fid for p in (real, *real.parents))
+
+
+def _folder_id(path: Path) -> tuple[int, int] | None:
+    """The device and inode of a file or folder, the same under every spelling of its path; None when it is missing."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
 
 
 def _under(path: Path, folder: Path) -> Path | None:
@@ -281,8 +303,8 @@ class Site:
         except ValueError:
             return path.as_posix()
 
-    def servable(self, path: Path) -> tuple[str, Path] | None:
-        return servable(path, self.roots, self.data_dir)
+    def servable(self, path: Path, known: dict[Path, bool] | None = None) -> tuple[str, Path] | None:
+        return servable(path, self.roots, self.data_dir, known)
 
     def listed(self, path: Path) -> bool:
         return not any(_under(path, f) is not None for f in (*self.exclude, *self.aliases))
@@ -325,8 +347,8 @@ class Index:
 
     def _scan(self) -> None:
         site = self.site
-        data = _resolve(site.data_dir)  # left out of the walk, whose paths are resolved: it starts at a resolved
-        # root and follows no symlinked folder
+        data = _folder_id(site.data_dir)  # left out of the walk, which stats every folder it visits anyway
+        known: dict[Path, bool] = {}  # folder -> whether it lies in the data folder (servable())
         started = time.time_ns()
         stamps: dict[str, int] = {}
         pages, lessons, allowed, entries = [], {}, set(), []
@@ -342,11 +364,15 @@ class Index:
                 continue
             rroot = root.resolve()
             for dirpath, dirnames, filenames in os.walk(rroot):
-                dirnames[:] = [d for d in dirnames if not skipped_dir(d) and Path(dirpath, d) != data]
+                dirnames[:] = [d for d in dirnames if not skipped_dir(d)]
                 try:
-                    stamps[dirpath] = os.stat(dirpath).st_mtime_ns  # a file added, removed or renamed here changes it
+                    folder = os.stat(dirpath)
                 except OSError:
                     continue
+                if (folder.st_dev, folder.st_ino) == data:
+                    dirnames.clear()
+                    continue
+                stamps[dirpath] = folder.st_mtime_ns  # a file added, removed or renamed here changes it
                 for fn in filenames:
                     if Path(fn).suffix.lower() not in PAGE_EXT or fn.startswith((".", "~")) or ".sync-conflict-" in fn:
                         continue
@@ -358,12 +384,12 @@ class Index:
                         continue
                     stamps[str(p)] = st.st_mtime_ns  # a page rewritten in place (another data-doc-id) changes it
                     real = p.resolve()
-                    found = site.servable(real)
+                    found = site.servable(real, known)
                     if found is None:
                         continue  # a symlink into a hidden or the data folder or out of every root: never served or listed
                     allowed.add(real)
                     for ref in REF_RE.findall(text):
-                        self._allow_asset(site.target(ref, p.parent), allowed)
+                        self._allow_asset(site.target(ref, p.parent), allowed, known)
                     # Pages it links in a folder below its own are part of it, not listed. Its links are read
                     # from the page's own folder, as the browser reads them at its URL, whichever path (the file
                     # or a symlink to it) the walk meets first; a link inside an HTML comment does not count.
@@ -453,7 +479,7 @@ class Index:
             if self.scan_started <= since:
                 self.scan()
 
-    def _allow_asset(self, target: Path | None, allowed: set, depth: int = 0) -> None:
+    def _allow_asset(self, target: Path | None, allowed: set, known: dict[Path, bool], depth: int = 0) -> None:
         if target is None or target.suffix.lower() not in ASSET_EXT:
             return
         try:
@@ -462,7 +488,7 @@ class Index:
                 return
         except OSError:
             return
-        if self.site.servable(real) is None:
+        if self.site.servable(real, known) is None:
             return  # the template has its own route; hidden folders and anything outside the roots have none
         allowed.add(real)
         if real.suffix.lower() == ".css" and depth < 3:
@@ -471,7 +497,7 @@ class Index:
             except OSError:
                 return
             for ref in CSS_URL_RE.findall(css):
-                self._allow_asset(self.site.target(ref, real.parent), allowed, depth + 1)
+                self._allow_asset(self.site.target(ref, real.parent), allowed, known, depth + 1)
 
     def _rescan_on_miss(self) -> bool:
         """Rescan for something the index does not know (a page just written), at most every MISS_RESCAN_S."""

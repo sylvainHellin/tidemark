@@ -759,14 +759,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._template(p[len("/_template/"):])
         if p in ROOT_ICONS:
             return self._template(p.lstrip("/"))
-        if p.startswith("/lessons/"):  # no . or .. segment, no dot file or folder (hidden()) in the request
+        if p.startswith("/lessons/"):  # no . or .. segment, no dot file or folder (hidden()) in the request, and no
+            # _data: server state, read through the API only
             segs = [s for s in p[len("/lessons/"):].split("/") if s]
-            if ".." in segs or hidden(segs):
+            if ".." in segs or hidden(segs) or library.names_data(segs):
                 return self.send_error(HTTPStatus.NOT_FOUND)
         if p.startswith("/lessons/_assets/"):
             return self._file(library.ASSETS / p[len("/lessons/_assets/"):], library.ASSETS)
-        if p.startswith("/lessons/_data/") or p == "/lessons/_data":
-            return self.send_error(HTTPStatus.NOT_FOUND)  # server state, read through the API only
         if p.startswith("/lessons/page-"):  # an in-place lesson: its page lives where it was written
             e = self.index.inplace_lessons().get(p[len("/lessons/"):].strip("/").split("/")[0])
             if e is None:

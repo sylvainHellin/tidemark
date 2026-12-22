@@ -241,7 +241,13 @@ def page_file(slug: str) -> Path | None:
 def is_data(real: Path) -> bool:
     """Whether a resolved path in the lessons folder is server state: in the configured data folder, or in a folder
     named _data (its default place, where a copy may stay behind after a move)."""
-    return reports.in_folder(real, DATA) or "_data" in real.relative_to(LESSONS.resolve()).parts
+    return reports.in_folder(real, DATA) or names_data(real.relative_to(LESSONS.resolve()).parts)
+
+
+def names_data(parts) -> bool:
+    """Whether a path under the lessons folder, as its segments, names a _data folder, in any case: a disk that
+    ignores case (a Mac's) opens _data for _DATA too."""
+    return any(p.casefold() == "_data" for p in parts)
 
 
 def served_lesson_file(slug: str) -> Path | None:
