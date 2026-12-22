@@ -451,14 +451,19 @@ const typingIn = (t: EventTarget | null) => {
 const scrollKey = (e: KeyboardEvent) =>
   !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === ' ' || (!e.shiftKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End)$/.test(e.key)))
 
+/* An iPad calls itself a Mac too, but has touch points and scrolls by a fraction of the window. */
+const onMac = /^Mac/.test(navigator.platform) && !navigator.maxTouchPoints
+
 /** The scroll such a key does in the page's window, which a key event made by script does not: a line is 40 px and a
-    page seven eighths of the window less its scroll-padding (the page's sticky bar), as in Chrome; the page's
-    scroll-behavior decides whether it glides. */
+    page seven eighths of the window less its scroll-padding (the page's sticky bar), as in Chrome, or on macOS all of
+    it but 40 px where that is more, as in Chrome and Safari there; the page's scroll-behavior decides whether it
+    glides. */
 function scrollAsKey(w: Window, e: KeyboardEvent) {
   const s = w.document.scrollingElement || w.document.documentElement
   const cs = w.getComputedStyle(s)
   const pad = (parseFloat(cs.scrollPaddingTop) || 0) + (parseFloat(cs.scrollPaddingBottom) || 0)
-  const page = Math.max((s.clientHeight - pad) * 0.875, 1)
+  const height = s.clientHeight - pad
+  const page = Math.max(height * 0.875, onMac ? height - 40 : 0, 1)
   const k = e.key
   if (k === 'Home' || k === 'End') return w.scrollTo({ top: k === 'Home' ? 0 : s.scrollHeight, behavior: 'auto' })
   const top = k === 'ArrowDown' ? 40 : k === 'ArrowUp' ? -40 : k === 'PageDown' ? page : k === 'PageUp' ? -page : k === ' ' ? (e.shiftKey ? -page : page) : 0
