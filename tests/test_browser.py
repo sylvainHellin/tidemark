@@ -134,6 +134,18 @@ class CheckBuild(unittest.TestCase):
         (self.repo.parent / ".gitignore").write_text("FEATURES.md\n")
         check_build(self.ui / "dist")
 
+    def test_a_build_from_a_worktree_is_fresh_in_the_checkout(self):
+        """scripts/deploy.sh builds in a worktree and moves dist to the checkout; both read the checkout's info/exclude."""
+        git = ["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        (self.repo / ".git" / "info").mkdir(exist_ok=True)
+        (self.repo / ".git" / "info" / "exclude").write_text("*.local\n")
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-qm", "app"], check=True)
+        worktree = self.repo.parent / "elsewhere" / "src"
+        subprocess.run([*git, "worktree", "add", "-q", "--detach", worktree], check=True)
+        self.assertEqual(ui_inputs.fingerprint(worktree / "apps" / "ui"), ui_inputs.fingerprint(self.ui))
+
     def test_a_touched_but_unchanged_source_leaves_the_build_fresh(self):
         self.build()
         later = time.time() + 60
