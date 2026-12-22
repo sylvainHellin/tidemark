@@ -17,6 +17,7 @@
   tidemark config                                           print the effective configuration
   tidemark serve [--host H] [--port P]                      run the server: report pages, lessons, library app
   tidemark migrate-items                                    once: move _data/pages.json into _data/items.json
+  tidemark migrate [--list [--json]]                        run (or list) the one-time changes a new version makes
 
 Configuration: ~/.config/tidemark/config.toml (TIDEMARK_CONFIG overrides the path); see config.example.toml.
 """
@@ -26,7 +27,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config, figures, lessons, pagecli, report
+from . import config, figures, lessons, migrate, pagecli, report
 from .server import app as server
 
 
@@ -90,6 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("config", help="print the effective configuration")
     p.set_defaults(fn=cmd_config)
     server.add_parser(sub)
+    migrate.add_parser(sub)
     return ap
 
 

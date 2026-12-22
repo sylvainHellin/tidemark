@@ -66,6 +66,43 @@ class Migrate(unittest.TestCase):
         self.assertEqual(self.ran, ["b-first", "a-second", "c-later"])
         self.assertEqual(self.recorded(), ["b-first", "a-second", "c-later"])
 
+    def test_a_failed_step_stops_the_run_and_runs_again(self):
+        bad = self.step("bad", fail=True)
+        code, _, err = self.migrate([self.step("good"), bad, self.step("after")])
+        self.assertEqual(code, 1)
+        self.assertEqual(err.splitlines()[-1], "tidemark migrate: step bad failed: no such luck")
+        self.assertEqual((self.ran, self.recorded()), (["good", "bad"], ["good"]))
+        self.assertEqual(self.migrate([self.step("good"), self.step("bad"), self.step("after")])[0], 0)
+        self.assertEqual(self.ran, ["good", "bad", "bad", "after"])
+
+    def test_list_prints_the_pending_steps_and_writes_nothing(self):
+        self.migrate([self.step("one")])
+        before = self.done.read_bytes(), self.page.read_bytes()
+        steps = [self.step("one"), self.step("two")]
+        code, out, _ = self.migrate(steps, "--list")
+        self.assertEqual((code, out), (0, f"two: what two does\n  {self.page}\n"))
+        code, out, _ = self.migrate(steps, "--list", "--json")
+        self.assertEqual((code, json.loads(out)), (0, {
+            "data_dir": str(self.data), "roots": [str(self.page.parent), str(self.lessons)],
+            "pending": [{"id": "two", "title": "what two does", "files": [str(self.page)]}]}))
+        self.assertEqual((self.done.read_bytes(), self.page.read_bytes()), before)
+        self.assertEqual(self.ran, ["one"])
+
+    def test_nothing_pending_leaves_the_data_folder_alone(self):
+        self.assertEqual(self.migrate([]), (0, "", ""))
+        self.assertFalse(self.data.exists())
+
+    def test_an_unreadable_record_runs_nothing(self):
+        self.data.mkdir(parents=True)
+        for text in ("{", "[]", '{"done": [1]}'):
+            self.done.write_text(text)
+            for argv in ((), ("--list",)):
+                with self.subTest(text=text, argv=argv):
+                    code, _, err = self.migrate([self.step("one")], *argv)
+                    self.assertEqual(code, 1)
+                    self.assertIn(str(self.done), err.splitlines()[-1])
+        self.assertEqual(self.ran, [])
+
 
 if __name__ == "__main__":
     unittest.main()
