@@ -161,6 +161,7 @@ The server polls the file every half second, one poller per file for all its rea
 `report.js` rebuilds the page around the new `<main>` once the reader is not in a dialog, a menu or a selection, and keeps the scroll position, focus and caret, folds, open details, the panel, the search, highlight mode, the bar's settings and the answers (template README, Review rounds).
 
 The app keeps itself and every page opened in it readable with no connection: a service worker (`apps/ui/public/sw.js`, served at `/sw.js`) asks the server first, for the app and for a page, and shows the saved copy when the server fails, cannot be reached or has not answered in full within 3 seconds.
+While it shows Offline: saved copies, the app asks the server again every few seconds and is back online with the first answer.
 An answer that comes later is saved for the next open, an open page follows its file as above, and the app loads its list again when it differs from the one shown.
 A change to a page (status, tags, title, sent) drops the saved list, so an older one never shows after it, and the new list is saved a second later.
 A page the server answers with 404 or 410 when it is opened is no longer kept.

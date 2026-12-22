@@ -19,6 +19,7 @@ export interface PrefetchResult {
 }
 
 let workerOffline = false
+let probeTimer: ReturnType<typeof setTimeout> | undefined
 let saved = new Set<string>() // pathnames of the pages saved in the worker's cache
 const subs = new Set<() => void>()
 const emit = () => subs.forEach((f) => f())
@@ -51,12 +52,34 @@ async function ask<T>(msg: Msg, timeout = 10_000): Promise<T> {
   return askWorker<T>(navigator.serviceWorker, msg, timeout)
 }
 
+const PROBE_EVERY = 5000
+
+/** What the worker says of the server. While it is offline, the worker is told to ask again every few seconds: the app
+    may send no other request, and a worker the browser started anew has forgotten that it said so. */
+function setWorkerOffline(offline: boolean): void {
+  workerOffline = offline
+  emit()
+  if (offline) probeTimer ??= setTimeout(probe, PROBE_EVERY)
+}
+
+async function probe(): Promise<void> {
+  let online = false
+  if (workerOffline && navigator.onLine && document.visibilityState === 'visible') {
+    try {
+      online = (await ask<{ online?: boolean }>({ type: 'tidemark:probe' })).online === true
+    } catch {
+      /* no answer from the worker: asked again */
+    }
+  }
+  probeTimer = undefined
+  if (workerOffline) setWorkerOffline(!online)
+}
+
 export async function refreshSaved(): Promise<void> {
   try {
     const r = await ask<{ urls?: string[]; online?: boolean }>({ type: 'tidemark:cached' })
     saved = new Set((r.urls || []).map((u) => new URL(u).pathname))
-    workerOffline = r.online === false // the worker's last request failed, even if the browser thinks it is online
-    emit()
+    setWorkerOffline(r.online === false) // the worker's last request failed, even if the browser thinks it is online
   } catch {
     /* no worker: nothing is saved */
   }
@@ -159,8 +182,7 @@ export function onNewerLists(f: () => void): () => void {
 function onMessage(e: MessageEvent) {
   const d = (e.data || {}) as Msg
   if (d.type === 'tidemark:net') {
-    workerOffline = d.online === false
-    emit()
+    setWorkerOffline(d.online === false)
   } else if (d.type === 'tidemark:lists') {
     reloadLists()
   } else if (d.type === 'tidemark:progress') {

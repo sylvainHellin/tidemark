@@ -151,7 +151,7 @@ function worker(files) {
   const listeners = {}
   const fetched = [] // [path, If-None-Match] of every request that reached the server
   const res = (body, { status = 200, etag = null, type = 'text/html', date = null, cut = false, bodyWait = null } = {}) => ({
-    status, type: 'basic', redirected: false, body,
+    status, ok: status >= 200 && status < 300, type: 'basic', redirected: false, body,
     headers: {
       get: (h) => ({ etag, date, 'content-type': type, 'content-length': status === 200 ? String(body.length) : null })[h.toLowerCase()] ?? null,
     },
@@ -206,12 +206,12 @@ function worker(files) {
     if (!(rel in files)) return res('not found', { status: 404 })
     const f = typeof files[rel] === 'string' ? { body: files[rel] } : files[rel]
     if (f.down) throw new TypeError('Failed to fetch')
-    if (f.wait) await f.wait
+    if (f.wait) await Promise.race([f.wait, new Promise((_, no) => init.signal?.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError'))))])
     const etag = f.etag === undefined ? '"new"' : f.etag
     if (etag && inm === etag) return res('', { status: 304, etag })
     return res(f.body, { status: f.status, etag, type: f.type || typeOf(rel), cut: f.cut, bodyWait: f.bodyWait })
   }
-  vm.runInNewContext(SRC, { Date: { now: () => clock.now, parse: Date.parse }, setTimeout: (fn, ms) => { clock.timers.push({ at: clock.now + ms, fn }) }, URL, console, Set, Promise, JSON, Response, self, caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()], delete: async (n) => stores.delete(n) }, fetch })
+  vm.runInNewContext(SRC, { AbortController, Date: { now: () => clock.now, parse: Date.parse }, setTimeout: (fn, ms) => { clock.timers.push({ at: clock.now + ms, fn }) }, URL, console, Set, Promise, JSON, Response, self, caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()], delete: async (n) => stores.delete(n) }, fetch })
   const settle = async (waits) => {
     for (let i = 0; i < waits.length; i++) await waits[i]
     await flush()
@@ -671,6 +671,56 @@ test('one list that keeps failing beside one that answers is not asked in a loop
   askList(w, 'api/projects')
   await w.tick(0)
   assert.equal(listsPosted(w), 0)
+})
+
+// Sent by the app every few seconds while it shows offline.
+const probe = (w) => w.ask({ type: 'tidemark:probe' })
+const netPosted = (w) => w.posted.filter((m) => m.type === 'tidemark:net').map((m) => m.online)
+
+test('a request never answered: the worker is online again once a probe is answered', async () => {
+  const w = await savedPage({ [PAGE]: { body: 'newer', wait: new Promise(() => {}) }, healthz: '{"ok": true}' })
+  w.navigate(SCOPE + PAGE)
+  await w.tick(3000)
+  assert.deepEqual(netPosted(w), [false])
+  assert.equal((await probe(w)).online, true)
+  assert.deepEqual(netPosted(w), [false, true])
+})
+
+test('a probe the server refuses, or leaves unanswered for 3 s, says offline, from a worker just started too', async () => {
+  const w = worker({ healthz: { body: 'Bad gateway', status: 502 } })
+  assert.equal((await probe(w)).online, false)
+  w.files.healthz = { body: '{}', wait: new Promise(() => {}) }
+  let got = null
+  probe(w).then((r) => { got = r })
+  await w.tick(2999)
+  assert.equal(got, null)
+  await w.tick(1)
+  await w.tick(0) // ask() settles a round after the worker's answer
+  assert.equal(got.online, false)
+  assert.equal((await w.ask({ type: 'tidemark:cached' })).online, false)
+})
+
+test('a probe that is answered has a saved list on screen loaded again, once until that list comes in time', async () => {
+  const w = await savedList({ 'api/items': { body: '', down: true }, 'api/projects': { body: 'projects', etag: null }, healthz: '{}' })
+  await w.put(SW.CACHES.api, SCOPE + 'api/projects', 'projects', null)
+  const load = async () => {
+    askList(w)
+    askList(w, 'api/projects') // answers in time each time
+    await w.tick(0)
+  }
+  await load()
+  await probe(w)
+  assert.equal(listsPosted(w), 1)
+  await load()
+  await probe(w)
+  assert.equal(listsPosted(w), 1, 'a list that keeps failing is asked for in a loop')
+  w.files['api/items'] = 'done'
+  await load()
+  w.files['api/items'] = { body: '', down: true }
+  await load()
+  const before = listsPosted(w)
+  await probe(w)
+  assert.equal(listsPosted(w), before + 1)
 })
 
 // Every Open page downloaded (tidemark:auto): the app sends the URLs of the pages whose status is open, newest first.

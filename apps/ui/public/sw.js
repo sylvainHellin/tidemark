@@ -44,6 +44,9 @@
      {type: 'tidemark:claim'}                    control the app that loaded without it (after a reset)
      {type: 'tidemark:warm', urls}               what the app loaded before this worker controlled it
      {type: 'tidemark:cached'}                   the pages that are saved, {urls: [...]}
+     {type: 'tidemark:probe'}                    asks the server for healthz, 3 s at most, and answers {online}: sent by the app
+                                                    every few seconds while it shows offline, since a request that is never
+                                                    answered, in an app left alone, would leave it so
    Network state changes are posted as {type: 'tidemark:net', online}, a page put in the cache as
    {type: 'tidemark:saved', url}, the progress of auto as {type: 'tidemark:progress', done, total, running}, and
    {type: 'tidemark:lists'} when the app shows a saved list (api/items, api/projects) and should load both again: a
@@ -285,6 +288,22 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         function (e) { net(false); throw e },
       )
     }
+    /* Whether the server answers now. The lists on screen, if the saved ones, are then loaded again, each only once until
+       it comes in time (probed): a server that is quick here and slow with a list is not asked for it in a loop. */
+    var probed = new Set()
+    function probe() {
+      var stop = new AbortController()
+      setTimeout(function () { stop.abort() }, SW.WAIT) // or the requests of a dead connection pile up
+      return fetch(new URL('healthz', scope).href, { cache: 'no-store', signal: stop.signal }).then(function (res) { return res.ok }, function () { return false }).then(function (ok) {
+        net(ok)
+        if (ok && Array.from(owed.keys()).some(function (k) { return !probed.has(k) })) {
+          owed.forEach(function (t, k) { probed.add(k) })
+          owed.clear()
+          post({ type: 'tidemark:lists' })
+        }
+        return { online: ok }
+      })
+    }
     function lookup(s) {
       if (closed || s.life !== life) return Promise.resolve(undefined)
       return withCache(s.life, s.cache, function (c) {
@@ -424,6 +443,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         if (!hit) return fetchNet(req).then(function (res) { e.waitUntil(save(s, res)); return res })
         var asked = ask(s, hit, req.redirect), shown = null // shown: a copy of the saved list the app was given
         var answer = asked.then(function (res) {
+          if (!shown) probed.delete(s.key)
           if (res.status === 304 && shown) owed.delete(s.key)
           if (res.status === 304 || res.status >= 500) return hit
           if ((res.status === 404 || res.status === 410) && s.notify && !s.shell) e.waitUntil(forget(s))
@@ -874,6 +894,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         if (halt) halt()
         job = Promise.resolve({ stopped: !!halt })
       }
+      else if (d.type === 'tidemark:probe') job = probe()
       else if (d.type === 'tidemark:claim') job = self.clients.claim()
       else if (d.type === 'tidemark:warm') job = warm(d.urls).then(function () { return { ok: true } })
       else if (d.type === 'tidemark:cached') job = cachedPages(life).then(function (urls) { return { urls: urls, online: online } })
