@@ -795,6 +795,22 @@ class QuestionCards(Browser):
         self.assertIn("- The guide [guide]\n", self.export(), "and the card still saves")
         self.assertEqual(errors, [])
 
+    def test_a_sent_answer_with_an_old_edit_is_cleared_by_the_revision(self):
+        """The round an export recorded before options lost their text boxes holds the edits in the answer's signature:
+        the unchanged answer still matches it, one whose choice changed since does not."""
+        p = self.write(sections(self.MULTI + self.SINGLE), "q-sent-edit")
+        self.open(p)
+        self.page.evaluate("""() => {
+          localStorage.setItem('anno:q-sent-edit:answers', JSON.stringify({
+            tools: {at: 1, choice: ['Alpha'], edits: {Gamma: 'Gamma  two', Alpha: 'Alpha one'}},
+            queue: {at: 1, choice: ['postgres'], edits: {postgres: 'Postgres 17'}}}));
+          localStorage.setItem('anno:q-sent-edit:round', JSON.stringify({rev: 'before', sent: {c: {}, n: '', a: {
+            tools: '[["Alpha"],"","",["edits",["Alpha","Alpha one"],["Gamma","Gamma two"]]]',
+            queue: '[["RQ with Redis"],"","",["edits",["postgres","Postgres 17"]]]'}}})); }""")
+        self.open(p)
+        self.assertEqual(list(self.page.evaluate("bn.review.answers()")), ["queue"])
+        self.assertFalse(self.card("tools").get_by_label("Alpha", exact=True).is_checked())
+
     def test_an_own_option_has_a_remove_button(self):
         """Remove takes an own option out of the list with its choice and comment; to reword one, remove it and type it anew."""
         p = self.write(sections(self.MULTI), "q-remove")
