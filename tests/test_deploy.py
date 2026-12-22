@@ -1,0 +1,335 @@
+"""scripts/deploy.sh and the dist swap of scripts/build-ui.sh, run for real on a temporary checkout with a remote.
+
+Real: both scripts, git, curl, jq, `tidemark migrate`, the data folder and the pages. Fake, as programs first on PATH:
+systemctl (a file with the state), pnpm (the build copies main.tsx) and uv (it runs `tidemark migrate` in this Python,
+with the steps in the steps.py of the version it is asked to run). An HTTP server here is both the service and Syncthing.
+On macOS, which has no flock and BSD versions of realpath, cp and xargs, small programs stand in for the GNU ones.
+
+    uv run python -m unittest tests.test_deploy
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+STUBS = {
+    # `start` logs which version it starts, from the sources and from dist.
+    "systemctl": """
+        import os
+        from pathlib import Path
+        fake, checkout = Path(os.environ["FAKE"]), Path(os.environ["TIDEMARK_CHECKOUT"])
+        state, verb = fake / "service", sys.argv[2]
+        assert sys.argv[1] == "--user" and sys.argv[-1] == "tidemark-test.service", sys.argv
+        if verb == "show":
+            print(f"uv run --project {checkout} tidemark serve --port {os.environ['TIDEMARK_PORT']} ;")
+        elif verb == "is-active":
+            print(state.read_text())
+            sys.exit(state.read_text() != "active")
+        else:
+            state.write_text({"start": "active", "stop": "inactive"}[verb])
+            versions = [(checkout / "apps/ui" / f).read_text() for f in ("src/main.tsx", "dist/index.html")]
+            with open(fake / "events", "a") as f:
+                print(verb, *(versions if verb == "start" else []), file=f)
+        """,
+    "uv": """
+        import os
+        from pathlib import Path
+        args = sys.argv[1:]
+        if args[0] == "sync":
+            sys.exit()
+        if args[:2] == ["run", "--no-project"]:
+            os.execv(sys.executable, [sys.executable, *args[2:]])
+        from tidemark import cli, migrate
+        project, command = Path(args[args.index("--project") + 1]), args[args.index("tidemark") + 1:]
+        if "--list" not in command:
+            with open(Path(os.environ["FAKE"], "events"), "a") as f:
+                print(*command, file=f)
+        steps = {}
+        exec((project / "steps.py").read_text(), steps)
+        migrate.STEPS = steps["STEPS"]
+        cli.main(command)
+        """,
+    "pnpm": """
+        from pathlib import Path
+        ui, args = Path(sys.argv[2]), sys.argv[3:]
+        if args[0] == "install":
+            (ui / "node_modules").mkdir(exist_ok=True)
+        else:
+            out, source = Path(args[args.index("--outDir") + 1]), (ui / "src/main.tsx").read_text()
+            out.mkdir()
+            (out / "index.html").write_text(source)
+            sys.exit("syntax error" in source)
+        """,
+}
+GNU_STUBS = {
+    "flock": """
+        import fcntl
+        assert sys.argv[1] == "-n", sys.argv
+        try:
+            fcntl.flock(int(sys.argv[2]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(1)
+        """,
+    "realpath": """
+        import os
+        assert sys.argv[1] == "-m", sys.argv
+        print(*map(os.path.realpath, sys.argv[2:]), sep="\\n")
+        """,
+    "xargs": """
+        import subprocess
+        args = [a for a in sys.argv[1:] if a != "-r"]
+        assert args[:2] == ["-d", "\\\\n"], sys.argv
+        lines = sys.stdin.read().splitlines()
+        sys.exit(subprocess.call([*args[2:], *lines]) if lines else 0)
+        """,
+    "cp": """
+        import os
+        from pathlib import Path
+        *options, source, target = sys.argv[1:]
+        if "--parents" in options:
+            target += source
+            Path(target).parent.mkdir(parents=True, exist_ok=True)
+        if "--remove-destination" in options:
+            Path(target).unlink(missing_ok=True)
+        os.execv("/bin/cp", ["cp", "-a", source, target])
+        """,
+}
+
+# Writes a page, creates another and changes _data, then does what THEN says.
+STEP = """
+import os, signal
+from tidemark.migrate import Step, data_dir
+
+def files(cfg):
+    return [cfg.roots["documents"] / name for name in ("page.html", "new/created.html")]
+
+def run(cfg):
+    page, created = files(cfg)
+    page.write_text("migrated")
+    created.parent.mkdir(exist_ok=True)
+    created.write_text("created")
+    (data_dir(cfg) / "items.json").write_text("migrated")
+    (data_dir(cfg) / "added.json").write_text("added")
+    THEN
+
+STEPS = [Step("fake", "a fake step", files, run)]
+"""
+FAILS = 'raise RuntimeError("no such luck")'
+KILLS = "os.kill(os.getppid(), signal.SIGKILL)"  # deploy.sh, at its worst moment
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    """The service's /api/items while systemctl has it running, and the part of Syncthing's REST API the script calls."""
+
+    def reply(self, code: int, body=None):
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def do_GET(self):
+        t: Deploy = self.server.test
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/api/items":
+            answers = t.service.read_text() == "active" and t.version() not in t.mute
+            return self.reply(200 if answers else 503)
+        if self.headers["X-API-Key"] != "secret":
+            return self.reply(403)
+        path = self.path.removeprefix("/rest/")
+        if path == "config/folders":
+            return self.reply(200, [{"id": i, **f} for i, f in t.folders.items()])
+        if self.command == "PATCH":
+            folder, paused = path.removeprefix("config/folders/"), json.loads(body)["paused"]
+            if folder in t.stuck and not paused:
+                return self.reply(500)
+            t.folders[folder]["paused"] = paused
+            with t.events.open("a") as f:
+                print("pause" if paused else "resume", folder, file=f)
+        return self.reply(200, {"state": "idle", "needTotalItems": 0})
+
+    do_PATCH = do_POST = do_GET
+
+    def log_message(self, *args):
+        pass
+
+
+class Deploy(unittest.TestCase):
+    """The checkout runs v1, and so does its remote until release()."""
+
+    maxDiff = None
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = home = Path(tmp.name).resolve()
+        self.dev, self.checkout, self.state = home / "dev", home / "checkout", home / "state"
+        self.docs, self.data = home / "docs", home / "lessons" / "_data"
+        for folder in (home / "bin", home / "fake", self.docs, self.data):
+            folder.mkdir(parents=True)
+        (self.docs / "page.html").write_text("page")
+        (self.data / "items.json").write_text("items")
+        (home / "config.toml").write_text(f'lessons_dir = "{self.data.parent}"\n[roots]\ndocuments = "{self.docs}"\n')
+        self.service, self.events = home / "fake" / "service", home / "fake" / "events"
+        self.service.write_text("active")
+        self.events.touch()
+        for name, code in (STUBS | (GNU_STUBS if sys.platform == "darwin" else {})).items():
+            stub = home / "bin" / name
+            body = "\n".join(line.removeprefix(" " * 8) for line in code.splitlines())
+            stub.write_text(f"#!{sys.executable}\nimport sys{body}\n")
+            stub.chmod(0o755)
+
+        self.mute: set[str] = set()  # versions that start but do not answer
+        self.stuck: set[str] = set()  # folders Syncthing does not resume
+        self.folders = {"documents": {"path": str(self.docs), "paused": False},
+                        "lessons": {"path": "~/lessons", "paused": False},
+                        "music": {"path": str(home / "music"), "paused": False}}
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.test = self
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_port
+        (home / "syncthing.xml").write_text(f"<configuration>\n<gui>\n<address>127.0.0.1:{port}</address>\n"
+                                            "<apikey>secret</apikey>\n</gui>\n</configuration>\n")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("TIDEMARK_", "GIT_"))} | {
+            "HOME": str(home), "PATH": f"{home / 'bin'}:{os.environ['PATH']}", "FAKE": str(home / "fake"),
+            "TIDEMARK_CHECKOUT": str(self.checkout), "TIDEMARK_UNIT": "tidemark-test.service",
+            "TIDEMARK_PORT": str(port), "TIDEMARK_STATE": str(self.state), "TIDEMARK_WAIT": "2",
+            "TIDEMARK_CONFIG": str(home / "config.toml"), "SYNCTHING_CONFIG": str(home / "syncthing.xml"),
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+        self.sh("git", "init", "-q", "--bare", "-b", "main", home / "origin.git")
+        self.sh("git", "clone", "-q", home / "origin.git", self.dev)
+        for name in ("scripts/deploy.sh", "scripts/build-ui.sh", "scripts/ui_inputs.py"):
+            (self.dev / name).parent.mkdir(exist_ok=True)
+            shutil.copy2(REPO / name, self.dev / name)
+        (self.dev / ".gitignore").write_text("dist/\nnode_modules/\n")
+        (self.dev / "apps" / "ui" / "src").mkdir(parents=True)
+        self.release("v1")
+        self.sh("git", "clone", "-q", home / "origin.git", self.checkout)
+        self.sh(self.checkout / "scripts" / "build-ui.sh")
+        self.addCleanup(self.remove_worktrees)
+        self.before = self.snapshot()
+
+    def sh(self, *cmd) -> str:
+        return subprocess.run(cmd, env=self.env, check=True, capture_output=True, text=True).stdout
+
+    def worktrees(self) -> list[Path]:
+        """Those of the checkout besides itself."""
+        lines = self.sh("git", "-C", self.checkout, "worktree", "list", "--porcelain").splitlines()
+        return [Path(w.removeprefix("worktree ")) for w in lines if w.startswith("worktree ")][1:]
+
+    def remove_worktrees(self):
+        """What a killed deploy leaves in /var/tmp."""
+        for w in self.worktrees():
+            shutil.rmtree(w.parent)
+
+    def release(self, version: str, step: str | None = None):
+        """Push `version` to the remote, with a migrate step that ends in the statement `step`."""
+        (self.dev / "apps" / "ui" / "src" / "main.tsx").write_text(version)
+        (self.dev / "steps.py").write_text("STEPS = []" if step is None else STEP.replace("THEN", step))
+        self.sh("git", "-C", self.dev, "add", ".")
+        self.sh("git", "-C", self.dev, "commit", "-qm", version)
+        self.sh("git", "-C", self.dev, "push", "-q", "origin", "HEAD:main")
+
+    def version(self) -> str:
+        return (self.checkout / "apps" / "ui" / "src" / "main.tsx").read_text()
+
+    def snapshot(self) -> dict[str, str]:
+        """The commit, and every file of dist, the pages and the lessons folder."""
+        files = {str(f.relative_to(self.home)): f.read_text() for top in
+                 (self.checkout / "apps" / "ui" / "dist", self.docs, self.data.parent)
+                 for f in sorted(top.rglob("*")) if f.is_file()}
+        return {"commit": self.sh("git", "-C", self.checkout, "rev-parse", "HEAD").strip(), **files}
+
+    def deploy(self, **env: str) -> subprocess.CompletedProcess:
+        self.events.write_text("")
+        return subprocess.run([self.checkout / "scripts" / "deploy.sh"], env=self.env | env, capture_output=True,
+                              text=True, timeout=60)
+
+    def happened(self) -> list[str]:
+        """What the last deploy did to the service, Syncthing and the data, in order."""
+        return self.events.read_text().splitlines()
+
+    def paused(self) -> list[str]:
+        return [i for i, f in self.folders.items() if f["paused"]]
+
+    def assert_as_before(self, ran: subprocess.CompletedProcess):
+        """The deploy failed and left v1 running on the files as they were, with nothing paused or left over."""
+        self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertEqual(self.snapshot(), self.before, ran.stdout + ran.stderr)
+        self.assertEqual(self.service.read_text(), "active")
+        self.assertEqual(self.paused(), [])
+        self.assertFalse((self.state / "syncthing-paused").exists())
+        self.assertEqual(self.worktrees(), [])
+
+    def test_a_deploy_twice_runs_the_step_once_and_ends_unchanged(self):
+        self.release("v2", step="pass")
+        ran = self.deploy()
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertEqual(self.happened(), ["pause documents", "pause lessons", "stop", "migrate", "start v2 v2",
+                                           "resume documents", "resume lessons"])
+        after = self.snapshot()
+        self.assertEqual((after["docs/page.html"], after["docs/new/created.html"], after["lessons/_data/items.json"]),
+                         ("migrated", "created", "migrated"))
+        stamp = self.sh(sys.executable, self.checkout / "scripts" / "ui_inputs.py")
+        self.assertEqual(after["checkout/apps/ui/dist/.inputs-sha256"], stamp)
+        [backup] = (self.state / "backups").iterdir()
+        self.assertEqual((backup / "_data" / "items.json").read_text(), "items")
+        self.assertEqual(Path(f"{backup}/files{self.docs}/page.html").read_text(), "page")
+
+        again = self.deploy()
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertEqual(self.snapshot(), after)
+        self.assertEqual(self.happened(), ["stop", "start v2 v2"])
+        self.assertEqual((self.paused(), self.worktrees()), ([], []))
+
+    def test_a_step_that_fails_after_writing_puts_everything_back(self):
+        self.release("v2", step=FAILS)
+        ran = self.deploy()
+        self.assert_as_before(ran)
+        self.assertIn("no such luck", ran.stderr)
+        self.assertEqual(self.happened(), ["pause documents", "pause lessons", "stop", "migrate", "stop", "start v1 v1",
+                                           "resume documents", "resume lessons"])
+
+    def test_a_new_version_that_does_not_answer_puts_everything_back(self):
+        self.release("v2", step="pass")
+        self.mute = {"v2"}
+        ran = self.deploy()
+        self.assert_as_before(ran)
+        self.assertIn("no 200 from", ran.stderr)
+        self.assertEqual(self.happened(), ["pause documents", "pause lessons", "stop", "migrate", "start v2 v2", "stop",
+                                           "start v1 v1", "resume documents", "resume lessons"])
+
+    def test_a_build_that_fails_never_stops_the_service(self):
+        self.release("v2 syntax error", step="pass")
+        ran = self.deploy()
+        self.assert_as_before(ran)
+        self.assertIn("the app build failed", ran.stderr)
+        self.assertEqual(self.happened(), [])
+
+    def test_build_ui_replaces_dist_only_by_a_complete_build(self):
+        ui = self.checkout / "apps" / "ui"
+        (ui / "src" / "main.tsx").write_text("v2 syntax error")
+        build = [self.checkout / "scripts" / "build-ui.sh"]
+        self.assertNotEqual(subprocess.run(build, env=self.env, capture_output=True).returncode, 0)
+        self.assertEqual(self.snapshot(), self.before)
+        (ui / "src" / "main.tsx").write_text("v2")
+        self.sh(*build)
+        self.assertEqual((ui / "dist" / "index.html").read_text(), "v2")
+        self.assertEqual(list((ui / "node_modules").iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

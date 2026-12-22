@@ -17,6 +17,7 @@ CHECKOUT=${TIDEMARK_CHECKOUT:-$HOME/code/side-projects/tidemark}
 UNIT=${TIDEMARK_UNIT:-tidemark.service}
 PORT=${TIDEMARK_PORT:-8095}
 STATE=${TIDEMARK_STATE:-$HOME/.local/state/tidemark}
+WAIT=${TIDEMARK_WAIT:-20}  # seconds the started service has to answer
 SYNCTHING=${SYNCTHING_CONFIG:-$HOME/.local/state/syncthing/config.xml}
 export TIDEMARK_CONFIG=${TIDEMARK_CONFIG:-$HOME/.config/tidemark/config.toml}  # names the data folder and the roots
 
@@ -31,8 +32,8 @@ service() { systemctl --user "$1" "$UNIT"; }
 sync_venv() { uv sync --quiet --no-dev --frozen --project "$1"; }
 migrate() { uv run --quiet --no-dev --frozen --project "$1" tidemark migrate "${@:2}"; }
 
-healthy() {  # the service answers within 20 s
-  local end=$((SECONDS + 20))
+healthy() {  # the service answers in time
+  local end=$((SECONDS + WAIT))
   while ((SECONDS < end)); do
     if service is-active >/dev/null &&
       [[ $(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:$PORT/api/items") == 200 ]]; then return 0; fi
@@ -213,7 +214,7 @@ main() {
     migrate "$CHECKOUT"
   fi
   service start
-  healthy || die "no 200 from http://127.0.0.1:$PORT/api/items within 20 s"
+  healthy || die "no 200 from http://127.0.0.1:$PORT/api/items within $WAIT s"
   stopped=false
   say "${target:0:7} answers on port $PORT; backup: $backup"
 }
