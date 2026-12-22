@@ -1,5 +1,5 @@
 // apps/ui/public/sw.js outside a browser: the pure parts of the service worker (which request gets which strategy,
-// what a page links, what counts as a change, which cached app assets are still used).
+// what a page links, which cached app assets are still used), and the worker itself on stubbed caches and network.
 //     node --test tests/*.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,10 +22,10 @@ test('hashed app assets are cache-first, at / and at /app/', () => {
   assert.equal(kind('assets/x.woff2', { cache: 'reload' }), 'cache-first') // immutable: a reload changes nothing
 })
 
-test('the app shell is stale-while-revalidate, one entry per entry point', () => {
+test('the app shell is network-first, one entry per entry point', () => {
   for (const [path, key] of [['', ''], ['index.html', ''], ['app/', 'app/'], ['app/index.html', 'app/']]) {
     const s = SW.strategy(req(path, { mode: 'navigate' }), SCOPE)
-    assert.equal(s.kind, 'swr', path)
+    assert.equal(s.kind, 'network-first', path)
     assert.equal(s.key, SCOPE + key, path)
     assert.equal(s.shell, true, path)
     assert.equal(s.notify, true, path)
@@ -34,9 +34,9 @@ test('the app shell is stale-while-revalidate, one entry per entry point', () =>
   assert.equal(SW.strategy(req('icon-180.png'), SCOPE).shell, false)
 })
 
-test('pages, template files, images and fonts are stale-while-revalidate; only pages report changes', () => {
+test('pages are network-first; template files, images and fonts stale-while-revalidate', () => {
   const page = SW.strategy(req('code/side-projects/tidemark/sync/plan.html', { mode: 'navigate' }), SCOPE)
-  assert.deepEqual([page.kind, page.cache, page.notify, page.shell], ['swr', SW.CACHES.pages, true, false])
+  assert.deepEqual([page.kind, page.cache, page.notify, page.shell], ['network-first', SW.CACHES.pages, true, false])
   assert.equal(SW.strategy(req('lessons/2026-01-02_x/'), SCOPE).notify, true) // a lesson, even prefetched without navigate
   for (const p of ['_template/report.css', '_template/report.js', '_template/review-sync.js', '_template/fonts/serif-kr.woff2',
     'lessons/_assets/report.css', 'documents/area/figures/chart.png', 'documents/a/fig.svg', 'favicon.png']) {
@@ -123,16 +123,6 @@ test('cssRefs: url() files relative to the stylesheet, data: skipped', () => {
   assert.deepEqual(got, ['_template/fonts/serif-kr.woff2', '_template/themes/tum.css', 'img/x.png'])
 })
 
-test('pageBody: a new review state alone is not a new version of the page', () => {
-  const page = (state, text) => `<head><meta charset="utf-8">
-<script src="/_template/review-sync.js"></script>
-<script>TutorSync.page({"api": "/api/", "path": "reviews/d", "state": ${state}});</script>
-<title>T</title></head><body>${text}</body>`
-  const a = page('{"updated": 1, "data": {}}', 'Answer.')
-  assert.equal(SW.pageBody(a), SW.pageBody(page('{"updated": 7, "data": {"c": [{"id": "x"}]}}', 'Answer.')))
-  assert.notEqual(SW.pageBody(a), SW.pageBody(page('{"updated": 1, "data": {}}', 'Revised answer.')))
-})
-
 test('liveAssets: cached app files the current shell still reaches, directly or through its CSS and JS', () => {
   const shell = '<script type="module" src="./assets/index-NEW.js"></script><link rel="stylesheet" href="./assets/index-NEW.css">'
   const files = [
@@ -149,7 +139,8 @@ test('liveAssets: cached app files the current shell still reaches, directly or 
 
 // The worker itself, with stubbed caches, fetch and clients. files: path under the scope -> body, or {body, etag, type};
 // the server answers 304 to a request with the file's ETag in If-None-Match, and nothing at all while w.down is true
-// (or, for one file, while its down is true); a file with a wait promise answers once it resolves.
+// (or, for one file, while its down is true); a file with a wait promise answers once it resolves, one with a status answers with it,
+// and one with cut loses the connection halfway. The worker's clock stands still until w.tick(ms).
 const typeOf = (rel) => (/\.css$/.test(rel) ? 'text/css' : /\.m?js$/.test(rel) ? 'text/javascript' : /\.(png|jpe?g|webp|svg)$/.test(rel) ? 'image/png'
   : /^api\//.test(rel) ? 'application/json' : 'text/html')
 function worker(files) {
@@ -157,13 +148,14 @@ function worker(files) {
   const posted = []
   const listeners = {}
   const fetched = [] // [path, If-None-Match] of every request that reached the server
-  const res = (body, { status = 200, etag = null, type = 'text/html', date = null } = {}) => ({
+  const res = (body, { status = 200, etag = null, type = 'text/html', date = null, cut = false } = {}) => ({
     status, type: 'basic', redirected: false, body,
     headers: {
       get: (h) => ({ etag, date, 'content-type': type, 'content-length': status === 200 ? String(body.length) : null })[h.toLowerCase()] ?? null,
     },
-    clone: () => res(body, { status, etag, type, date }),
+    clone: () => res(body, { status, etag, type, date, cut }),
     text: async () => body,
+    blob: async () => { if (cut) throw new TypeError('connection lost'); return { size: body.length } },
   })
   class Response {
     constructor(body, init = {}) {
@@ -196,6 +188,8 @@ function worker(files) {
     clients: { matchAll: async () => [{ postMessage: (m) => posted.push(m) }], claim: async () => {} },
   }
   const w = { down: false, slow: false, inFlight: 0, maxInFlight: 0 }
+  const clock = { now: 1e12, timers: [] }
+  const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) }
   const fetch = async (u, init = {}) => {
     const url = new URL(urlOf(u))
     const rel = url.search && url.pathname.slice(1) + url.search in files ? url.pathname.slice(1) + url.search : url.pathname.slice(1)
@@ -213,17 +207,26 @@ function worker(files) {
     if (f.wait) await f.wait
     const etag = f.etag || '"new"'
     if (inm === etag) return res('', { status: 304, etag })
-    return res(f.body, { etag, type: f.type || typeOf(rel) })
+    return res(f.body, { status: f.status, etag, type: f.type || typeOf(rel), cut: f.cut })
   }
-  vm.runInNewContext(SRC, { URL, console, Set, Promise, JSON, Response, self, caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()] }, fetch })
+  vm.runInNewContext(SRC, { Date: { now: () => clock.now, parse: Date.parse }, setTimeout: (fn, ms) => { clock.timers.push({ at: clock.now + ms, fn }) }, URL, console, Set, Promise, JSON, Response, self, caches: { open: async (n) => cache(n), keys: async () => [...stores.keys()] }, fetch })
   const settle = async (waits) => {
     for (let i = 0; i < waits.length; i++) await waits[i]
-    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0))
+    await flush()
   }
   return Object.assign(w, {
     posted,
     fetched,
     files,
+    // let the worker's clock run on by ms, with the requests before it on their way
+    tick: async (ms) => {
+      await flush()
+      clock.now += ms
+      const due = clock.timers.filter((t) => t.at <= clock.now)
+      clock.timers = clock.timers.filter((t) => t.at > clock.now)
+      due.forEach((t) => t.fn())
+      await flush()
+    },
     put: (name, key, body, etag, type, date) => cache(name).put(key, res(body, { etag, date, type: type || typeOf(new URL(key).pathname.slice(1)) })),
     text: async (name, key) => (await cache(name).match(key))?.body,
     keys: async (name) => (await cache(name).keys()).map((k) => k.url),
@@ -290,36 +293,116 @@ test('a saved page opens in the version the server has now, which replaces the s
   assert.equal(await w.text(SW.CACHES.pages, SCOPE + PAGE), 'newer')
 })
 
+test('a saved page the server says is current (304) opens from the saved copy', async () => {
+  const w = await savedPage({ [PAGE]: { body: 'not sent', etag: '"old"' } })
+  assert.equal(await (await w.open(SCOPE + PAGE)).text(), 'saved')
+  assert.deepEqual(w.fetched, [[PAGE, '"old"']])
+})
+
+test('with the network cut, a saved page opens at once', async () => {
+  const w = await savedPage({ [PAGE]: 'newer' })
+  w.down = true
+  assert.equal(await (await w.open(SCOPE + PAGE)).text(), 'saved')
+})
+
+// What a navigation answered so far: its text, or null while the reader still waits.
+const answerOf = (n) => {
+  const got = { text: null }
+  n.response.then(async (r) => { got.text = await r.text() })
+  return got
+}
+
+test('a server that does not answer: the saved copy after 3 s, and the late answer is saved for the next open', async () => {
+  let release
+  const w = await savedPage({ [PAGE]: { body: 'newer', wait: new Promise((r) => { release = r }) } })
+  const got = answerOf(w.navigate(SCOPE + PAGE))
+  await w.tick(2999)
+  assert.equal(got.text, null)
+  await w.tick(1)
+  assert.equal(got.text, 'saved')
+  assert.deepEqual(w.posted.filter((m) => m.type === 'tidemark:net').map((m) => m.online), [false])
+  release()
+  await w.tick(0)
+  assert.equal(await w.text(SW.CACHES.pages, SCOPE + PAGE), 'newer')
+  assert.deepEqual(w.posted.filter((m) => m.type === 'tidemark:net').map((m) => m.online), [false, true])
+})
+
+test('after one wait the next saved files of the same open do not wait again, until the server answers or 10 s pass', async () => {
+  const never = new Promise(() => {})
+  const w = await savedPage({ [PAGE]: { body: 'newer', wait: never }, 'documents/a/two.html': { body: 'newer two', wait: never }, 'documents/a/up.html': 'up' })
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/two.html', 'saved two', '"old"')
+  w.navigate(SCOPE + PAGE)
+  await w.tick(3000)
+  let two = answerOf(w.navigate(SCOPE + 'documents/a/two.html'))
+  await w.tick(0)
+  assert.equal(two.text, 'saved two')
+  await w.tick(10_000)
+  two = answerOf(w.navigate(SCOPE + 'documents/a/two.html'))
+  await w.tick(2999)
+  assert.equal(two.text, null, '10 s later the server gets its 3 s again')
+  await w.tick(1)
+  assert.equal(two.text, 'saved two')
+  await w.open(SCOPE + 'documents/a/up.html') // the server answers
+  two = answerOf(w.navigate(SCOPE + 'documents/a/two.html'))
+  await w.tick(2999)
+  assert.equal(two.text, null)
+})
+
+test('a page never saved waits for the server however long it takes', async () => {
+  let release
+  const w = worker({ [PAGE]: { body: 'first', wait: new Promise((r) => { release = r }) } })
+  const got = answerOf(w.navigate(SCOPE + PAGE))
+  await w.tick(60_000)
+  assert.equal(got.text, null)
+  release()
+  await w.tick(0)
+  assert.equal(got.text, 'first')
+})
+
+test('a connection lost halfway or a gateway error shows the saved copy and keeps it', async () => {
+  for (const file of [{ body: 'new', cut: true }, { body: 'bad gateway', status: 502 }]) {
+    const w = await savedPage({ [PAGE]: file })
+    assert.equal(await (await w.open(SCOPE + PAGE)).text(), 'saved')
+    assert.equal(await w.text(SW.CACHES.pages, SCOPE + PAGE), 'saved')
+  }
+})
+
+test('a page the server no longer has shows its 404, not the saved copy', async () => {
+  const w = await savedPage({})
+  assert.equal((await w.open(SCOPE + PAGE)).status, 404)
+})
+
+test('a template file opens from the saved copy at once and is current on the next open', async () => {
+  const w = worker({ '_template/report.js': 'new code' })
+  await w.put(SW.CACHES.pages, SCOPE + '_template/report.js', 'old code', '"old"')
+  const load = () => w.request(SCOPE + '_template/report.js', { mode: 'no-cors', cache: 'default' })
+  assert.equal(await (await load()).text(), 'old code')
+  assert.equal(await (await load()).text(), 'new code')
+})
+
 const NEW_SHELL = `<!doctype html><head><link rel="icon" href="./favicon.png"><link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="manifest" href="./app/manifest.webmanifest"><link rel="stylesheet" href="./api/theme.css">
 <script type="module" crossorigin src="./assets/index-NEW.js"></script></head><body></body>`
 
-test('a new shell is stored and announced although its icon, manifest and theme answer 404 (best effort)', async () => {
-  const w = worker({ '': NEW_SHELL, 'assets/index-NEW.js': 'export {}' })
+const shellOver = async (files) => {
+  const w = worker(files)
   await w.put(SW.CACHES.pages, SCOPE, '<!doctype html>old shell', '"old"')
-  await w.open(SCOPE)
+  await w.put(SW.CACHES.assets, SCOPE + 'assets/index-OLD.js', 'export {}')
+  return w
+}
+
+test('a new shell is served at once and saved with its files, although its icon, manifest and theme answer 404; older files go', async () => {
+  const w = await shellOver({ '': NEW_SHELL, 'assets/index-NEW.js': 'export {}' })
+  assert.equal(await (await w.open(SCOPE)).text(), NEW_SHELL)
   assert.equal(await w.text(SW.CACHES.pages, SCOPE), NEW_SHELL)
-  assert.equal(await w.text(SW.CACHES.assets, SCOPE + 'assets/index-NEW.js'), 'export {}')
-  assert.deepEqual(w.posted.filter((m) => m.type === 'tidemark:updated').map((m) => [m.url, m.shell]), [[SCOPE, true]])
+  assert.deepEqual(await w.keys(SW.CACHES.assets), [SCOPE + 'assets/index-NEW.js'])
 })
 
-test('a new shell is announced with its version, the same for the same build and new for the next one', async () => {
-  const w = worker({ '': NEW_SHELL, 'assets/index-NEW.js': 'export {}' })
-  await w.put(SW.CACHES.pages, SCOPE, '<!doctype html>old shell', '"old"')
-  await w.open(SCOPE)
-  const [m] = w.posted.filter((p) => p.type === 'tidemark:updated')
-  assert.equal(m.version, SW.shellVersion(NEW_SHELL))
-  assert.match(m.version, /^[0-9a-z]+$/)
-  assert.notEqual(SW.shellVersion(NEW_SHELL), SW.shellVersion(NEW_SHELL.replace('index-NEW', 'index-NEXT')))
-  assert.notEqual(SW.shellVersion(NEW_SHELL), SW.shellVersion('<!doctype html>old shell'))
-})
-
-test('a new shell whose hashed asset cannot be cached is neither stored nor announced (it would not work offline)', async () => {
-  const w = worker({ '': NEW_SHELL, 'favicon.png': 'png', 'icon-180.png': 'png', 'app/manifest.webmanifest': '{}', 'api/theme.css': '' })
-  await w.put(SW.CACHES.pages, SCOPE, '<!doctype html>old shell', '"old"')
+test('a new shell whose hashed asset cannot be cached is not saved (it would not work offline)', async () => {
+  const w = await shellOver({ '': NEW_SHELL, 'favicon.png': 'png', 'icon-180.png': 'png', 'app/manifest.webmanifest': '{}', 'api/theme.css': '' })
   await w.open(SCOPE)
   assert.equal(await w.text(SW.CACHES.pages, SCOPE), '<!doctype html>old shell')
-  assert.deepEqual(w.posted.filter((m) => m.type === 'tidemark:updated'), [])
+  assert.deepEqual(await w.keys(SW.CACHES.assets), [SCOPE + 'assets/index-OLD.js'])
 })
 
 // The lists the app's first screen loads (store.ts loadPages) and the ones it asks the worker to keep after a fresh
@@ -572,11 +655,11 @@ test('the live page never gets a cached earlier round', async () => {
 test('a compare view is saved under its own URL; a compare of a round goes to the network', () => {
   for (const q of ['?compare=2', '?x=1&compare=2']) {
     const s = SW.strategy({ url: SCOPE + 'documents/a/page.html' + q, method: 'GET', mode: 'navigate', cache: 'default' }, SCOPE)
-    assert.equal(s.kind, 'swr', q)
+    assert.equal(s.kind, 'network-first', q)
     assert.equal(s.key, SCOPE + 'documents/a/page.html' + q, q)
   }
   assert.equal(SW.strategy({ url: SCOPE + 'documents/a/page.html?round=3&compare=2', method: 'GET', mode: 'navigate', cache: 'default' }, SCOPE).kind, 'network')
-  assert.equal(SW.strategy({ url: SCOPE + 'documents/a/page.html?comparex=2', method: 'GET', mode: 'navigate', cache: 'default' }, SCOPE).kind, 'swr')
+  assert.equal(SW.strategy({ url: SCOPE + 'documents/a/page.html?comparex=2', method: 'GET', mode: 'navigate', cache: 'default' }, SCOPE).kind, 'network-first')
 })
 
 test('a first compare view comes from the server although the live page is cached, and reads offline after', async () => {
@@ -616,7 +699,7 @@ test('a permanent link has a strategy of its own, keyed by its id; an earlier ro
   assert.deepEqual([s.kind, s.id, s.notify], ['permalink', 'doc-1', false])
   assert.equal(SW.strategy(req('p/doc-1'), SCOPE).kind, 'permalink', 'a link opened from the app without navigate too')
   for (const p of ['p/', 'p/a/b', 'p/.hidden', 'p/a%20b', 'p/doc-1?round=2']) assert.equal(kind(p, { mode: 'navigate' }), 'network', p)
-  assert.equal(SW.strategy(req('lessons/p/doc-1', { mode: 'navigate' }), SCOPE).kind, 'swr', 'only p/ right under the scope')
+  assert.equal(SW.strategy(req('lessons/p/doc-1', { mode: 'navigate' }), SCOPE).kind, 'network-first', 'only p/ right under the scope')
 })
 
 test('docIdOf: the data-doc-id of the html tag only, read from the start of the page', () => {
@@ -668,6 +751,17 @@ test('offline, a permanent link redirects to the app reader on the saved page wi
   assert.equal(page.status, 200)
   assert.match(await page.text(), /Mine\./)
   assert.equal((await offlineAt(w, 'p/doc-1?x=1')).headers.get('Location'), SCOPE + 'documents/a/page.html?x=1')
+})
+
+test('a permanent link the server does not answer goes to its saved page after 3 s', async () => {
+  const w = worker({ 'p/doc-1': { body: '', wait: new Promise(() => {}) } })
+  await w.put(SW.CACHES.pages, SCOPE + PAGE, '<!doctype html><html data-doc-id="doc-1"><body>saved</body></html>', '"old"')
+  let to = null
+  w.navigate(SCOPE + 'p/doc-1').response.then((r) => { to = r.headers.get('Location') })
+  await w.tick(2999)
+  assert.equal(to, null)
+  await w.tick(1)
+  assert.equal(to, SCOPE + '#/r/' + encodeURIComponent(PAGE))
 })
 
 test('offline, a permanent link lands on the reader of the app shell that is saved: /app/ alone, else the root', async () => {

@@ -1,25 +1,27 @@
-/* Tidemark service worker: the app and every page opened before stay readable with no connection, and open from
-   the cache first.
+/* Tidemark service worker: the app and its pages come from the server, and every page saved before stays readable
+   when the server does not answer.
    Served by the server at the app root (/sw.js, Cache-Control no-cache), so its scope covers the app,
    /app/ and every page under a root, including the pages the app shows in its same-origin iframe.
 
    Which request gets which strategy (strategy() below, tested in tests/sw.test.mjs):
      assets/*, app/assets/*         Vite's content-hashed files: cache first
-     the app shell, pages, _template/*, lessons/_assets/*, same-origin images, fonts, CSS, JS
-                                    stale-while-revalidate: the cached copy at once, then a background request with
-                                    the cached ETag (If-None-Match); a changed page or shell is posted to the app
-                                    ({type: 'tidemark:updated', url, shell, version}); the app offers a reload of a
-                                    page without live reload (one with it catches up by itself) and reloads itself
-                                    onto a new shell (version: shellVersion)
-     a reload of any of these       network first, the cached copy when offline
-     p/<id> (a permanent link)      the server's redirect; offline, a redirect of the worker's own to the app's reader
+     the app shell, pages           network first, asked with the saved copy's ETag (If-None-Match); the saved copy when it
+                                    is current (304), when the server fails or cannot be reached, or when the whole
+                                    file has not come within 3 s (WAIT); a later answer is saved for the next open.
+                                    After one such wait the next requests take the saved copy at once, until the server
+                                    answers something or 10 s pass (inTime). A new shell is saved after the files it
+                                    names (save), and older builds' files are then deleted (prune)
+     _template/*, lessons/_assets/*, same-origin images, fonts, CSS, JS
+                                    stale-while-revalidate: the saved copy at once, then a background request with its
+                                    ETag, so the next open is current; a reload asks the network first
+     p/<id> (a permanent link)      the server's redirect; without one within 3 s, one of the worker's own to the app's reader
                                     (#/r/<url>) on the saved page whose data-doc-id is id (the newest copy of a page
                                     saved under two addresses), or the saved tutor lesson lessons/<id>/
                                     (permalinkTarget), and with a query string to the page itself, as the server does
                                     (permalinkLanding); the reader of the root's shell, or of /app/ when only the
                                     phone entry point's shell is saved
      api/items, api/projects, api/theme.css
-                                    network first, the cached copy when offline, so the list shows on a train
+                                    network first as the pages are, so the list shows on a train
      the rest of api/*, other methods, Range requests, media, other origins, a page's live reload fetch
      (X-Tidemark-Live header, review-sync.js), an earlier round of a page (?round=, with or without &compare=)
                                     never cached
@@ -56,6 +58,7 @@ var TidemarkSW = (function () {
   var PAGE = /\.html?$/i
   var MEDIA = /\.(mp4|m4v|mov|webm|ogv|mp3|m4a|aac|wav|ogg|oga|flac)$/i
   var NETWORK = { kind: 'network' }
+  var WAIT = 3000 // how long a network-first request may take before the saved copy answers
 
   /* An earlier round (<page>?round=N, ?round=M&compare=N): the server's copy, never cached. */
   function isRound(u) {
@@ -84,8 +87,8 @@ var TidemarkSW = (function () {
     var key = u.origin + u.pathname + u.search
     var fresh = r.cache === 'no-cache' || r.cache === 'reload' || r.cache === 'no-store'
     var base = { cache: CACHES.pages, key: key, notify: false, shell: false }
-    function swr(extra) {
-      var o = { kind: fresh ? 'network-first' : 'swr' }
+    function by(kind, extra) {
+      var o = { kind: kind }
       for (var k in base) o[k] = base[k]
       for (k in extra || {}) o[k] = extra[k]
       return o
@@ -99,11 +102,11 @@ var TidemarkSW = (function () {
       return API_LISTS[rel] ? { kind: 'network-first', cache: CACHES.api, key: key, notify: false, shell: false } : NETWORK
     }
     if (/^(app\/)?assets\//.test(rel)) return { kind: 'cache-first', cache: CACHES.assets, key: key, notify: false, shell: false }
-    if (rel === '' || rel === 'index.html') return swr({ key: s.origin + s.pathname, notify: true, shell: true })
-    if (rel === 'app/' || rel === 'app/index.html') return swr({ key: s.origin + s.pathname + 'app/', notify: true, shell: true })
+    if (rel === '' || rel === 'index.html') return by('network-first', { key: s.origin + s.pathname, notify: true, shell: true })
+    if (rel === 'app/' || rel === 'app/index.html') return by('network-first', { key: s.origin + s.pathname + 'app/', notify: true, shell: true })
     if (MEDIA.test(rel)) return NETWORK
-    if (r.mode === 'navigate' || rel.endsWith('/') || PAGE.test(rel)) return swr({ notify: true })
-    if (STATIC.test(rel)) return swr()
+    if (r.mode === 'navigate' || rel.endsWith('/') || PAGE.test(rel)) return by('network-first', { notify: true })
+    if (STATIC.test(rel)) return by(fresh ? 'network-first' : 'swr')
     return NETWORK
   }
 
@@ -171,19 +174,6 @@ var TidemarkSW = (function () {
     return shell + '#/r/' + encodeURIComponent(u.href.slice(scope.length))
   }
 
-  /* A page without the review state the server puts in its head: comments synced elsewhere are not a new version. */
-  function pageBody(html) {
-    return String(html).replace(/<script>TutorSync\.page\([\s\S]*?\);<\/script>/g, '')
-  }
-
-  /* A short name for one version of the app shell (FNV-1a of its body), sent with its announcement, so the app
-     reloads itself once per version. */
-  function shellVersion(html) {
-    var s = pageBody(html), h = 0x811c9dc5
-    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) }
-    return (h >>> 0).toString(36)
-  }
-
   /* The cached app files ({name, text}) the shell still reaches, directly or through the CSS and JS it names. */
   function liveAssets(shell, files) {
     var keep = new Set(), texts = [shell], grew = true
@@ -199,7 +189,7 @@ var TidemarkSW = (function () {
     return keep
   }
 
-  return { VERSION: VERSION, CACHES: CACHES, isRound: isRound, isView: isView, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, docIdOf: docIdOf, permalinkLanding: permalinkLanding, pageBody: pageBody, shellVersion: shellVersion, liveAssets: liveAssets }
+  return { VERSION: VERSION, CACHES: CACHES, WAIT: WAIT, isRound: isRound, isView: isView, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, docIdOf: docIdOf, permalinkLanding: permalinkLanding, liveAssets: liveAssets }
 })()
 
 if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' && self.registration) {
@@ -207,6 +197,8 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     var SW = TidemarkSW
     var scope = self.registration.scope
     var online = true
+    var AGAIN = 10000
+    var stalledAt = -Infinity // when a request last went past SW.WAIT, with no answer from the server since
 
     function cacheable(res) {
       return !!res && res.status === 200 && res.type === 'basic' && !res.redirected
@@ -227,7 +219,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     }
     function fetchNet(input, init) {
       return fetch(input, init).then(
-        function (res) { net(true); return res },
+        function (res) { stalledAt = -Infinity; net(true); return res },
         function (e) { net(false); throw e },
       )
     }
@@ -299,26 +291,61 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       }))
     }
 
-    /* Ask the server whether the cached copy is current (If-None-Match); store and announce a changed one. */
-    function revalidate(s, cached) {
-      var etag = cached.headers.get('ETag')
-      return fetchNet(s.key, { headers: etag ? { 'If-None-Match': etag } : {}, cache: 'no-store', credentials: 'same-origin' })
-        .then(function (res) {
-          if (res.status === 304 || !cacheable(res)) return
-          if (!s.notify) return store(s, res)
-          return Promise.all([cached.text(), res.clone().text()]).then(function (t) {
-            var changed = SW.pageBody(t[0]) !== SW.pageBody(t[1])
-            var ready = changed && s.shell ? cacheShellFiles(s.key, t[1]) : Promise.resolve()
-            return ready.then(function () { return store(s, res) }).then(function () {
-              if (!changed) return
-              if (s.shell) prune(s.key, t[1]).catch(function () {})
-              var msg = { type: 'tidemark:updated', url: s.key, shell: s.shell }
-              if (s.shell) msg.version = SW.shellVersion(t[1])
-              return post(msg)
-            })
+    /* Store what the server sent. A new app shell goes in after the files it names, so the saved app always opens
+       offline: when one of them cannot be had, the shell saved before stays. */
+    function save(s, res) {
+      if (!s.shell || !cacheable(res)) return store(s, res)
+      var copy = res.clone()
+      return res.clone().text().then(function (html) {
+        return cacheShellFiles(s.key, html)
+          .then(function () { return store(s, copy) })
+          .then(function () { return prune(s.key, html) })
+      }).catch(function () {})
+    }
+
+    /* The server's answer to whether the saved copy hit is current: a 304 when it is. A redirect is left to the browser,
+       which refuses a followed one as the answer to a navigation. */
+    function ask(s, hit, redirect) {
+      var etag = hit.headers.get('ETag')
+      return fetchNet(s.key, { headers: etag ? { 'If-None-Match': etag } : {}, cache: 'no-store', credentials: 'same-origin', redirect: redirect || 'follow' })
+    }
+
+    function revalidate(s, hit) {
+      return ask(s, hit).then(function (res) { return store(s, res) }).catch(function () {})
+    }
+
+    /* The server's answer when it comes within SW.WAIT, else what saved() finds on this device, else the server's answer
+       however late. After a request that went past the wait, the next ones of the same open (the app's lists, the page
+       in its frame) do not wait again, until the server answers something or AGAIN has passed. */
+    function inTime(answer, saved) {
+      var wait = Date.now() - stalledAt < AGAIN ? 0 : SW.WAIT
+      var late = false
+      var timer = new Promise(function (done) {
+        setTimeout(function () { late = true; done(null) }, wait)
+      })
+      return Promise.race([answer.catch(function () { return null }), timer]).then(function (res) {
+        if (res) return res
+        if (late && wait) { stalledAt = Date.now(); net(false) }
+        return saved().then(function (hit) { return hit || answer })
+      })
+    }
+
+    /* Asked with the saved copy's ETag; an answer that comes after the wait is still saved, for the next open. */
+    function networkFirst(e, s) {
+      var req = e.request
+      return lookup(s).then(function (hit) {
+        if (!hit) return fetchNet(req).then(function (res) { e.waitUntil(save(s, res)); return res })
+        var answer = ask(s, hit, req.redirect).then(function (res) {
+          if (res.status === 304 || res.status >= 500) return hit
+          if (!cacheable(res)) return res
+          return res.clone().blob().then(function () { // a connection lost halfway rejects: the saved copy answers
+            e.waitUntil(save(s, res))
+            return res
           })
         })
-        .catch(function () {})
+        e.waitUntil(answer.catch(function () {}))
+        return inTime(answer, function () { return Promise.resolve(hit) })
+      })
     }
 
     /* A page the reader opened is the reader's: auto no longer evicts it (auto's own requests do not pass here). */
@@ -376,12 +403,12 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
 
     function serve(e, s) {
       var req = e.request
-      if (s.kind === 'permalink') { // online the server's redirect, as before; offline the worker's own, to a saved page
-        return fetchNet(req).catch(function () {
+      if (s.kind === 'permalink') { // the server's redirect, else the worker's own, to a saved page
+        return inTime(fetchNet(req), function () {
           return Promise.all([permalinkTarget(s), savedShells()]).then(function (got) {
-            return got[0] ? Response.redirect(SW.permalinkLanding(got[0], scope, got[1]), 302) : fail(req)
-          }, function () { return fail(req) })
-        })
+            return got[0] ? Response.redirect(SW.permalinkLanding(got[0], scope, got[1]), 302) : null
+          })
+        }).catch(function () { return fail(req) })
       }
       if (s.kind === 'cache-first') {
         return lookup(s).then(function (hit) {
@@ -389,9 +416,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         }).catch(function () { return fail(req) })
       }
       if (s.kind === 'network-first') {
-        return fetchNet(req)
-          .then(function (res) { e.waitUntil(store(s, res)); return res })
-          .catch(function () { return lookup(s).then(function (hit) { return hit || fail(req) }) })
+        return networkFirst(e, s).catch(function () { return fail(req) })
       }
       return lookup(s).then(function (hit) {
         if (hit) {
