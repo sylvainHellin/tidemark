@@ -5496,10 +5496,11 @@ class AppOffline(InApp):
             page.wait_for_timeout(100)
         raise AssertionError(f"{url} never cached")
 
-    def until(self, js: str, arg=None, within: float = 5) -> None:
-        """Wait until the async function js is true in the app (wait_for_function takes a promise itself for true)."""
+    def until(self, js: str, arg=None, within: float = 5, where=None) -> None:
+        """Wait until the async function js is true in the app, or in the worker given as where (wait_for_function takes a
+        promise itself for true)."""
         end = time.monotonic() + within
-        while not self.page.evaluate(js, arg):
+        while not (where or self.page).evaluate(js, arg):
             self.assertLess(time.monotonic(), end, js)
             self.page.wait_for_timeout(100)
 
@@ -5819,8 +5820,11 @@ class AppOffline(InApp):
         self.page.get_by_text("Offline: saved copies").wait_for(timeout=8000)
         asked = []
         self.page.on("dialog", lambda d: (asked.append(d.message), d.accept()))
-        open_reset().click(timeout=3000)
-        self.until("async () => !(await caches.keys()).length", within=8)
+        worker, = self.ctx.service_workers
+        # The reset ends by loading the app again, which waits for the stalled server: the click does not wait for that,
+        # and the worker is asked for the caches, since a call into a page that is loading may hang until the server answers.
+        open_reset().click(timeout=3000, no_wait_after=True)
+        self.until("async () => !(await caches.keys()).length", within=8, where=worker)
         self.assertEqual(len(asked), 1)
         self.assertIn("does not answer", asked[0])  # the reader knows that nothing opens until it does
         go.set()
