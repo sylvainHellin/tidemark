@@ -1,5 +1,14 @@
 # Decision log
 
+## 2026-12-22 - Tidemark's data folder is one setting, and nothing in it is a page
+Why: the audit found round copies in `_data` listed as second pages and served as documents, which broke Send for the original page.
+Rule: the config key `data_dir` (default `<lessons_dir>/_data`) names the folder for items, comments, rounds and sends; every reader and writer uses it.
+Rule: the page walk and every document route skip that folder by folder identity, so other spellings and symlinks are caught too, and `/lessons/` refuses any `_data` segment in any case.
+Rule: a `data_dir` equal to or above a page root or `lessons_dir` is a config error.
+Rejected: moving the folder out of the lessons tree now (later units move data; this one only stops serving it).
+Source: Tidemark audit 2026-12-22, unit S0, approved plan.
+Status: accepted
+
 ## 2026-12-15 - Formulas are native MathML in the page, laid out by the browser
 Why: Sylvain asked whether LaTeX renders in tidemark pages, after a lesson showed the BM25F formula as plain text in a `<pre>` block; Chrome 109+, Safari and Firefox lay out MathML Core natively, and his iPhone, iPad and Mac ship the STIX Two Math font.
 Rule: an agent writes a formula as MathML Core elements in `<main>`, `<math display="block">` for a display formula and `<math>` inline; `report.css` sets a math font stack (STIX Two Math, Latin Modern Math, Cambria Math, DejaVu Math TeX Gyre, Noto Sans Math, `math`) at 1.1em in the text colour, gives a display formula vertical room, and lets it scroll sideways when wider than the column, in the page and in the library app reader.
