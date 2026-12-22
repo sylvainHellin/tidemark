@@ -28,12 +28,22 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 
 STUBS = {
-    # `start` logs which version it starts, from the sources and from dist.
+    # `start` logs which version it starts, from the sources and from dist. As the unit's ExecCondition, it starts
+    # nothing while a backup is unfinished, unless a deploy is running.
     "systemctl": """
-        import os
+        import fcntl, os
         from pathlib import Path
         fake, checkout = Path(os.environ["FAKE"]), Path(os.environ["TIDEMARK_CHECKOUT"])
         state, verb = fake / "service", sys.argv[2]
+
+        def refused():
+            tidemark = Path(os.environ["TIDEMARK_STATE"])
+            try:
+                fcntl.flock(open(tidemark / "deploy.lock"), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            return any(not (c.parent / "outcome").exists() for c in tidemark.glob("backups/*/commit"))
+
         assert sys.argv[1] == "--user" and sys.argv[-1] == "tidemark-test.service", sys.argv
         if verb == "show":
             print(f"uv run --project {checkout} tidemark serve --port {os.environ['TIDEMARK_PORT']} ;")
@@ -42,7 +52,7 @@ STUBS = {
             sys.exit(state.read_text() != "active")
         elif verb == os.environ.get("FAKE_KILL_ON"):
             os.kill(os.getppid(), 9)
-        else:
+        elif verb != "start" or not refused():
             state.write_text({"start": "active", "stop": "inactive"}[verb])
             versions = [(checkout / "apps/ui" / f).read_text() for f in ("src/main.tsx", "dist/index.html")]
             with open(fake / "events", "a") as f:
@@ -367,6 +377,16 @@ class Deploy(unittest.TestCase):
                 for file in (f"files{self.docs}/page.html", "_data/items.json", "_data/new.json", "dist/index.html"):
                     self.assertEqual((replaced / file).read_text(), edit)
                 seen.add(replaced)
+
+    def test_a_second_restore_that_fails_halfway_leaves_the_backup_unfinished(self):
+        self.release("v2", step=FAILS)
+        backup = self.assert_waits_for_the_operator(self.deploy(), "running the migrate steps")
+        self.sh("bash", backup / "restore.sh")
+        Path(f"{backup}/files{self.docs}/page.html").unlink()
+        self.assertNotEqual(subprocess.run(["bash", backup / "restore.sh"], env=self.env, capture_output=True).returncode, 0)
+        ran = self.deploy()
+        self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn(f"unfinished backup: {backup} ", ran.stderr)
 
     def test_a_restore_script_that_was_cut_off_refuses(self):
         self.release("v2", step=FAILS)
