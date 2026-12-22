@@ -30,8 +30,7 @@ from tidemark.server import agents, library, reports
 
 MD2 = "# Comments on Send test\n\n- the table is fixed, now the chart\n"
 URL = "/documents/area/page.html"
-# Playwright's browsers, found before setUp moves HOME to a temporary folder
-BROWSERS = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(Path.home() / ".cache" / "ms-playwright")
+HOME = str(Path.home())  # before setUp moves HOME to a temporary folder
 # a page that runs a script of its own and asks a question, whose answer report.js keeps in local storage
 INERT_BODY = """<p>Text.</p>
 <script>document.title = "ran"; localStorage.setItem("own-script", "ran");</script>
@@ -39,6 +38,18 @@ INERT_BODY = """<p>Text.</p>
 <p class="q-text">Which queue?</p>
 <ul><li data-value="postgres">Postgres queue table</li><li data-value="rq">RQ with Redis</li></ul>
 </div>"""
+
+
+@contextlib.contextmanager
+def playwright():
+    """Playwright started under the real HOME, where it looks for its browsers unless PLAYWRIGHT_BROWSERS_PATH is set."""
+    from playwright.sync_api import sync_playwright
+    with mock.patch.dict(os.environ, HOME=HOME):
+        pw = sync_playwright().start()
+    try:
+        yield pw
+    finally:
+        pw.stop()
 
 
 class RoundHistory(unittest.TestCase):
@@ -301,11 +312,11 @@ class RoundHistory(unittest.TestCase):
 
     def test_an_earlier_round_runs_no_script_in_a_browser(self):
         try:
-            from playwright.sync_api import Error as PlaywrightError, sync_playwright
+            from playwright.sync_api import Error as PlaywrightError
         except ImportError:
             self.skipTest("playwright is not installed (uv sync installs the dev dependencies)")
         self.inert_round()
-        with mock.patch.dict("os.environ", PLAYWRIGHT_BROWSERS_PATH=BROWSERS), sync_playwright() as pw:
+        with playwright() as pw:
             try:
                 browser = pw.chromium.launch()
             except PlaywrightError as e:
@@ -335,7 +346,7 @@ class RoundHistory(unittest.TestCase):
 
     def test_an_earlier_round_loads_the_template_fonts_in_a_browser(self):
         try:
-            from playwright.sync_api import Error as PlaywrightError, sync_playwright
+            from playwright.sync_api import Error as PlaywrightError
         except ImportError:
             self.skipTest("playwright is not installed (uv sync installs the dev dependencies)")
         self.revise("<title>", '<link rel="stylesheet" href="/_template/report.css"><title>')
@@ -343,7 +354,7 @@ class RoundHistory(unittest.TestCase):
         # the Korean serif is the template's one font served as a file (the others are inlined in report.css)
         load = ("() => document.fonts.load('16px \"Report Serif KR\"', '\\uD55C')"
                 ".then(fs => fs.map(f => f.family + ': ' + f.status).join(), e => 'failed: ' + e.name)")
-        with mock.patch.dict("os.environ", PLAYWRIGHT_BROWSERS_PATH=BROWSERS), sync_playwright() as pw:
+        with playwright() as pw:
             try:
                 browser = pw.chromium.launch()
             except PlaywrightError as e:
@@ -382,13 +393,13 @@ class RoundHistory(unittest.TestCase):
 
     def test_an_earlier_round_loads_the_page_own_fonts_in_a_browser(self):
         try:
-            from playwright.sync_api import Error as PlaywrightError, sync_playwright
+            from playwright.sync_api import Error as PlaywrightError
         except ImportError:
             self.skipTest("playwright is not installed (uv sync installs the dev dependencies)")
         self.own_font_round()
         load = ("() => document.fonts.load('16px \"Own Serif\"', '\\uD55C')"
                 ".then(fs => fs.map(f => f.family + ': ' + f.status).join(), e => 'failed: ' + e.name)")
-        with mock.patch.dict("os.environ", PLAYWRIGHT_BROWSERS_PATH=BROWSERS), sync_playwright() as pw:
+        with playwright() as pw:
             try:
                 browser = pw.chromium.launch()
             except PlaywrightError as e:

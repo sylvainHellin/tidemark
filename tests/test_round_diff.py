@@ -152,14 +152,10 @@ class RoundDiff(unittest.TestCase):
     # ---- in a browser ----
     def browser(self):
         try:
-            from playwright.sync_api import Error as PlaywrightError, sync_playwright
+            from playwright.sync_api import Error as PlaywrightError
         except ImportError:
             self.skipTest("playwright is not installed (uv sync installs the dev dependencies)")
-        stack = mock.patch.dict("os.environ", PLAYWRIGHT_BROWSERS_PATH=tr.BROWSERS)
-        stack.start()
-        self.addCleanup(stack.stop)
-        pw = sync_playwright().start()
-        self.addCleanup(pw.stop)
+        pw = self.enterContext(tr.playwright())
         try:
             browser = pw.chromium.launch()
         except PlaywrightError as e:

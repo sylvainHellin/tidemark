@@ -2,6 +2,7 @@
 
 Setup once per machine: `uv run playwright install chromium-headless-shell`; without that browser the tests skip.
 Pages are built in a temporary folder, link template/report.css and report.js by file URL, and open from disk.
+The App* tests run the built app: `scripts/build-ui.sh` builds it, and a build older than its sources stops the module.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -28,6 +30,7 @@ except ImportError:  # the dev dependencies are not installed
     sync_playwright = None
 
 UI_DIST = app.UI
+LINE_END = "Meta+ArrowRight" if sys.platform == "darwin" else "End"  # on macOS, End leaves the caret where it is
 
 HEAD = (f'<link rel="stylesheet" href="{(TEMPLATE_DIR / "report.css").as_uri()}">'
         f'<script src="{(TEMPLATE_DIR / "report.js").as_uri()}"></script>')
@@ -49,6 +52,22 @@ def table(rows: int = 60, cols: int = 3) -> str:
 
 def sections(content: str) -> str:
     return f"<h2>First</h2><p>Intro.</p>{content}<h2>Second</h2>{FILLER}"
+
+
+def check_build():
+    """Raise when the built app is older than its sources: each App* test would otherwise run old code or wait 30 s for
+    something that build does not have. Called on import, so either test runner reports it once and at once."""
+    index = UI_DIST / "index.html"
+    if not index.exists():
+        return  # never built: the App* tests skip
+    files = [p for d in ("src", "public") for p in (UI_DIST.parent / d).rglob("*") if p.is_file()]
+    newest = max(files, key=lambda p: p.stat().st_mtime)
+    if newest.stat().st_mtime > index.stat().st_mtime:
+        raise RuntimeError(f"the app build is stale: {newest.relative_to(app.REPO)} is newer than "
+                           f"{index.relative_to(app.REPO)}; run scripts/build-ui.sh")
+
+
+check_build()
 
 
 class Browser(unittest.TestCase):
@@ -501,7 +520,7 @@ class QuestionCards(Browser):
         t.get_by_role("textbox", name="Comment on Delta").fill("Mine")
         t.get_by_text("Delta", exact=True).click()
         db = t.get_by_role("textbox", name="Edit Delta")
-        db.press("End")
+        db.press(LINE_END)
         db.press_sequentially(" prime")
         db.press("Enter")
         values = "c => [...c.querySelectorAll('li input')].map(i => i.value)"
@@ -862,7 +881,7 @@ class QuestionCards(Browser):
         self.assertFalse(t.get_by_label("Alpha", exact=True).is_checked(), "the checkbox still toggles")
         self.click_char(t, "Gamma", 0)
         gb = t.get_by_role("textbox", name="Edit Gamma")
-        gb.press("End")
+        gb.press(LINE_END)
         gb.press_sequentially(" ray")
         gb.press("Enter")
         gamma = t.locator("input[value='Gamma']")
@@ -873,7 +892,7 @@ class QuestionCards(Browser):
         t.get_by_text("Gamma ray").click()
         self.assertTrue(gamma.is_checked(), "a click on the edited text chooses the option again")
         gamma.evaluate("i => { i.checked = false; }")  # unticked while its box is open, as a reload from another tab does
-        self.page.keyboard.press("End")
+        self.page.keyboard.press(LINE_END)
         self.page.keyboard.type("s")
         self.assertTrue(gamma.is_checked(), "typing in an option's text chooses it")
         gamma.uncheck()
@@ -4767,7 +4786,7 @@ class PasteImage(Browser):
         self.assertEqual(v[s:e], "beta", "the reader's selection stays")
 
     def test_one_undo_takes_the_image_out(self):
-        """Ctrl+Z after an upload removes the whole image reference and leaves nothing in its place."""
+        """Ctrl+Z (Cmd+Z on a Mac) after an upload removes the whole image reference and leaves nothing in its place."""
         self.page.goto(self.serve())
         self.page.wait_for_selector(".bn-bar")
         box = self.comment_box()
@@ -4775,7 +4794,7 @@ class PasteImage(Browser):
         self.page.evaluate(CLIP, [".anno-pop textarea", "paste", "one"])
         (one,) = self.shots(1)
         self.assertEqual(box.input_value(), f"See:\n![image]({one})\n")
-        self.page.keyboard.press("Control+z")
+        self.page.keyboard.press("ControlOrMeta+z")
         self.assertEqual(box.input_value(), "See:")
         self.page.keyboard.press("Control+s")
         self.page.wait_for_selector(".anno-pop", state="hidden")
