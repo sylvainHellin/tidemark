@@ -2,11 +2,13 @@
 
 Setup once per machine: `uv run playwright install chromium-headless-shell`; without that browser the tests skip.
 Pages are built in a temporary folder, link template/report.css and report.js by file URL, and open from disk.
-The App* tests run the built app: `scripts/build-ui.sh` builds it; a missing build, or one older than its sources, stops the module.
+The App* tests run the built app: `scripts/build-ui.sh` builds it; a missing build, or one from
+other sources (scripts/ui_inputs.py), stops the module.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -24,6 +26,10 @@ from unittest import mock
 
 from tidemark import TEMPLATE_DIR, config
 from tidemark.server import app, library, live, reports, rounds
+
+_spec = importlib.util.spec_from_file_location("ui_inputs", app.REPO / "scripts" / "ui_inputs.py")
+ui_inputs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ui_inputs)
 
 try:
     from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
@@ -56,17 +62,16 @@ def sections(content: str) -> str:
 
 
 def check_build(dist: Path = UI_DIST):
-    """Raise when the app is not built, or the build is older than its sources: the App* tests would otherwise not run,
+    """Raise when the app is not built, or built from other sources than these: the App* tests would otherwise not run,
     run old code or wait 30 s each for something that build does not have. Called on import, so either test runner
     reports it once and at once."""
     index = dist / "index.html"
     if not index.exists():
         raise RuntimeError("the app is not built (no apps/ui/dist/index.html); run scripts/build-ui.sh")
-    files = [p for d in ("src", "public") for p in (dist.parent / d).rglob("*") if p.is_file()]
-    newest = max(files, key=lambda p: p.stat().st_mtime)
-    if newest.stat().st_mtime > index.stat().st_mtime:
-        raise RuntimeError(f"the app build is stale: {newest.relative_to(dist.parent)} is newer than "
-                           f"{index.relative_to(dist.parent)}; run scripts/build-ui.sh")
+    built_from = dist / ".inputs-sha256"
+    if not built_from.exists() or built_from.read_text().strip() != ui_inputs.fingerprint(dist.parent):
+        raise RuntimeError("the app build is stale: apps/ui has changed since, or scripts/build-ui.sh did not make it; "
+                           "run scripts/build-ui.sh")
 
 
 check_build()
@@ -99,6 +104,19 @@ class CheckBuild(unittest.TestCase):
         self.build()
         check_build(self.ui / "dist")
         (self.ui / "index.html").write_text("another title\n")
+        with self.assertRaisesRegex(RuntimeError, "stale.*scripts/build-ui.sh"):
+            check_build(self.ui / "dist")
+
+    def test_a_touched_but_unchanged_source_leaves_the_build_fresh(self):
+        self.build()
+        later = time.time() + 60
+        os.utime(self.ui / "src" / "main.tsx", (later, later))
+        check_build(self.ui / "dist")
+
+    def test_a_build_without_the_hash_of_its_inputs_is_stale(self):
+        """As `pnpm build` alone leaves it."""
+        self.build()
+        (self.ui / "dist" / ".inputs-sha256").unlink()
         with self.assertRaisesRegex(RuntimeError, "stale.*scripts/build-ui.sh"):
             check_build(self.ui / "dist")
 
