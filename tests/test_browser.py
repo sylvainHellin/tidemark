@@ -1319,6 +1319,41 @@ class HighlightMode(Browser):
         self.assertEqual(btn.locator("svg.i:visible").count(), 1, "the question symbol alone")
 
 
+class FullStorage(Browser):
+    """A write the browser's storage refuses (quota, or storage blocked) shows a notice while what is typed is unsaved."""
+
+    BODY = "<div class='question' data-id='why' data-type='text'><p class='q-text'>Why?</p></div>"
+    FULL = """() => { window.storageSet = Storage.prototype.setItem;
+        Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; }"""
+
+    def notice(self):
+        return self.page.get_by_role("alert").filter(has_text="cannot save")
+
+    def test_a_refused_write_shows_a_notice_until_the_text_is_saved(self):
+        self.open(self.write(sections(self.BODY), "full"))
+        self.assertEqual(self.notice().count(), 0)
+        self.page.evaluate(self.FULL)
+        box = self.page.locator(".q-input")
+        box.fill("Because")
+        self.assertTrue(self.notice().is_visible())
+        self.page.evaluate("bn.review.openNotes()")
+        self.page.evaluate("bn.review.setNotes('A note')")
+        self.page.evaluate("bn.review.notesBox().focus()")
+        self.page.keyboard.press("Control+Enter")
+        self.assertFalse(self.page.get_by_text("Notes saved.").is_visible(), "no message claims the notes are saved")
+        self.assertTrue(self.notice().is_visible(), "nor does one cover the notice")
+        self.page.evaluate("Storage.prototype.setItem = window.storageSet")
+        box.fill("Because it is")
+        self.assertTrue(self.notice().is_visible(), "the notes are still unsaved")
+        self.page.evaluate("bn.review.setNotes('A note.')")
+        self.assertEqual(self.notice().count(), 0, "everything is saved again")
+
+    def test_a_browser_that_blocks_storage_says_so_when_the_page_opens(self):
+        self.page.add_init_script("Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } })")
+        self.open(self.write(sections(self.BODY), "blocked"))
+        self.assertTrue(self.notice().is_visible())
+
+
 class ItemState(Browser):
     """An element with data-item-id gets Read (folds it to its title line) and Archive (hides it, with Undo); the state
     is kept under the item id, so it survives a revision of the page."""
