@@ -1209,14 +1209,14 @@
     function pref() { try { return localStorage.getItem(OKEY) === '1'; } catch (e) { return false; } }
     var stops = [], cur = -1, on = pref(), items = [], marked = [], pop = null, collapse = false;
 
-    /* ---------- Storage: one baseline per page, the 40 most recently opened kept ---------- */
+    /* ---------- Storage: one baseline per page, the 40 most recently opened kept (their folds too) ---------- */
     function readJson(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
     function lru() { var l = readJson(LKEY); return (l && typeof l === 'object') ? l : {}; }
     function evictOldest(l) {
       var ids = Object.keys(l).filter(function (k) { return 'bn-read:' + k !== BKEY; });
       if (!ids.length) return false;
       ids.sort(function (a, b) { return l[a] - l[b]; });
-      try { localStorage.removeItem('bn-read:' + ids[0]); } catch (e) {}
+      try { localStorage.removeItem('bn-read:' + ids[0]); localStorage.removeItem('bn-fold:' + ids[0]); } catch (e) {}
       delete l[ids[0]];
       return true;
     }
