@@ -110,6 +110,16 @@ class RoundHistory(unittest.TestCase):
         stored = json.loads((d / "rounds.json").read_text())
         self.assertEqual((stored["page"], stored["key"], stored["doc_id"]), (ts.RID, ts.DOC_ID, ts.DOC_ID))
 
+    def test_the_stored_copies_of_a_page_are_never_served_from_the_data_folder(self):
+        self.two_rounds()
+        self.index.scan()
+        copies = sorted((self.store() / "pages").iterdir())
+        self.assertEqual(len(copies), 2)
+        for copy in copies:
+            url = "/documents/" + copy.relative_to(self.docs).as_posix()
+            self.assertTrue(url.startswith("/documents/lessons/_data/rounds/"), url)
+            self.assertEqual(self.raw(url)[0], 404, url)
+
     def test_each_send_is_a_round_of_its_own_and_an_unchanged_page_shares_one_copy(self):
         self.listen(ts.S_NEW, where="t1")
         self.send("send-0001")
