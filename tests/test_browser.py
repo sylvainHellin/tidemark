@@ -84,9 +84,10 @@ class CheckBuild(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.ui = Path(tmp.name)
+        self.repo = Path(tmp.name) / "repo"
+        self.ui = self.repo / "apps" / "ui"
         for name in ("index.html", "package.json", "src/main.tsx", "public/reader.css"):
-            (self.ui / name).parent.mkdir(exist_ok=True)
+            (self.ui / name).parent.mkdir(parents=True, exist_ok=True)
             (self.ui / name).write_text(f"{name}\n")
 
     def test_a_missing_build_stops_the_run_and_names_the_build_script(self):
@@ -97,6 +98,9 @@ class CheckBuild(unittest.TestCase):
         """What scripts/build-ui.sh leaves in dist, less the app itself: index.html and the hash of the inputs."""
         (self.ui / "dist").mkdir()
         (self.ui / "dist" / "index.html").write_text("built\n")
+        self.record_inputs()
+
+    def record_inputs(self):
         inputs = subprocess.run([sys.executable, app.REPO / "scripts" / "ui_inputs.py", self.ui],
                                 check=True, capture_output=True, text=True).stdout
         (self.ui / "dist" / ".inputs-sha256").write_text(inputs)
@@ -107,6 +111,27 @@ class CheckBuild(unittest.TestCase):
         (self.ui / "index.html").write_text("another title\n")
         with self.assertRaisesRegex(RuntimeError, "stale.*scripts/build-ui.sh"):
             check_build(self.ui / "dist")
+
+    def test_a_changed_ignore_file_above_the_app_makes_the_build_stale(self):
+        """Tailwind reads no class names from a file these name, so they decide what CSS the build has."""
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        exclude = self.repo / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        self.build()
+        for path in (self.repo / ".gitignore", self.repo / "apps" / ".gitignore", self.repo.parent / ".ignore", exclude):
+            with self.subTest(path.relative_to(self.repo.parent).as_posix()):
+                self.record_inputs()
+                check_build(self.ui / "dist")
+                path.write_text("FEATURES.md\n")
+                with self.assertRaisesRegex(RuntimeError, "stale.*scripts/build-ui.sh"):
+                    check_build(self.ui / "dist")
+
+    def test_a_gitignore_above_the_repository_leaves_the_build_fresh(self):
+        """Git does not read it for this repository, and neither does Tailwind."""
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        self.build()
+        (self.repo.parent / ".gitignore").write_text("FEATURES.md\n")
+        check_build(self.ui / "dist")
 
     def test_a_touched_but_unchanged_source_leaves_the_build_fresh(self):
         self.build()
