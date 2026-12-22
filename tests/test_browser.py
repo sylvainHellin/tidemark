@@ -811,6 +811,28 @@ class QuestionCards(Browser):
         self.assertEqual(list(self.page.evaluate("bn.review.answers()")), ["queue"])
         self.assertFalse(self.card("tools").get_by_label("Alpha", exact=True).is_checked())
 
+    def test_an_old_edit_survives_a_change_and_its_undo(self):
+        """A sent answer with an old edit whose comment is changed and changed back is the answer that was sent, also
+        when the comment was all it held: the revision clears it. The edit shows nowhere meanwhile."""
+        p = self.write(sections(self.MULTI + self.SINGLE), "q-undo-edit")
+        self.open(p)
+        self.page.evaluate("""() => localStorage.setItem('anno:q-undo-edit:answers', JSON.stringify({
+            tools: {at: 1, choice: ['Alpha'], optNotes: {Beta: 'Slow'}, edits: {Alpha: 'Alpha one'}},
+            queue: {at: 1, choice: [], optNotes: {postgres: 'Which version?'}, edits: {postgres: 'Postgres 17'}}}))""")
+        self.open(p)
+        self.page.evaluate("bn.review.sent()")
+        for qid, option, text in (("tools", "Beta", "Slow"), ("queue", "Postgres queue table", "Which version?")):
+            note = self.card(qid).get_by_role("textbox", name=f"Comment on {option}")
+            note.fill("")
+            note.fill(text)
+        shown = self.export() + self.page.locator("body").inner_text()
+        self.assertIn("Which version?", shown)
+        for edit in ("Alpha one", "Postgres 17"):
+            self.assertNotIn(edit, shown)
+        p.write_text(page_html(sections(self.MULTI + self.SINGLE + "<p>Revised.</p>"), "q-undo-edit"))
+        self.open(p)
+        self.assertEqual(self.page.evaluate("bn.review.answers()"), {}, "both were sent as they are")
+
     def test_an_own_option_has_a_remove_button(self):
         """Remove takes an own option out of the list with its choice and comment; to reword one, remove it and type it anew."""
         p = self.write(sections(self.MULTI), "q-remove")
