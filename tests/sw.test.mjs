@@ -38,7 +38,7 @@ test('pages are network-first; template files, images and fonts stale-while-reva
   const page = SW.strategy(req('code/side-projects/tidemark/sync/plan.html', { mode: 'navigate' }), SCOPE)
   assert.deepEqual([page.kind, page.cache, page.notify, page.shell], ['network-first', SW.CACHES.pages, true, false])
   assert.equal(SW.strategy(req('lessons/2026-01-02_x/'), SCOPE).notify, true) // a lesson, even prefetched without navigate
-  for (const p of ['_template/report.css', '_template/report.js', '_template/review-sync.js', '_template/fonts/serif-kr.woff2',
+  for (const p of ['_template/report.css', '_template/report.js', '_template/review-sync.js', '_template/fonts/serif.woff2',
     'lessons/_assets/report.css', 'documents/area/figures/chart.png', 'documents/a/fig.svg', 'favicon.png']) {
     const s = SW.strategy(req(p), SCOPE)
     assert.deepEqual([s.kind, s.notify], ['swr', false], p)
@@ -117,10 +117,10 @@ test('refsOf: tags written inside a script are not references (the app shell wri
 })
 
 test('cssRefs: url() files relative to the stylesheet, data: skipped', () => {
-  const css = `@font-face{src:url("fonts/serif-kr.woff2") format("woff2")} .a{background:url(data:image/svg+xml,%3Csvg%3E)}
+  const css = `@font-face{src:url("fonts/serif.woff2") format("woff2")} .a{background:url(data:image/svg+xml,%3Csvg%3E)}
   .b{background:url('../img/x.png')} @import url("themes/tum.css");`
   const got = Array.from(SW.cssRefs(css, SCOPE + "_template/report.css")).map((u) => u.slice(SCOPE.length)).sort()
-  assert.deepEqual(got, ['_template/fonts/serif-kr.woff2', '_template/themes/tum.css', 'img/x.png'])
+  assert.deepEqual(got, ['_template/fonts/serif.woff2', '_template/themes/tum.css', 'img/x.png'])
 })
 
 test('liveAssets: cached app files the current shell still reaches, directly or through its CSS and JS', () => {

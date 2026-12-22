@@ -30,8 +30,8 @@ The reader sees the grade weeks later without the chat, so each grade carries th
   <div class="qa-a"><span class="qa-k">Your answer</span><p>The reader's answer, verbatim, typos included.</p></div>
 </details>
 <p>The explanation. Quote the reader's own words as <q class="said">because the output doubles</q> and the question's words as
-<q class="asked">the moment shrinks, so it gets faster</q>; both render in serif (`--font-serif`, with a Korean subset in
-`fonts/serif-kr.woff2`), the reader's in the accent colour, the question's in neutral, so it is clear which words are theirs.</p>
+<q class="asked">the moment shrinks, so it gets faster</q>; both render in serif
+(`--font-serif`), the reader's in the accent colour, the question's in neutral, so it is clear which words are theirs.</p>
 </div>
 ```
 

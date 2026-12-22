@@ -34,9 +34,8 @@
   --font-display: "Report Inter Display", "Inter Display", var(--font);
   --font-features: "cv11", "ss01";
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  /* Serif for quoted words in graded answers; Latin first, Korean serif faces as per-glyph fallback
-     (fonts/serif-kr.woff2, loaded only when a Korean glyph needs it). */
-  --font-serif: Georgia, "Noto Serif KR", "Noto Serif CJK KR", "Report Serif KR", "Source Han Serif K", "Nanum Myeongjo", AppleMyungjo, Batang, "Times New Roman", serif;
+  /* Serif for quoted words in graded answers; Latin first, the system's Korean serif faces as per-glyph fallback. */
+  --font-serif: Georgia, "Noto Serif KR", "Noto Serif CJK KR", "Source Han Serif K", "Nanum Myeongjo", AppleMyungjo, Batang, "Times New Roman", serif;
   --said: var(--accent); --said-bg: var(--accent-bg); --asked: var(--neutral); --asked-bg: var(--neutral-bg);
 
   --s1: .25rem; --s2: .5rem; --s3: .75rem; --s4: 1rem; --s5: 1.5rem; --s6: 2rem; --s7: 3rem;
@@ -1002,8 +1001,3 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .bn-comments.has-q .bn-cicon { display: none; }
 .bn-comments .bn-qcount { display: inline-flex; align-items: center; gap: .3rem; }
 .bn-comments .bn-qcount[hidden] { display: none; }
-
-/* Korean serif subset for graded answers (from the tutor library); the browser fetches it only for glyphs
-   the faces before it in --font-serif lack. */
-@font-face { font-family: "Report Serif KR"; font-style: normal; font-weight: 400; font-display: swap;
-  src: url("fonts/serif-kr.woff2") format("woff2"); }
