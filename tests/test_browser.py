@@ -40,7 +40,7 @@ except ImportError:  # the dev dependencies are not installed
     sync_playwright = None
 
 UI_DIST = app.UI
-LINE_END = "Meta+ArrowRight" if sys.platform == "darwin" else "End"  # on macOS, End leaves the caret where it is
+
 
 HEAD = (f'<link rel="stylesheet" href="{(TEMPLATE_DIR / "report.css").as_uri()}">'
         f'<script src="{(TEMPLATE_DIR / "report.js").as_uri()}"></script>')
@@ -404,17 +404,6 @@ class QuestionCards(Browser):
     def export(self) -> str:
         return self.page.evaluate("bn.review.markdown()")
 
-    def click_char(self, scope, needle: str, i: int) -> None:
-        """Click on the left part of character i of the first text node in scope that holds needle."""
-        x, y = scope.evaluate("""(c, [needle, i]) => {
-            const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT); let n;
-            while ((n = w.nextNode()) && n.nodeValue.indexOf(needle) === -1) {}
-            const k = n.nodeValue.indexOf(needle) + i, r = document.createRange();
-            r.setStart(n, k); r.setEnd(n, k + 1);
-            const b = r.getBoundingClientRect(); return [b.left + b.width / 4, b.top + b.height / 2];
-        }""", [needle, i])
-        self.page.mouse.click(x, y)
-
     def focused(self, loc) -> bool:
         return loc.evaluate("b => b === document.activeElement")
 
@@ -423,23 +412,6 @@ class QuestionCards(Browser):
         self.page.fill("#bn-q", text)
         self.page.wait_for_timeout(400)
         return scope.locator("mark.bn-hit").count()
-
-    def rec_gap(self, li) -> float:
-        """Space between the end of an option's shown text (or its box) and the "(" of its "(recommended)"."""
-        return li.evaluate("""li => {
-            const shown = n => n.parentNode.getClientRects().length > 0, at = (n, i) => {
-                const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect(); };
-            const w = document.createTreeWalker(li.querySelector('label'), NodeFilter.SHOW_TEXT); let n, last = null;
-            while ((n = w.nextNode())) {
-                if (!shown(n)) continue;
-                if (n.parentNode.closest('.q-rec-tag')) {
-                    const left = at(n, n.nodeValue.indexOf('(')).left, box = li.querySelector('textarea.q-opt-edit');
-                    return left - (box && box.getClientRects().length ? box.getBoundingClientRect().right : last);
-                }
-                const k = n.nodeValue.trimEnd().length;
-                if (k) last = at(n, k - 1).right;
-            }
-        }""")
 
     def test_other_is_a_free_answer_kept_across_reloads_and_exported(self):
         p = self.write(sections(self.SINGLE + self.MULTI), "q-other")
@@ -546,32 +518,6 @@ class QuestionCards(Browser):
         t, q = self.card("tools"), self.card("queue")
         self.assertTrue(t.get_by_label("Delta", exact=True).is_checked(), "own options survive a reload")
         self.assertFalse(q.get_by_label("Kafka", exact=True).is_checked())
-        self.assertEqual(q.get_by_role("button", name="Remove Kafka").count(), 0, "no Remove button beside an own option")
-        widths = q.evaluate("c => [...c.querySelectorAll('li > label')].map(l => Math.round(l.getBoundingClientRect().width))")
-        self.assertEqual(len(set(widths)), 1, f"preset, own and Other rows are as wide as each other, got {widths}")
-        q.get_by_text("Kafka", exact=True).click()
-        kb = q.get_by_role("textbox", name="Edit Kafka")
-        self.assertTrue(self.focused(kb), "a click on an own option's text puts the caret in it")
-        kb.fill("")
-        q.locator(".q-text").click()
-        self.page.wait_for_timeout(100)  # leaving the box acts just after the click
-        self.assertEqual(q.locator("li.q-added").count(), 0, "emptied and left, the own option goes")
-        self.assertNotIn("Kafka", self.export())
-        ob = q.get_by_role("textbox", name="Your own option")
-        ob.fill("Kafka")
-        ob.press("Enter")  # the keyboard alone: Tab to the option's text, Enter opens its box with the caret at the end
-        self.page.keyboard.press("Tab")
-        self.assertTrue(self.focused(q.locator("li.q-added .q-opt-text")), "an option's text is a tab stop")
-        self.page.keyboard.press("Enter")
-        kb = q.get_by_role("textbox", name="Edit Kafka")
-        self.assertEqual(kb.evaluate("b => [b === document.activeElement, b.selectionStart]"), [True, 5])
-        for _ in "Kafka":
-            self.page.keyboard.press("Backspace")
-        self.page.keyboard.press("Enter")
-        self.page.wait_for_timeout(100)
-        self.assertEqual(q.locator("li.q-added").count(), 0, "emptied from the keyboard, the own option goes")
-        self.assertTrue(self.focused(q.get_by_label("Other", exact=True)), "and focus stays in the list")
-
         box = t.get_by_role("textbox", name="Your own option")
         box.fill("Zeta")
         t.get_by_role("button", name="Comment on Other").click()
@@ -588,40 +534,6 @@ class QuestionCards(Browser):
                 "b => [b.getBoundingClientRect().right, b.parentNode.querySelector('label').getBoundingClientRect().right]")
             self.assertAlmostEqual(edges[0], edges[1], delta=0.5, msg=f"{name}'s comment box ends where its row ends")
             note.press("Control+Enter")
-
-        t.get_by_role("textbox", name="Comment on Delta").fill("Mine")
-        t.get_by_text("Delta", exact=True).click()
-        db = t.get_by_role("textbox", name="Edit Delta")
-        db.press(LINE_END)
-        db.press_sequentially(" prime")
-        db.press("Enter")
-        values = "c => [...c.querySelectorAll('li input')].map(i => i.value)"
-        self.assertEqual(t.evaluate(values), ["Alpha", "Beta", "Gamma", "Delta prime", "Epsilon", "Zeta", "on"],
-                         "a renamed own option keeps its place")
-        self.assertTrue(t.get_by_label("Delta prime", exact=True).is_checked(), "and its choice")
-        self.assertEqual(t.get_by_role("textbox", name="Comment on Delta prime").input_value(), "Mine", "and its comment")
-        t.get_by_role("button", name="Comment on Epsilon").click()
-        t.get_by_role("textbox", name="Comment on Epsilon").fill("Cheap")
-        t.get_by_text("Epsilon", exact=True).click()
-        eb = t.get_by_role("textbox", name="Edit Epsilon")
-        eb.fill("gamma")
-        eb.press("Enter")
-        self.assertEqual(t.evaluate(values), ["Alpha", "Beta", "Gamma", "Delta prime", "Zeta", "on"],
-                         "an own option renamed to another option merges into it")
-        self.assertTrue(t.get_by_label("Gamma", exact=True).is_checked(), "its choice goes there")
-        self.assertEqual(t.get_by_role("textbox", name="Comment on Gamma").input_value(), "Cheap", "and its comment")
-        md = self.export()
-        self.assertIn("- Delta prime (own option)\n", md)
-        self.assertIn("- Gamma: Cheap\n- Delta prime (own option): Mine", md)
-        self.assertEqual(md.count(": Mine"), 1, "the comment is not left behind under a name typed on the way")
-        self.open(p)
-        t = self.card("tools")
-        self.assertTrue(t.get_by_label("Delta prime", exact=True).is_checked(), "a rename survives a reload")
-        t.get_by_text("Delta prime", exact=True).click()
-        t.get_by_role("textbox", name="Edit Delta prime").fill("Gamma")
-        self.open(p)  # a rename that merges is saved only on leaving the box: a reload before that loses no comment
-        md = self.export()
-        self.assertIn("- Gamma: Cheap\n- Delta prime (own option): Mine", md)
 
     def test_a_click_that_leaves_a_box_lands_where_aimed(self):
         """Leaving a box hides its Vim line and moves Other's text into the list, so rows below move; the click that
@@ -687,17 +599,9 @@ class QuestionCards(Browser):
         tb.fill("omega")
         t.get_by_text("Omega", exact=True).click()
         self.page.wait_for_timeout(100)
-        ob = t.get_by_role("textbox", name="Edit Omega")
-        self.assertTrue(self.focused(ob), "a click on the text of the option Other's text names puts the caret there")
-        self.assertEqual(t.locator("li.q-added").count(), 2, "and Other's text chooses that option, not a second one")
-        self.assertTrue(t.locator("input[value='Omega']").is_checked())
+        self.assertEqual(t.locator("li.q-added").count(), 2, "Other's text names that option, not a second one")
+        self.assertFalse(t.locator("input[value='Omega']").is_checked(), "and the click on its text, which unticks it, wins")
         self.assertEqual(tb.input_value(), "")
-        ob.fill("")
-        t.get_by_label("Psi", exact=True).click()
-        self.page.wait_for_timeout(100)
-        self.assertTrue(t.get_by_label("Psi", exact=True).is_checked(), "emptying Omega moves Psi up only after the click")
-        self.assertEqual(t.locator("li.q-added").count(), 1)
-
         tb.fill("alpha")
         t.get_by_label("Alpha", exact=True).hover()
         self.page.mouse.down()
@@ -740,14 +644,13 @@ class QuestionCards(Browser):
     def test_clear_all_refreshes_an_open_search(self):
         self.open(self.write(sections(self.SINGLE), "q-clear-search"))
         q = self.card("queue")
-        q.get_by_text("RQ with Redis").click()
-        q.locator("textarea[title='Edit RQ with Redis']").fill("RQ Valkey")
-        q.locator("textarea[title='Edit RQ with Redis']").press("Enter")
+        q.get_by_role("textbox", name="Your own option").fill("RQ Valkey")
+        q.get_by_role("textbox", name="Your own option").press("Enter")
         self.assertEqual(self.search(q, "valkey"), 1)
         self.page.evaluate("document.getElementById('bn-clear').click()")
         self.page.get_by_role("alertdialog").get_by_role("button", name="Clear all").click()
         self.assertEqual([q.locator("mark.bn-hit").count(), self.page.text_content("#bn-count")], [0, "0"],
-                         "the cleared edit takes its hit with it")
+                         "the cleared option takes its hit with it")
 
     def test_leaving_a_framed_page_keeps_other_in_its_row(self):
         """Focus leaving the page's frame, as to another window, is not leaving Other's row."""
@@ -763,15 +666,7 @@ class QuestionCards(Browser):
         self.assertIn("Other: Nu", md)
         self.assertNotIn("Nu (own option)", md)
         frame.get_by_role("textbox", name="Your own option").press("Enter")
-        frame.get_by_text("Nu", exact=True).click()
-        frame.get_by_role("textbox", name="Edit Nu").fill("")
-        self.page.click("#out")
-        self.page.wait_for_timeout(100)
-        self.assertEqual(frame.locator("li.q-added").count(), 1, "nor is it leaving an own option's box: emptied, it stays")
-        frame.get_by_label("Other", exact=True).click()  # back in the frame, a click elsewhere leaves the box
-        self.page.wait_for_timeout(100)
-        self.assertEqual(frame.locator("li.q-added").count(), 0, "the emptied option goes then")
-        self.assertTrue(frame.get_by_label("Other", exact=True).is_checked(), "and the click lands on Other, which moved up")
+        self.assertIn("Nu (own option)", self.page.frames[1].evaluate("bn.review.markdown()"), "Enter does")
 
     def test_comment_on_any_option(self):
         """Each option, preset or own, takes a comment of its own, kept apart from the card's note and its choice."""
@@ -888,8 +783,7 @@ class QuestionCards(Browser):
 
         errors = []
         self.page.on("pageerror", lambda e: errors.append(str(e)))
-        self.page.evaluate("""() => { const k = Object.keys(localStorage).find(k => /^anno:.*:answers$/.test(k));
-            localStorage.setItem(k, JSON.stringify({docs: {at: 1, choice: ['alpha'], optNotes: {guide: 'Too long'},
+        self.page.evaluate("""() => { localStorage.setItem('anno:q-markup:answers', JSON.stringify({docs: {at: 1, choice: ['alpha'], optNotes: {guide: 'Too long'},
                 edits: {alpha: 'Use beta', guide: 'Guide v2', gone: 'Was here'}}})); }""")
         self.open(p)
         d = self.card("docs")
@@ -929,192 +823,28 @@ class QuestionCards(Browser):
         self.assertEqual(self.card("tools").locator("li.q-added").count(), 0, "from the keyboard, with Vim keys on")
         self.assertTrue(self.focused(self.card("tools").get_by_label("Other", exact=True)))
 
-    def test_reader_edits_a_proposed_option(self):
-        """A click on an option's text puts the caret there and chooses the option; the edit is kept under the option's
-        key, shows as plain text, counts as saved content but not as an answer, and the export gives the original."""
-        p = self.write(sections(self.SINGLE + self.MULTI), "q-edit")
+    def test_a_comment_on_an_option_the_revision_removed_stays(self):
+        p = self.write(sections(self.MULTI), "q-gone")
         self.open(p)
-        q, t = self.card("queue"), self.card("tools")
-        self.assertEqual(q.locator("textarea:visible").count(), 1, "at rest only Other's row has a box")
-        self.click_char(q, "RQ with Redis", 3)
-        box = q.locator("textarea[title='Edit RQ with Redis']")  # hidden at rest, where a role lookup cannot find it
-        self.assertTrue(self.focused(box))
-        self.assertEqual(box.evaluate("b => [b.value, b.selectionStart]"), ["RQ with Redis", 3], "the caret is where the click was")
-        self.assertTrue(q.locator("input[value='RQ with Redis']").is_checked(), "a click on the text chooses the option")
-        foot = q.locator("li.q-opt").nth(1).locator(".q-foot")
-        self.assertTrue(foot.is_visible(), "the Vim line shows under the row")
-        self.page.keyboard.type("Valkey")
-        self.page.keyboard.press("Shift+Enter")
-        self.assertEqual(box.input_value(), "RQ Valkey\nwith Redis", "Shift+Enter breaks the line")
-        self.page.keyboard.press("Enter")
-        self.assertFalse(self.focused(box), "Enter leaves the box")
-        self.assertEqual(box.input_value(), "RQ Valkey\nwith Redis", "and adds no line break")
-        self.assertFalse(box.is_visible(), "at rest an edited option shows its new text as plain text, not a box")
-        self.assertTrue(q.get_by_text("RQ Valkey with Redis").is_visible())
-        self.assertFalse(foot.is_visible())
-        self.assertIn('Selected: RQ Valkey with Redis (edited from "RQ with Redis")\n', self.export())
-        self.assertEqual(self.search(q, "valkey"), 1, "the page search finds the edited text")
-        q.get_by_text("RQ Valkey with Redis").click()
-        box.press("Enter")
-        self.assertEqual([q.locator("mark.bn-hit").count(), self.page.text_content("#bn-count")], [1, "1/1"],
-                         "opened and left unchanged, the hit stays")
-        q.get_by_text("RQ Valkey with Redis").click()
-        box.fill("RQ Valkyrie with Redis")
-        box.press("Enter")
-        self.assertEqual(self.page.text_content("#bn-count"), "0", "a changed text refreshes the search")
-        q.get_by_text("RQ Valkyrie with Redis").click()
-        box.fill("RQ Valkey\nwith Redis")
-        box.press("Enter")
-        self.assertEqual(self.search(q, "RQ with Redis"), 0, "and not the original it replaces")
-        self.page.fill("#bn-q", "")
-        ob = q.get_by_role("textbox", name="Your own option")
-        ob.fill("Kafka")
-        ob.press("Enter")
-        q.get_by_text("Kafka", exact=True).click()
-        q.get_by_role("textbox", name="Edit Kafka").fill("rq valkey with redis")
-        q.get_by_role("textbox", name="Edit Kafka").press("Enter")
-        self.assertEqual(q.locator("li.q-added").count(), 0, "an own option renamed to an edited option's text merges into it")
-        self.assertTrue(q.locator("input[value='RQ with Redis']").is_checked())
-
-        rec = q.locator("li.q-opt").first
-        gap = self.rec_gap(rec)
-        self.click_char(q, "Postgres queue table", 0)
-        pb = q.get_by_role("textbox", name="Edit Postgres queue table")
-        self.assertEqual(pb.input_value(), "Postgres queue table", "(recommended) stays outside the text")
-        self.assertEqual(rec.locator(".q-rec-tag:visible").count(), 1, "and shows beside it")
-        self.assertAlmostEqual(self.rec_gap(rec), gap, delta=1.5, msg="as far from the text as in the row at rest")
-        pb.fill("Postgres with SKIP LOCKED")
-        q.locator(".q-text").click()
-        self.page.wait_for_timeout(100)
-        self.assertAlmostEqual(self.rec_gap(rec), gap, delta=1.5, msg="and once edited")
-        self.assertIn('Selected: Postgres with SKIP LOCKED (edited from "Postgres queue table (recommended)") [postgres]\n\n'
-                      'Edited options not chosen: RQ Valkey with Redis (edited from "RQ with Redis")', self.export())
-        q.get_by_text("RQ Valkey with Redis").click()
-        self.assertTrue(q.locator("input[value='RQ with Redis']").is_checked(), "a click on edited text chooses the option")
-        self.assertTrue(self.focused(box), "and opens its box")
-        box.fill("")
-        box.press("Enter")
-        self.assertFalse(box.is_visible(), "emptied and left, a proposed option shows its own text again")
-        self.assertEqual(q.locator("textarea[title='Edit RQ with Redis']").input_value(), "RQ with Redis")
-        self.assertTrue(q.get_by_text("RQ with Redis").is_visible())
-
-        t.get_by_label("Alpha", exact=True).check()
-        t.get_by_text("Alpha", exact=True).click()
-        self.assertTrue(t.get_by_label("Alpha", exact=True).is_checked(), "a click on a ticked option's text keeps it ticked")
-        ab = t.get_by_role("textbox", name="Edit Alpha")
-        self.assertTrue(self.focused(ab))
-        ab.press("Control+Enter")
-        self.page.wait_for_timeout(100)
-        self.assertFalse(ab.is_visible(), "left unchanged, the option shows its text as before")
-        t.get_by_label("Alpha", exact=True).uncheck()
-        self.assertFalse(t.get_by_label("Alpha", exact=True).is_checked(), "the checkbox still toggles")
-        self.click_char(t, "Gamma", 0)
-        gb = t.get_by_role("textbox", name="Edit Gamma")
-        gb.press(LINE_END)
-        gb.press_sequentially(" ray")
-        gb.press("Enter")
-        gamma = t.locator("input[value='Gamma']")
-        gamma.uncheck()
-        self.assertEqual(self.page.text_content("#bn-q-n"), "1/2", "an edit alone does not answer the card")
-        self.assertIn('> Which tools?\n\nEdited options not chosen: Gamma ray (edited from "Gamma")', self.export())
-        self.assertEqual(t.get_by_label("Gamma ray", exact=True).count(), 1, "the checkbox is named by the shown text alone")
-        t.get_by_text("Gamma ray").click()
-        self.assertTrue(gamma.is_checked(), "a click on the edited text chooses the option again")
-        gamma.evaluate("i => { i.checked = false; }")  # unticked while its box is open, as a reload from another tab does
-        self.page.keyboard.press(LINE_END)
-        self.page.keyboard.type("s")
-        self.assertTrue(gamma.is_checked(), "typing in an option's text chooses it")
-        gamma.uncheck()
+        t = self.card("tools")
         t.get_by_role("button", name="Comment on Gamma").click()
         t.get_by_role("textbox", name="Comment on Gamma").fill("Only if it is free")
-
-        self.open(p)
-        pb = self.card("queue").locator("textarea[title^='Edit Postgres queue table']")
-        self.assertTrue(self.card("queue").get_by_text("Postgres with SKIP LOCKED").is_visible())
-        self.assertEqual(pb.input_value(), "Postgres with SKIP LOCKED", "an edit survives a reload")
         p.write_text(p.read_text().replace("<li>Gamma</li>", ""))
         self.open(p)
-        self.card("tools").get_by_label("Alpha", exact=True).check()
-        self.assertIn('Edited options not chosen: Gamma rays (edited from "Gamma")', self.export(),
-                      "an edit of an option the revision removed stays in the export, also after a new choice")
-        self.assertIn('Comments on options:\n- Gamma rays (edited from "Gamma"): Only if it is free', self.export(),
-                      "and so does a comment on it")
-        t = self.card("tools")
-        ob = t.get_by_role("textbox", name="Your own option")
-        ob.fill("Zed")
-        ob.press("Enter")
-        t.get_by_role("button", name="Comment on Zed").click()
-        t.get_by_role("textbox", name="Comment on Zed").fill("Mine too")
-        t.get_by_text("Zed", exact=True).click()
-        t.get_by_role("textbox", name="Edit Zed").fill("Gamma")
-        self.open(p)  # before leaving the box: the draft holds the own option under the removed option's key
-        md = self.export()
-        self.assertIn("- Gamma (own option): Mine too", md, "an own option taking a removed option's key keeps its comment")
-        self.assertNotIn("Only if it is free", md, "and the removed option's comment and edit go")
-        self.assertNotIn("Gamma rays", md)
-
-        r = self.write(sections(self.MULTI), "q-edit-round", "round.html")
-        self.open(r)
         t = self.card("tools")
         t.get_by_label("Alpha", exact=True).check()
-        self.page.evaluate("bn.review.sent()")
-        t.get_by_text("Alpha", exact=True).click()
-        t.get_by_role("textbox", name="Edit Alpha").fill("Alpha two")
-        t.get_by_role("textbox", name="Edit Alpha").press("Enter")
-        r.write_text(r.read_text().replace("Intro.", "Intro, revised."))
-        self.open(r)
-        self.assertIn('- Alpha two (edited from "Alpha")', self.export(), "an edit made after an export is not swept")
+        self.assertIn("Comments on options:\n- Gamma: Only if it is free", self.export(), "also after a new choice")
+        ob = t.get_by_role("textbox", name="Your own option")
+        ob.fill("Gamma")
+        ob.press("Enter")
+        self.assertNotIn("Only if it is free", self.export(), "an own option taking its key is another option")
 
-    def test_option_text_with_markup_shows_rendered_until_clicked(self):
-        p = self.write(sections(self.MARKUP), "q-markup")
+    def test_a_line_break_in_an_option_is_a_space_in_its_key(self):
+        p = self.write(sections(self.MARKUP), "q-break")
         self.open(p)
         d = self.card("docs")
-        d.get_by_role("link", name="the docs").click()
-        self.assertEqual(self.page.evaluate("location.hash"), "#alpha-docs", "a link in an option still follows")
-        self.assertEqual(d.locator("textarea:visible").count(), 1, "and opens no box")
-        self.click_char(d, " and see ", 2)
-        box = d.get_by_role("textbox", name="Edit Use alpha and see the docs")
-        self.assertEqual(box.evaluate("b => [b.value, b.selectionStart]"), ["Use alpha and see the docs", 11],
-                         "the box holds plain text, the caret where the click was")
-        self.assertFalse(d.locator("code").is_visible())
-        box.press("Control+Enter")
-        self.page.wait_for_timeout(100)
-        self.assertTrue(d.locator("code").is_visible(), "left unchanged, it shows rendered again")
-        self.assertFalse(box.is_visible())
-        self.click_char(d, " and see ", 2)
-        box.fill("Use alpha, see its docs")
-        box.press("Control+Enter")
-        self.page.wait_for_timeout(100)
-        self.assertFalse(d.locator("code").is_visible(), "edited, it shows as plain text")
-        self.assertTrue(d.get_by_text("Use alpha, see its docs").is_visible())
-        self.assertIn('- Use alpha, see its docs (edited from "Use alpha and see the docs") [alpha]', self.export())
-
-        d.locator("input[value='guide']").focus()  # an option that is all link, from the keyboard
-        self.page.keyboard.press("Tab")
-        self.page.keyboard.press("Tab")
-        self.assertTrue(self.focused(d.get_by_role("link", name="The guide")))
-        self.page.keyboard.press("Enter")
-        self.assertEqual(self.page.evaluate("location.hash"), "#guide", "Enter on the link follows it")
-        self.assertEqual(d.locator("textarea:visible").count(), 1, "and opens no box")
-        self.page.keyboard.press("Shift+Tab")
-        self.page.keyboard.press("F2")
-        gb = d.get_by_role("textbox", name="Edit The guide")
-        self.assertEqual(gb.evaluate("b => [b === document.activeElement, b.value, b.selectionStart]"), [True, "The guide", 9],
-                         "F2 on the text opens its box, the caret at the end")
-        self.page.keyboard.type(" v2")
-        self.page.keyboard.press("Enter")
-        self.assertIn('- The guide v2 (edited from "The guide") [guide]', self.export())
-
-        self.click_char(d, "Then run", 0)
-        sb = d.locator("li.q-opt").nth(3).locator("textarea.q-opt-edit")
-        self.assertEqual(sb.evaluate("b => [b.value, b.selectionStart]"), ["Use staging Then run checks", 12],
-                         "a line break becomes a space, counted for the caret")
-        self.assertEqual([sb.get_attribute("title"), d.locator("li.q-opt").nth(3).locator(".q-opt-btn").get_attribute("title")],
-                         ["Edit Use staging Then run checks", "Comment on Use staging Then run checks"], "and in the option's label")
-        sb.fill("Use staging only")
-        sb.press("Enter")
-        self.assertIn('- Use staging only (edited from "Use staging Then run checks") [staging]', self.export())
-
+        self.assertEqual(d.locator("li.q-opt").nth(3).locator(".q-opt-btn").get_attribute("title"),
+                         "Comment on Use staging Then run checks")
         ship = d.locator("li.q-opt").nth(4)  # a line break and no data-value: the key has the space too
         ship.locator("input").check()
         ship.locator(".q-opt-btn").click()
@@ -3424,14 +3154,14 @@ WHERE = """() => { const r = bnCursor.range(); if (!r) return null;
 FOCUS = """() => { const a = document.activeElement;
   return a.tagName === 'INPUT' ? 'input ' + a.value : a.tagName.toLowerCase() + (a.className ? '.' + a.className : ''); }"""
 SECTION_KEYS = ["section.next", "section.prev", "fold.toggle", "fold.all", "unfold.all", "question.next", "question.prev",
-                "question.enter", "question.down", "question.up", "question.choose", "question.edit", "question.comment",
+                "question.enter", "question.down", "question.up", "question.choose", "question.other", "question.comment",
                 "question.leave"]
 
 
 class PageSections(Browser):
     """With Vim keys on, [[ ]] go to the previous or next section heading, za folds the cursor's section, zM and zR
     fold or open them all, [q ]q go to the question cards, i or Enter enters one, and in it j k move between the
-    options, Space chooses, i edits, gc comments and Esc gives the keys back to the page cursor."""
+    options, Space chooses, i types an own one, gc comments and Esc gives the keys back to the page cursor."""
 
     at, keys, after = PageCursor.at, PageCursor.keys, PageCursor.after
 
@@ -3553,29 +3283,20 @@ class PageSections(Browser):
                 self.assertEqual(self.folded(), [])
                 self.assertEqual(self.where(), "Anything else?")
 
-    def test_space_on_the_option_text_chooses_it(self):
+    def test_i_types_an_own_option_and_gc_comments_on_the_option(self):
         self.at("Beta body")
-        self.keys("]", "q", "i", "j", "Tab")
-        self.assertEqual(self.focus(), "span.q-opt-text")
-        self.keys("Space")
-        self.assertEqual(self.answers()["queue"]["choice"], ["RQ with Redis"])
-        self.assertFalse(self.page.evaluate("document.documentElement.hasAttribute('data-bn-lead')"), "no leader key")
-
-    def test_i_edits_the_option_text_and_gc_comments_on_it(self):
-        self.at("Beta body")
-        self.keys("]", "q", "i", "j", "i")
-        self.assertEqual(self.focus(), "textarea.q-opt-edit")
-        self.page.keyboard.type(" fast")
-        self.keys("Enter")
-        self.assertEqual(self.focus(), "input RQ with Redis", "Enter leaves the text for its option, as before")
-        self.assertEqual(self.answers()["queue"]["edits"], {"RQ with Redis": "RQ with Redis fast"})
-        self.keys("g", "c")
+        self.keys("]", "q", "i", "j", "g", "c")
         self.assertEqual(self.focus(), "textarea.q-opt-note")
         self.page.keyboard.type("Needs ops")
         self.keys("Escape", "Escape")
         self.assertEqual(self.answers()["queue"]["optNotes"], {"RQ with Redis": "Needs ops"})
         self.assertEqual(self.focus(), "body", "Esc still leaves the box")
-        self.keys("i", "Escape")
+        self.keys("i", "i")
+        self.assertEqual(self.focus(), "textarea.q-other-text", "i on any option goes to Other")
+        self.page.keyboard.type("Kafka")
+        self.keys("Enter")
+        self.assertEqual(self.answers()["queue"]["choice"], ["Kafka"])
+        self.keys("Escape")
         self.assertEqual(self.focus(), "body")
         self.assertEqual(self.where(), "Which queue?", "the page cursor is back on the card")
         self.keys("]", "]")

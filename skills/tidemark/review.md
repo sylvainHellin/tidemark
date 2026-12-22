@@ -9,7 +9,7 @@ Read this when the reader's export comes back, pasted into the chat or delivered
 2. When those sessions are not the current one, read what they discussed first, then address every comment and answer; an ambiguous one gets a question back, not a guess.
    When the setup has a search over past sessions (a recall agent), hand it the ids, the page path and the comments, and work from its brief.
    Without one, a UUID is a pi session in `~/.pi/agent/sessions/*/*_<id>.jsonl` and an id `T-` and a UUID is an Amp thread, which `amp threads markdown <id>` prints; both run to hundreds of kilobytes, so read the user messages first, in a subagent when the harness has one.
-3. Read the answers whole: the reader can add own options, edit an option's text and comment on a single option, which the export reports as `(own option)`, `Own options not chosen:`, `(edited from "...")`, `Edited options not chosen:` and `Comments on options:`.
+3. Read the answers whole: the reader can add own options and comment on a single option, which the export reports as `(own option)`, `Own options not chosen:` and `Comments on options:`.
    A card left untouched has no section in the export; its header line `Not answered: ...` lists the cards still open.
 4. Revise the same file in place: rewrite what the comments point at, remove the answered cards, add cards for what is still open, run `tidemark session <path> --add` so the page lists this session too, and hand the path back.
 5. Leave the stored comments alone: on its next load the revised page clears what the export carried and marks the blocks that changed.

@@ -580,27 +580,15 @@ mark.bn-hit.current { background: var(--hit-current); color: var(--hit-current-i
 }
 /* The recommended option: its "(recommended)" in the accent colour. */
 .question li .q-rec-tag { color: var(--accent); font-weight: 600; }
-/* "Other", and any option's text once clicked: the reader types into the row itself, a box without a frame of its
-   own; the Vim line sits under the row while the box has focus. The text of an option is a text cursor's target;
-   the radio and the row around the text toggle the option. */
-.question li.q-other > label, .question li .q-opt-text { cursor: text; }
+/* "Other": the reader types into the row itself, a box without a frame of its own; the Vim line sits under the row
+   while the box has focus. */
+.question li.q-other > label { cursor: text; }
 .question li.q-opt > label:has(> textarea:focus) { border-color: var(--primary); box-shadow: var(--ring-field); }
-.question textarea.q-other-text, .question textarea.q-opt-edit {
+.question textarea.q-other-text {
   flex: 1 1 0; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0;
   background: transparent; resize: none; overflow-y: auto; font: inherit; line-height: 1.5; }
-.question textarea.q-other-text:focus, .question textarea.q-opt-edit:focus { box-shadow: none; }
+.question textarea.q-other-text:focus { box-shadow: none; }
 .question textarea.q-other-text::placeholder { color: var(--muted); opacity: 1; }
-.question textarea.q-opt-edit[hidden] { display: none; }
-.question li .q-edited { white-space: pre-line; } /* an edit at rest keeps the line breaks typed with Shift+Enter */
-@supports selector(:has(a)) { /* the text as a tab stop: its row shows the focus, as for the radio */
-  .question li .q-opt-text:focus-visible { outline: none; }
-  .question li label:has(> .q-opt-text:focus-visible) { border-color: var(--primary); box-shadow: var(--ring-field); }
-}
-@supports (field-sizing: content) { /* as wide as its text, so "(recommended)" stays beside it */
-  .question textarea.q-opt-edit { flex: 0 1 auto; width: auto; field-sizing: content; min-width: 1ch; }
-}
-/* beside the box, a space of its own in place of the row's gap, as far from the text as in the row at rest */
-.question li.q-opt > label > .q-rec-tag { flex: none; white-space: pre; margin-left: -.65rem; }
 .question li.q-opt:has(> label > textarea:focus) > .q-row-foot { display: flex; }
 /* Each option row is a grid: the option in the first column, its Comment button in the column after it, level
    with the middle of the row as the radio is; the comment box and the Vim line go in the option's column below,
@@ -626,7 +614,8 @@ mark.bn-hit.current { background: var(--hit-current); color: var(--hit-current-i
 .question textarea.q-opt-note:focus { border-color: var(--anno-line); box-shadow: none; }
 .question textarea.q-opt-note[hidden] { display: none; }
 /* An own option: a dashed row, so it reads as the reader's addition to the list. */
-.question li.q-added > label { border-style: dashed; }
+.question li.q-added > label { border-style: dashed; padding-right: 2.5rem; }
+.question li.q-added > .q-opt-btn[title^="Remove "] { grid-column: 1; justify-self: end; } /* inside the row's right end */
 .question textarea.q-input { min-height: 5rem; }
 /* Vim mode line under an answer box, only while that box has focus. */
 .question .q-foot { display: none; }
