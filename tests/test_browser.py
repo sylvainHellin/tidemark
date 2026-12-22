@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -84,6 +85,21 @@ class CheckBuild(unittest.TestCase):
 
     def test_a_missing_build_stops_the_run_and_names_the_build_script(self):
         with self.assertRaisesRegex(RuntimeError, "not built.*scripts/build-ui.sh"):
+            check_build(self.ui / "dist")
+
+    def build(self):
+        """What scripts/build-ui.sh leaves in dist, less the app itself: index.html and the hash of the inputs."""
+        (self.ui / "dist").mkdir()
+        (self.ui / "dist" / "index.html").write_text("built\n")
+        inputs = subprocess.run([sys.executable, app.REPO / "scripts" / "ui_inputs.py", self.ui],
+                                check=True, capture_output=True, text=True).stdout
+        (self.ui / "dist" / ".inputs-sha256").write_text(inputs)
+
+    def test_a_changed_index_html_makes_the_build_stale(self):
+        self.build()
+        check_build(self.ui / "dist")
+        (self.ui / "index.html").write_text("another title\n")
+        with self.assertRaisesRegex(RuntimeError, "stale.*scripts/build-ui.sh"):
             check_build(self.ui / "dist")
 
 
