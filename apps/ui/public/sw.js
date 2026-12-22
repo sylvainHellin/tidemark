@@ -238,7 +238,16 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     function plan(req) {
       var s = SW.strategy(req, scope)
       s.life = life
+      s.began = ++turn
       return s
+    }
+
+    /* The saved copies deleted while the worker runs (address -> the turn of the deletion): the answer to a request that
+       began before is not saved. A page has one address under any query, a round or compare view its own. */
+    var deleted = new Map()
+    function addressOf(url) {
+      var u = new URL(url)
+      return SW.isView(u) ? url : u.origin + u.pathname
     }
 
     function cacheable(res) {
@@ -292,7 +301,12 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     function store(s, res) {
       if (!cacheable(res)) return Promise.resolve(false)
       var copy = res.clone()
-      return withCache(s.life, s.cache, function (c) { return c.put(s.key, copy) }).then(function () {
+      return copy.clone().blob().then(function () { // the whole file first, so that nothing is deleted while it comes
+        return withCache(s.life, s.cache, function (c) {
+          if (deleted.get(addressOf(s.key)) > s.began) throw new Error('Deleted since')
+          return c.put(s.key, copy)
+        })
+      }).then(function () {
         if (s.notify && !s.shell) post({ type: 'tidemark:saved', url: s.key })
         return true
       }, function () { return false })
@@ -361,6 +375,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
        alone. */
     function forget(s) {
       return withCache(s.life, s.cache, function (c) {
+        deleted.set(addressOf(s.key), ++turn)
         if (SW.isView(new URL(s.key))) return c.delete(s.key)
         return c.keys(s.key, { ignoreSearch: true }).then(function (keys) {
           return Promise.all(keys.filter(function (k) { return !SW.isView(new URL(k.url)) }).map(function (k) { return c.delete(k) }))
@@ -571,7 +586,8 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
             if (!cacheable(res)) { out.failed.push(u); return null }
             return size(res).then(function (n) {
               if (out.bytes + n > budget) { out.skipped.push(u); return null }
-              return store(s, res).then(function () {
+              return store(s, res).then(function (ok) {
+                if (!ok) { out.failed.push(u); return null }
                 out.bytes += n
                 if (page) out.pages++
                 else out.files++

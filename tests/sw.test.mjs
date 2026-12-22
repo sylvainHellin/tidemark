@@ -395,6 +395,31 @@ test('a page the server says is gone (404, 410) is no longer saved, under any qu
   }
 })
 
+test('a page deleted after a 404 is not brought back by the answer to a request from before: a page, an Open page, a Download', async () => {
+  const asks = {
+    navigation: (w) => { w.navigate(SCOPE + PAGE) },
+    query: (w) => { w.navigate(SCOPE + PAGE + '?print=1') },
+    auto: (w) => w.ask({ type: 'tidemark:auto', urls: [SCOPE + PAGE] }),
+    download: (w) => w.ask({ type: 'tidemark:prefetch', urls: [SCOPE + PAGE] }),
+  }
+  for (const [name, ask] of Object.entries(asks)) {
+    let release
+    const w = await savedPage({ [PAGE]: { body: 'older', wait: new Promise((r) => { release = r }) } })
+    const asked = ask(w)
+    await w.tick(0)
+    w.files[PAGE] = { body: 'gone', status: 404 }
+    await w.open(SCOPE + PAGE)
+    release()
+    const r = await asked
+    await w.tick(0)
+    assert.deepEqual(await w.keys(SW.CACHES.pages), [], name)
+    if (r) assert.deepEqual([...r.failed], [SCOPE + PAGE], name) // not reported as saved
+    w.files[PAGE] = 'back'
+    await w.open(SCOPE + PAGE)
+    assert.equal(await w.text(SW.CACHES.pages, SCOPE + PAGE), 'back', name)
+  }
+})
+
 test('a compare view the server no longer has leaves the page itself saved', async () => {
   const w = await savedPage({ [PAGE]: 'newer' })
   await w.put(SW.CACHES.pages, SCOPE + PAGE + '?compare=1', 'compare', '"c"')
