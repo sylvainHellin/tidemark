@@ -3110,7 +3110,7 @@
       try { if (v == null) ls.removeItem(k); else ls.setItem(k, JSON.stringify(v)); delete unsaved[k]; } catch (e) { unsaved[k] = true; }
       showUnsaved();
     }
-    function showUnsaved() { if (unsavedBox) unsavedBox.hidden = !!ls && !Object.keys(unsaved).length; }
+    function showUnsaved() { if (unsavedBox) unsavedBox.hidden = !reviewable() || (!!ls && !Object.keys(unsaved).length); }
     var store = load(KEY, []);
     if (!(store instanceof Array)) store = [];
     var answers = load(AKEY, {});
