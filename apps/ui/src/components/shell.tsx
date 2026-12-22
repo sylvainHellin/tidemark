@@ -4,7 +4,7 @@
    sub-areas once the group is picked), counted for the status picked in the list; on a phone the header title is the
    same picker. */
 import { useState, type ReactNode } from 'react'
-import { ArrowUpRightIcon, BookIcon, BookmarkIcon, BookOpenIcon, CheckIcon, ChevronDownIcon, RefreshCwIcon, SquareCheckIcon } from 'lucide-react'
+import { ArrowUpRightIcon, BookIcon, BookmarkIcon, CheckIcon, ChevronDownIcon, FilesIcon, RefreshCwIcon, SquareCheckIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { VAULT } from '@/lib/api'
 import { areaGroups, groupOf } from '@/lib/areas'
@@ -167,7 +167,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
         </IconTip>
       </div>
       <nav className="flex flex-col gap-px px-2 pt-1">
-        <NavItem href="#/" icon={<BookOpenIcon />} label="All pages" active={route.name === 'home'} count={total} />
+        <NavItem href="#/" icon={<FilesIcon />} label="All pages" active={route.name === 'home'} count={total} />
         <NavItem href={readingHash} icon={<BookmarkIcon />} label="Reading list" active={route.name === 'reading'} count={reading} />
         <NavItem href={tasksHash} icon={<SquareCheckIcon />} label="Task list" active={route.name === 'tasks'} count={tasks} />
         <NavItem href={lessonsHash} icon={<BookIcon />} label="Lessons" active={route.name === 'lessons'} count={lessons} />
@@ -238,7 +238,7 @@ function FilterMenu({ route }: { route: Route }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-h-[70vh] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto">
-        {row('all', '#/', <BookOpenIcon className="text-muted-foreground" />, 'All pages', total, route.name === 'home')}
+        {row('all', '#/', <FilesIcon className="text-muted-foreground" />, 'All pages', total, route.name === 'home')}
         {row('reading', readingHash, <BookmarkIcon className="text-muted-foreground" />, 'Reading list', reading, route.name === 'reading')}
         {row('tasks', tasksHash, <SquareCheckIcon className="text-muted-foreground" />, 'Task list', tasks, route.name === 'tasks')}
         {row('lessons', lessonsHash, <BookIcon className="text-muted-foreground" />, 'Lessons', lessons, route.name === 'lessons')}
@@ -301,7 +301,7 @@ function TabBar({ route }: { route: Route }) {
   )
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t border-foreground/[0.06] bg-background/75 pb-[var(--safe-bottom)] backdrop-blur-xl backdrop-saturate-150 desk:hidden">
-      {tab('pages', '#/', <BookOpenIcon />, 'Pages')}
+      {tab('pages', '#/', <FilesIcon />, 'Pages')}
       {tab('reading', readingHash, <BookmarkIcon />, 'Reading list')}
       {tab('tasks', tasksHash, <SquareCheckIcon />, 'Task list')}
     </nav>
