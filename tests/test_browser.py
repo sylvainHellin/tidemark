@@ -122,16 +122,18 @@ class CheckBuild(unittest.TestCase):
 
 
 class Browser(unittest.TestCase):
+    ENGINE, INSTALL = "chromium", "chromium-headless-shell"
+
     @classmethod
     def setUpClass(cls):
         if sync_playwright is None:
             raise unittest.SkipTest("playwright is not installed (uv sync installs the dev dependencies)")
         cls._pw = sync_playwright().start()
         try:
-            cls.browser = cls._pw.chromium.launch()
+            cls.browser = getattr(cls._pw, cls.ENGINE).launch()
         except PlaywrightError as e:
             cls._pw.stop()
-            raise unittest.SkipTest(f"no Playwright Chromium; run `uv run playwright install chromium-headless-shell` ({e})")
+            raise unittest.SkipTest(f"no Playwright {cls.ENGINE}; run `uv run playwright install {cls.INSTALL}` ({e})")
 
     @classmethod
     def tearDownClass(cls):
@@ -238,16 +240,7 @@ class PhoneAppTableHeader(StickyTableHeader):
     """The same sticky header in WebKit (every iPhone browser), inside the app's reader.css: WebKit makes a frame with
     overflow-x: auto scroll vertically too, where Chromium keeps it clipped and hides the bug."""
 
-    @classmethod
-    def setUpClass(cls):
-        if sync_playwright is None:
-            raise unittest.SkipTest("playwright is not installed (uv sync installs the dev dependencies)")
-        cls._pw = sync_playwright().start()
-        try:
-            cls.browser = cls._pw.webkit.launch()
-        except PlaywrightError as e:
-            cls._pw.stop()
-            raise unittest.SkipTest(f"no Playwright WebKit; run `uv run playwright install webkit` ({e})")
+    ENGINE = INSTALL = "webkit"
 
     test_revised_page_header_stays_opaque = None
     test_unchanged_page_header_is_opaque = None
@@ -3543,16 +3536,7 @@ class AppReaderCss(InApp):
 
     DOC_ID = "reader-css"
 
-    @classmethod
-    def setUpClass(cls):
-        if sync_playwright is None:
-            raise unittest.SkipTest("playwright is not installed (uv sync installs the dev dependencies)")
-        cls._pw = sync_playwright().start()
-        try:
-            cls.browser = cls._pw.webkit.launch()
-        except PlaywrightError as e:
-            cls._pw.stop()
-            raise unittest.SkipTest(f"no Playwright WebKit; run `uv run playwright install webkit` ({e})")
+    ENGINE = INSTALL = "webkit"
 
     def setUp(self):
         super().setUp()
@@ -6542,6 +6526,16 @@ class AppOpenScrollKeys(InApp):
         self.page.keyboard.press("Home")
         self.assertEqual(self.settled_scroll(inner), 0, "Home, in the page, back to the top")
 
+    def test_page_down_goes_as_far_as_in_the_page_in_a_low_window_too(self):
+        """Where the engine's fraction of the window counts on macOS too, not the window less 40 px."""
+        self.page.set_viewport_size({"width": 1200, "height": 200})
+        inner = self.open_long()
+        self.page.keyboard.press("PageDown")
+        first = self.settled_scroll(inner)
+        self.assertGreater(first, 0)
+        self.page.keyboard.press("PageDown")
+        self.assertAlmostEqual(first, self.settled_scroll(inner) - first, delta=2)
+
     def test_a_scroll_key_the_page_takes_does_not_also_scroll_it(self):
         inner = self.open_long()
         inner.evaluate("""addEventListener('keydown', e => {
@@ -6611,6 +6605,15 @@ class AppOpenScrollKeys(InApp):
         inner.wait_for_selector("#bn-lightbox .lb-media")
         self.assert_scroll_keys_left_alone(inner, "the page's figure viewer is open")
         self.assertTrue(inner.is_visible("#bn-lightbox"), "the figure viewer stays open")
+
+
+class AppOpenScrollKeysWebKit(AppOpenScrollKeys):
+    """The same in WebKit (Safari), whose Page Down goes further than Chromium's."""
+
+    ENGINE = INSTALL = "webkit"
+
+    # Not so in WebKit: when a page answers Page Down by focusing its text box, WebKit itself still scrolls the page.
+    test_a_scroll_key_that_puts_the_page_in_a_text_box_does_not_also_scroll_it = None
 
 
 SCORE = ('<math display="block"><mrow><mi>score</mi><mo>=</mo><munder><mo>∑</mo><mrow><mi>t</mi><mo>∈</mo><mi>q</mi>'
