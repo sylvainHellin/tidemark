@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { api, isActive, type InboxItem, type Item, type Job, type Project, type Status } from './api'
 import { useDraft } from './draft'
 import { setProjectOrder } from './format'
-import { keptChanges } from './kept-changes'
+
 import { lessonHash, navigate } from './router'
 import { serialByKey } from './serial'
 import { TAG_LISTS, type TagList } from './tags'
@@ -77,7 +77,6 @@ interface State {
   cancelJob(id: string): Promise<void>
 }
 
-const kept = keptChanges(localStorage) // the reader's changes the server has taken (loadPages)
 let pollT: ReturnType<typeof setTimeout> | undefined
 
 export const useStore = create<State>()((set, get) => {
@@ -101,13 +100,27 @@ export const useStore = create<State>()((set, get) => {
     return { ...i, unknown_projects: get().projects.length ? i.projects.filter((p) => !known.has(p)) : i.unknown_projects || [] }
   }
 
+  /** The pages changed here (by URL) and when, counted in changes: a list asked for before a change leaves that page
+      as it is. The offline worker does the same for the list it saves (public/sw.js). */
+  const changed = new Map<string, { item: Item; at: number }>()
+  let changes = 0
+  /** The changed pages, as the server sent them back, put into the list. */
+  function took(items: Item[]): Item[] {
+    changes++
+    const now = items.map(withUnknown)
+    now.forEach((item) => changed.set(item.url, { item, at: changes }))
+    set({ pages: newestFirst(since(changes - 1, get().pages)) })
+    return now
+  }
+  const since = (asked: number, pages: Item[]) =>
+    pages.map((i) => {
+      const c = changed.get(i.url)
+      return c && c.at > asked ? c.item : i
+    })
+
   /** PATCH api/items/<id> and put the page the server sends back into the list; no toast. */
   async function sendPatch(id: string, body: ItemPatch): Promise<Item> {
-    const m = await api<Item>(`items/${encodeURIComponent(id)}`, { method: 'PATCH', body })
-    kept.add([m])
-    const next = withUnknown(m)
-    set({ pages: newestFirst(get().pages.map((i) => (i.url === next.url ? next : i))) })
-    return next
+    return took([await api<Item>(`items/${encodeURIComponent(id)}`, { method: 'PATCH', body })])[0]
   }
 
   /** the tag edits, one queue per page (editTags, listTag) */
@@ -155,10 +168,11 @@ export const useStore = create<State>()((set, get) => {
     setBoard: (key, ym) => set({ board: { key, ym } }),
 
     async loadPages() {
+      const asked = changes
       try {
         const [l, p] = await Promise.all([api<{ items: Item[] }>('items'), api<{ projects: Project[] }>('projects')])
         setProjectOrder(p.projects.map((x) => x.id))
-        set({ pages: newestFirst(kept.over(l.items)), projects: p.projects, pagesLoaded: true, loadError: null })
+        set({ pages: newestFirst(since(asked, l.items)), projects: p.projects, pagesLoaded: true, loadError: null })
       } catch (e) {
         set({ pagesLoaded: true, loadError: (e as Error).message })
         throw e
@@ -212,10 +226,7 @@ export const useStore = create<State>()((set, get) => {
     async patchMany(ids, status) {
       try {
         const r = await api<{ items: Item[] }>('items', { method: 'PATCH', body: { ids, status } })
-        kept.add(r.items)
-        const next = new Map(r.items.map((m) => [m.url, withUnknown(m)]))
-        set({ pages: newestFirst(get().pages.map((i) => next.get(i.url) || i)) })
-        return r.items
+        return took(r.items)
       } catch (e) {
         toast.error((e as Error).message)
         throw e

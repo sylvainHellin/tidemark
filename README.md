@@ -163,7 +163,7 @@ The server polls the file every half second, one poller per file for all its rea
 The app keeps itself and every page opened in it readable with no connection: a service worker (`apps/ui/public/sw.js`, served at `/sw.js`) asks the server first, for the app and for a page, and shows the saved copy when the server fails, cannot be reached or has not answered in full within 3 seconds.
 While it shows Offline: saved copies, the app asks the server again every few seconds and is back online with the first answer.
 An answer that comes later is saved for the next open, an open page follows its file as above, and the app loads its list again when it differs from the one shown.
-A change made in the app (status, tags, title) is also kept on the device and laid over any list from before it, a saved one or one that comes late, so it never flickers back; it is dropped an hour after the change once a list has it, else after a week.
+A change made in the app or on a page (status, tags, title, an export) is written into the saved list as soon as the server has taken it, and into a list asked for before it that comes later; a list asked for after it is shown as the server sends it, with what changed on other devices.
 A page the server answers with 404 or 410 when it is opened is no longer kept.
 The template's files, images and fonts, and the app's theme, come from the saved copy first, with a newer one fetched in the background.
 Download for offline in a page's More menu saves the page with the images it references.

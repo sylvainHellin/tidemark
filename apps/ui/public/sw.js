@@ -20,8 +20,9 @@
                                     (permalinkTarget), and with a query string to the page itself, as the server does
                                     (permalinkLanding); the reader of the root's shell, or of /app/ when only the
                                     phone entry point's shell is saved
-     api/items, api/projects        network first as the pages are, so the list shows on a train; a saved list may be from
-                                    before a change the reader made, which the app lays over it (kept-changes.ts)
+     api/items, api/projects        network first as the pages are, so the list shows on a train
+     PATCH and POST on api/items/*  the server's, never repeated; a page it changed is written into the saved list before the
+                                    app has the answer, and into a list asked for before that and answered after
      api/theme.css                  stale-while-revalidate, also on a reload: the app shows nothing before it has it
      the rest of api/*, other methods, Range requests, media, other origins, a page's live reload fetch
      (X-Tidemark-Live header, review-sync.js), an earlier round of a page (?round=, with or without &compare=)
@@ -82,7 +83,8 @@ var TidemarkSW = (function () {
   /* r: {url, method, range (a Range header), mode, cache (the request's cache mode), live (an X-Tidemark-Live
      header)}; scope: the registration's scope. */
   function strategy(r, scope) {
-    if (r.method !== 'GET' || r.range || r.live) return NETWORK
+    var change = r.method === 'PATCH' || r.method === 'POST'
+    if ((r.method !== 'GET' && !change) || r.range || r.live) return NETWORK
     var u, s
     try {
       u = new URL(r.url)
@@ -92,6 +94,7 @@ var TidemarkSW = (function () {
     }
     if (u.origin !== s.origin || u.pathname.indexOf(s.pathname) !== 0) return NETWORK
     var rel = u.pathname.slice(s.pathname.length)
+    if (change) return /^api\/items(\/|$)/.test(rel) ? { kind: 'change', cache: CACHES.api, key: s.href + 'api/items' } : NETWORK
     if (isRound(u)) return NETWORK
     var key = u.origin + u.pathname + u.search
     var fresh = r.cache === 'no-cache' || r.cache === 'reload' || r.cache === 'no-store'
@@ -376,9 +379,53 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       }))
     }
 
+    /* The pages this device changed (url -> {turn, item}, the item as the server answered). A list asked for before a
+       change gets it, whenever it comes; one asked for after is the server's. */
+    var ITEMS = new URL('api/items', scope).href
+    var changes = new Map()
+    function overlay(res, began) { // res itself when it has nothing to change
+      if (res.status !== 200 || !Array.from(changes.values()).some(function (c) { return c.turn > began })) return Promise.resolve(res)
+      return res.clone().text().then(function (text) {
+        var list = JSON.parse(text)
+        list.items = list.items.map(function (i) {
+          var c = changes.get(i.url)
+          return c && c.turn > began ? c.item : i
+        })
+        return new Response(JSON.stringify(list), { headers: { 'Content-Type': 'application/json' } })
+      })
+    }
+    /* The saved list is read and written by one at a time: a change and a late list would undo each other. read gives
+       the list, changes made since `began` go in. */
+    var writing = Promise.resolve()
+    function saveList(s, began, read) {
+      var job = writing.then(function () {
+        return withCache(s.life, s.cache, function (c) {
+          return read(c).then(function (res) {
+            return res ? overlay(res, began).then(function (r) { return c.put(s.key, r) }).then(function () { return true }) : false
+          })
+        })
+      }).catch(function () { return false })
+      writing = job
+      return job
+    }
+    function change(req, s) {
+      return fetchNet(req).then(function (res) {
+        if (!res.ok) return res
+        return res.clone().text().then(function (text) {
+          var d = JSON.parse(text), before = turn++
+          ;(d.items || [d]).forEach(function (i) { changes.set(i.url, { turn: turn, item: i }) })
+          return saveList(s, before, function (c) { return c.match(s.key) })
+        }).catch(function () {}).then(function () { return res })
+      })
+    }
+
     /* Store what the server sent. A new app shell goes in after the files it names, so the saved app always opens
        offline: when one of them cannot be had, the shell saved before stays. */
     function save(s, res) {
+      if (s.key === ITEMS && cacheable(res)) {
+        var list = res.clone()
+        return list.clone().blob().then(function () { return saveList(s, s.began, function () { return Promise.resolve(list) }) }, function () { return false })
+      }
       if (!s.shell || !cacheable(res)) return store(s, res)
       var copy = res.clone()
       return res.clone().text().then(function (html) {
@@ -535,8 +582,11 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
           return hit || fetchNet(req).then(function (res) { e.waitUntil(store(s, res)); return res })
         }).catch(function () { return fail(req) })
       }
+      if (s.kind === 'change') return change(req, s)
       if (s.kind === 'network-first') {
-        return networkFirst(e, s).catch(function () { return fail(req) })
+        return networkFirst(e, s).then(function (res) {
+          return s.key === ITEMS ? overlay(res, s.began) : res
+        }).catch(function () { return fail(req) })
       }
       return lookup(s).then(function (hit) {
         if (hit) {
