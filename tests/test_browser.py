@@ -5678,7 +5678,7 @@ class AppOffline(InApp):
         self.page.goto(self.base + "/#/")
         self.page.evaluate("() => { window.before = true }")
         self.page.on("dialog", lambda d: d.accept())
-        self.page.get_by_role("button", name="Reset offline data").click()
+        self.page.get_by_role("button", name="Reset offline data").click(timeout=3000)  # while that answer is still to come
         self.page.wait_for_function("() => !window.before", timeout=10000)
         self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)  # the app works offline again
         go.set()
@@ -5687,6 +5687,34 @@ class AppOffline(InApp):
         self.assertFalse(self.page.evaluate("async (u) => !!(await caches.match(u))", plain), "the late answer was saved")
         self.page.goto(self.base + "/#/r/documents%2Fplain.html")
         self.wait_cached(self.page, plain)
+
+    def reset_while_the_server_is_stalled(self, open_reset) -> None:
+        """Reset with no request answered and the app showing its offline badge: open_reset returns the control."""
+        self.save_plain()
+        self.page.goto(self.base + "/#/")
+        go = self.stall()
+        self.page.evaluate("() => { window.before = true; window.dispatchEvent(new Event('online')) }")  # asks for the lists
+        self.page.get_by_text("Offline: saved copies").wait_for(timeout=8000)
+        asked = []
+        self.page.on("dialog", lambda d: (asked.append(d.message), d.accept()))
+        open_reset().click(timeout=3000)
+        self.page.wait_for_function("async () => !(await caches.keys()).length", timeout=8000)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("does not answer", asked[0])  # the reader knows that nothing opens until it does
+        go.set()
+        self.page.wait_for_function("() => !window.before", timeout=10000)
+        self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
+
+    def test_reset_works_while_the_server_is_stalled(self):
+        self.reset_while_the_server_is_stalled(lambda: self.page.get_by_role("button", name="Reset offline data"))
+
+    def test_reset_in_the_phones_header_menu_works_while_the_server_is_stalled(self):
+        def item():
+            self.page.set_viewport_size({"width": 390, "height": 800})
+            self.page.get_by_role("button", name="All pages").click(timeout=3000)
+            return self.page.get_by_role("menuitem", name="Reset offline data")
+
+        self.reset_while_the_server_is_stalled(item)
 
     def test_reset_that_the_worker_does_not_acknowledge_is_not_reported_as_done(self):
         worker = (UI_DIST / "sw.js").read_text()
