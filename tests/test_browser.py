@@ -6621,10 +6621,12 @@ class AppOpenScrollKeys(InApp):
             self.assertEqual(self.settled_scroll(inner), 0, f"{key} leaves the page where it is while {what}")
             self.assertFalse(inner.evaluate("document.hasFocus()"), f"{key} leaves the focus in the app while {what}")
 
+    TEXT_BOX_KEYS = ("ArrowDown", "PageDown")
+
     def test_a_scroll_key_that_puts_the_page_in_a_text_box_does_not_also_scroll_it(self):
         """A page's text box loses the focus when the app's window takes it (Chromium and WebKit alike), so a page text box
         has the page's focus only once the page itself puts it there, here in answer to the key the app hands it."""
-        for key in ("ArrowDown", "PageDown"):
+        for key in self.TEXT_BOX_KEYS:
             inner = self.open_long()
             inner.evaluate("""() => { const t = document.createElement('textarea'); t.id = 'page-box';
               document.querySelector('main h1').after(t);
@@ -6654,8 +6656,8 @@ class AppOpenScrollKeysWebKit(AppOpenScrollKeys):
 
     ENGINE = INSTALL = "webkit"
 
-    # Not so in WebKit: when a page answers Page Down by focusing its text box, WebKit itself still scrolls the page.
-    test_a_scroll_key_that_puts_the_page_in_a_text_box_does_not_also_scroll_it = None
+    # Not Page Down: when a page answers it by focusing its text box, WebKit itself still scrolls the page.
+    TEXT_BOX_KEYS = ("ArrowDown",)
 
 
 SCORE = ('<math display="block"><mrow><mi>score</mi><mo>=</mo><munder><mo>∑</mo><mrow><mi>t</mi><mo>∈</mo><mi>q</mi>'
