@@ -243,12 +243,13 @@ test('page: served by the server itself, its head is current and nothing is pull
   assert.deepEqual(b.gets, [])
 })
 
-test('page: a lesson inside the app leaves the focus pull to the app', async () => {
+test('page: a lesson inside the app takes in what another device saved when it comes back to the front', async () => {
   const b = browser({ framed: true })
   b.win.TutorSync.page({ api: '/api/', path: 'lessons/x/review', lesson: true, state: { updated: 1, data: {} } })
   b.setServer({ updated: 9, data: { c: [c('far')] } })
   await b.fire('visibilitychange')
-  assert.equal(b.win.location.reloaded, 0)
+  assert.deepEqual(b.ls('anno:doc-1'), [c('far')])
+  assert.equal(b.win.location.reloaded, 1)
 })
 
 test('page: a shared page id syncs nothing and says why', async () => {
