@@ -872,6 +872,63 @@ class QuestionCards(Browser):
                 self.assertIn("- Other: Anything with a dead-letter queue", self.export(), "a new answer keeps it")
                 self.SINGLE = revised
 
+    def test_a_click_on_an_option_text_chooses_it_and_an_old_edit_loads(self):
+        """An option's text is not editable: a click on it toggles the option as the rest of the row does, a link in it
+        still follows. An answer saved with `edits`, from when the text was, loads with its choice and comment."""
+        p = self.write(sections(self.MARKUP), "q-markup")
+        self.open(p)
+        d = self.card("docs")
+        d.get_by_role("link", name="the docs").click()
+        self.assertEqual(self.page.evaluate("location.hash"), "#alpha-docs", "a link in an option still follows")
+        d.locator("code").click()
+        self.assertTrue(d.locator("input[value='alpha']").is_checked())
+        self.assertEqual(d.locator("textarea:visible").count(), 1, "Other's box alone")
+        d.locator("code").click()
+        self.assertFalse(d.locator("input[value='alpha']").is_checked(), "a second click on a checkbox's text unticks it")
+
+        errors = []
+        self.page.on("pageerror", lambda e: errors.append(str(e)))
+        self.page.evaluate("""() => { const k = Object.keys(localStorage).find(k => /^anno:.*:answers$/.test(k));
+            localStorage.setItem(k, JSON.stringify({docs: {at: 1, choice: ['alpha'], optNotes: {guide: 'Too long'},
+                edits: {alpha: 'Use beta', guide: 'Guide v2', gone: 'Was here'}}})); }""")
+        self.open(p)
+        d = self.card("docs")
+        self.assertTrue(d.locator("input[value='alpha']").is_checked())
+        self.assertTrue(d.locator("code").is_visible(), "the option shows its own text")
+        md = self.export()
+        self.assertIn("Selected:\n- Use alpha and see the docs [alpha]\n\nComments on options:\n- The guide [guide]: Too long", md)
+        d.locator("input[value='guide']").check()
+        self.assertIn("- The guide [guide]\n", self.export(), "and the card still saves")
+        self.assertEqual(errors, [])
+
+    def test_an_own_option_has_a_remove_button(self):
+        """Remove takes an own option out of the list with its choice and comment; to reword one, remove it and type it anew."""
+        p = self.write(sections(self.MULTI), "q-remove")
+        self.open(p)
+        t = self.card("tools")
+        ob = t.get_by_role("textbox", name="Your own option")
+        for text in ("Delta", "Epsilon"):
+            ob.fill(text)
+            ob.press("Enter")
+        t.get_by_role("button", name="Comment on Delta").click()
+        t.get_by_role("textbox", name="Comment on Delta").fill("Mine")
+        self.assertEqual(t.locator("button[title^='Remove ']").count(), 2, "own options only")
+        widths = t.evaluate("c => [...c.querySelectorAll('li > label')].map(l => Math.round(l.getBoundingClientRect().width))")
+        self.assertEqual(len(set(widths)), 1, f"preset, own and Other rows are as wide as each other, got {widths}")
+        t.get_by_role("button", name="Remove Delta").click()
+        self.assertEqual(t.locator("li.q-added").count(), 1)
+        self.assertTrue(self.focused(t.get_by_label("Epsilon", exact=True)), "focus stays in the list")
+        self.open(p)
+        md = self.export()
+        self.assertIn("Selected:\n- Epsilon (own option)", md)
+        self.assertNotIn("Delta", md)
+        self.assertNotIn("Mine", md)
+        self.page.evaluate("bn.review.vim(true)")
+        self.card("tools").get_by_role("button", name="Remove Epsilon").focus()
+        self.page.keyboard.press("Enter")
+        self.assertEqual(self.card("tools").locator("li.q-added").count(), 0, "from the keyboard, with Vim keys on")
+        self.assertTrue(self.focused(self.card("tools").get_by_label("Other", exact=True)))
+
     def test_reader_edits_a_proposed_option(self):
         """A click on an option's text puts the caret there and chooses the option; the edit is kept under the option's
         key, shows as plain text, counts as saved content but not as an answer, and the export gives the original."""
