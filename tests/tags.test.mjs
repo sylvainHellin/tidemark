@@ -2,7 +2,7 @@
 //     node --test tests/*.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rankTags, READING_TAG, onReadingList, withReading, TASK_TAG, onTaskList, onList, withList } from '../apps/ui/src/lib/tags.ts'
+import { rankTags, READING_TAG, onReadingList, withReading, TASK_TAG, onTaskList, onList, withList, isLesson } from '../apps/ui/src/lib/tags.ts'
 
 const items = [{ tags: ['lesson', 'llm'] }, { tags: ['lesson', 'rope'] }, { tags: ['lesson', 'llm', 'attention'] }, { tags: [] }]
 
@@ -30,6 +30,12 @@ test('a page is on the reading list when it carries the tag reading-list', () =>
   assert.equal(onReadingList({ tags: ['lesson', 'reading-list'] }), true)
   assert.equal(onReadingList({ tags: ['reading', 'list', 'Reading-List'] }), false, 'only the exact lower-case tag counts')
   assert.equal(onReadingList({ tags: [] }), false)
+})
+
+test('a lesson is a page with the lesson tag, or a tutor lesson by its key', () => {
+  assert.equal(isLesson({ key: '/documents/a.html', tags: ['llm', 'lesson'] }), true)
+  assert.equal(isLesson({ key: 'tutor:how-it-works', tags: [] }), true)
+  assert.equal(isLesson({ key: 'tutor-notes', tags: ['lessons', 'Lesson'] }), false, 'only the exact lower-case tag counts')
 })
 
 test('withReading adds or takes away the tag and keeps the others in their order', () => {

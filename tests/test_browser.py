@@ -4163,6 +4163,72 @@ class AppReadingListLesson(InApp):
         self.assertIn(self.MARKER, (self.dir / "docs" / "page.html").read_text())
 
 
+class AppLessons(InApp):
+    """Lessons, at #/lessons: the pages with the lesson tag and the tutor's lessons, from the sidebar's book entry; the
+    phone's tab bar offers Pages, Reading list and Task list, and the routes of the screens that are gone show the list."""
+
+    DOC_ID = "a-report"
+    EXTRA = {"tides.html": '<!DOCTYPE html><html lang="en" data-doc-id="tides"><head><meta charset="utf-8">'
+             '<meta name="tidemark-kind" content="lesson"><title>Tide tables</title></head><body><main><h1>Tide tables</h1></main></body></html>'}
+
+    def setUp(self):
+        lesson = self.tutor_lesson
+        build = app.build
+
+        def with_lesson(cfg, *a):  # in place before the server's first scan
+            lesson()
+            return build(cfg, *a)
+
+        with mock.patch.object(app, "build", with_lesson):
+            super().setUp()
+
+    def tutor_lesson(self):
+        d = self.dir / "lessons" / "how-knots-hold"
+        d.mkdir(parents=True)
+        (d / "index.html").write_text('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>How knots hold</title>'
+                                      '</head><body><main><h1>How knots hold</h1></main></body></html>')
+
+    def row(self, title: str):
+        return self.page.locator("main").get_by_role("link", name=re.compile(f"^{title}"))
+
+    def test_the_sidebar_entry_lists_the_lessons_only(self):
+        self.page.goto(self.base + "/#/")
+        nav = self.page.locator("aside nav").first.get_by_role("link")
+        expect(nav).to_have_text([re.compile("^All pages"), re.compile("^Reading list"), re.compile("^Task list"),
+                                  re.compile(r"^Lessons\s*2$")])
+        entry = nav.last
+        expect(entry.locator("svg.lucide-book")).to_have_count(1)
+        entry.click()
+        self.page.wait_for_url("**/#/lessons")
+        expect(entry).to_have_attribute("aria-current", "page")
+        expect(self.row("Tide tables")).to_have_count(1)
+        expect(self.row("How knots hold")).to_have_count(1)
+        expect(self.row("Page")).to_have_count(0)
+        self.assertEqual(self.page.title(), "Lessons · Tidemark")
+
+    def test_the_phone_tab_bar_is_pages_reading_list_task_list(self):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.page.goto(self.base + "/#/")
+        tabs = self.page.locator("nav:visible").get_by_role("link")
+        expect(tabs).to_have_text(["Pages", "Reading list", "Task list"])
+        for hash, name in (("#/reading", "Reading list"), ("#/tasks", "Task list"), ("#/", "Pages")):
+            tabs.filter(has_text=name).click()
+            self.page.wait_for_url("**/" + hash)
+            expect(self.page.locator('nav:visible a[aria-current="page"]')).to_have_text([name])
+
+    def test_the_routes_of_the_screens_that_are_gone_show_the_list(self):
+        asked = []
+        self.ctx.on("request", lambda r: asked.append(r.url) if re.search(r"/api/(inbox|jobs)", r.url) else None)
+        for hash in ("#/new", "#/links", "#/jobs", "#/add?u=https%3A%2F%2Fexample.com&n=x"):
+            with self.subTest(hash=hash):
+                self.page.goto("about:blank")
+                self.page.goto(self.base + "/" + hash)
+                expect(self.row("Page")).to_have_count(1)
+                expect(self.page.locator("aside").get_by_role("link", name=re.compile("^All pages"))).to_have_attribute("aria-current", "page")
+                self.assertEqual(self.page.title(), "Tidemark")
+        self.assertEqual(asked, [], "the app asks nothing of the link inbox or the jobs")
+
+
 class AppTaskList(InApp):
     """The task list: the pages with the tag task-list, at #/tasks below the reading list; the page's More menu, a row's
     status menu and the palette reach it as they reach the reading list."""
