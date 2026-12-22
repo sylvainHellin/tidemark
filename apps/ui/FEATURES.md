@@ -99,7 +99,7 @@ status menu as the desktop. Lessons come from the tutor skill and are listed at 
 ## The list (`#/`)
 9. Home is the one list of every page: the tutor's lessons and the pages under the server's roots (`GET api/items`), newest change first (the file's change or the last status, tag or detail edit) under Today / Yesterday / This week / month headings; a List / Month switch (kept in localStorage `ap-view`) shows the same filtered pages on the month board (57), with month counts (pages · projects · done) in its footer. **new**
 10. Page facts: list rows with the status mark, title, area · topic, projects, tags and the time; on the board a hover preview of a day chip (topic, title, summary, date, projects, tags, section/question counts, "revised … ago", status) and phone rows (title, projects, status). **W+M**
-11. Projects with their page counts + "Not linked yet", then the areas: desktop sidebar list, phone header menu; counts follow the status picked in the list. **W**
+11. Projects with their page counts + "Not linked yet", then the areas: desktop sidebar list, phone header menu; counts here and on the entries above them (All pages, Reading list, Task list, Lessons) follow the status picked in the list, before its search and tags. **W**
 12. ~~Drag a lesson onto a project tile to link it~~: removed with the board (2026-11-06); link from the reader bar (24). **W**
 13. Project filter: `#/p/<id>` page with registry facts, notes, "Open in registry", "Copy link to this page", topics, its list; empty state. **W**
 14. `#/unlinked`: pages without a project. **W**
