@@ -20,8 +20,8 @@
                                     (permalinkTarget), and with a query string to the page itself, as the server does
                                     (permalinkLanding); the reader of the root's shell, or of /app/ when only the
                                     phone entry point's shell is saved
-     api/items, api/projects, api/theme.css
-                                    network first as the pages are, so the list shows on a train
+     api/items, api/projects        network first as the pages are, so the list shows on a train
+     api/theme.css                  stale-while-revalidate, also on a reload: the app shows nothing before it has it
      the rest of api/*, other methods, Range requests, media, other origins, a page's live reload fetch
      (X-Tidemark-Live header, review-sync.js), an earlier round of a page (?round=, with or without &compare=)
                                     never cached
@@ -57,7 +57,7 @@ var TidemarkSW = (function () {
     api: 'tidemark-api-' + VERSION,
     meta: 'tidemark-meta-' + VERSION, // the record of what auto saved
   }
-  var API_LISTS = { 'api/items': 1, 'api/projects': 1, 'api/theme.css': 1 }
+  var API = { 'api/items': 'network-first', 'api/projects': 'network-first', 'api/theme.css': 'swr' }
   var NEVER = { 'sw.js': 1, healthz: 1, 'index.json': 1 }
   var STATIC = /\.(css|js|mjs|png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|webmanifest)$/i
   var PAGE = /\.html?$/i
@@ -104,7 +104,7 @@ var TidemarkSW = (function () {
     }
     if (NEVER[rel]) return NETWORK
     if (rel.indexOf('api/') === 0) {
-      return API_LISTS[rel] ? { kind: 'network-first', cache: CACHES.api, key: key, notify: false, shell: false } : NETWORK
+      return API[rel] ? { kind: API[rel], cache: CACHES.api, key: key, notify: false, shell: false } : NETWORK
     }
     if (/^(app\/)?assets\//.test(rel)) return { kind: 'cache-first', cache: CACHES.assets, key: key, notify: false, shell: false }
     if (rel === '' || rel === 'index.html') return by('network-first', { key: s.origin + s.pathname, notify: true, shell: true })
@@ -266,9 +266,6 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       if (ok === online) return
       online = ok
       post({ type: 'tidemark:net', online: ok })
-    }
-    function isList(s) {
-      return s.cache === SW.CACHES.api && !s.key.endsWith('.css')
     }
     function fetchNet(input, init) {
       var began = ++turn
@@ -438,7 +435,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         })
         e.waitUntil(answer.catch(function () {}))
         return inTime(asked, answer, function () {
-          if (isList(s)) {
+          if (s.cache === SW.CACHES.api) { // a list
             shown = hit.clone()
             owed.set(s.key, ++turn)
           }

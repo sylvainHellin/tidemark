@@ -55,7 +55,7 @@ test('a reload asks the network first and keeps the cached copy for offline', ()
 })
 
 test('the API is never cached, except the lists the app shows offline', () => {
-  for (const p of ['api/items', 'api/projects', 'api/theme.css']) {
+  for (const p of ['api/items', 'api/projects']) {
     const s = SW.strategy(req(p), SCOPE)
     assert.deepEqual([s.kind, s.cache], ['network-first', SW.CACHES.api], p)
   }
@@ -435,6 +435,14 @@ test('a template file opens from the saved copy at once and is current on the ne
   const load = () => w.request(SCOPE + '_template/report.js', { mode: 'no-cors', cache: 'default' })
   assert.equal(await (await load()).text(), 'old code')
   assert.equal(await (await load()).text(), 'new code')
+})
+
+test('the app theme, which the app waits for before it shows, opens from the saved copy at once, also on a reload, and is current on the next open', async () => {
+  const w = worker({ 'api/theme.css': { body: 'new theme', etag: null } })
+  await w.put(SW.CACHES.api, SCOPE + 'api/theme.css', 'old theme', null)
+  const load = (cache) => w.request(SCOPE + 'api/theme.css', { mode: 'no-cors', cache })
+  assert.equal(await (await load('reload')).text(), 'old theme')
+  assert.equal(await (await load('default')).text(), 'new theme')
 })
 
 const NEW_SHELL = `<!doctype html><head><link rel="icon" href="./favicon.png"><link rel="apple-touch-icon" href="./icon-180.png">
