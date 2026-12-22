@@ -3130,6 +3130,8 @@
       var on = optNoteKeys(a).sort();
       if (on.length) s.push(['optNotes'].concat(on.map(function (v) { return [v, String(a.optNotes[v]).trim()]; })));
       if (a && a.otherNote && a.otherNote.trim()) s.push(['otherNote', a.otherNote.trim()]);
+      var ed = filledKeys(a && a.edits).sort(); // edited option texts, no longer made but still in older answers and rounds
+      if (ed.length) s.push(['edits'].concat(ed.map(function (v) { return [v, norm(a.edits[v])]; })));
       return JSON.stringify(s);
     }
     function snapshot() {
