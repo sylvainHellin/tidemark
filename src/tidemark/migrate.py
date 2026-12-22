@@ -76,7 +76,7 @@ def _run(cfg: Config, args) -> None:
             raise RuntimeError(f"step {s.id} failed: {e}") from e
         done.append({"id": s.id, "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds")})
         _record(record, done)
-        print(f"{s.id}: done")
+        print(f"{s.id}: done", flush=True)
 
 
 def cmd_migrate(cfg: Config, args) -> None:
