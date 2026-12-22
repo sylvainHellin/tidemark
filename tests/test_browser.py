@@ -4216,6 +4216,37 @@ class AppLessons(InApp):
             self.page.wait_for_url("**/" + hash)
             expect(self.page.locator('nav:visible a[aria-current="page"]')).to_have_text([name])
 
+    def test_phone_header_and_palette_go_to_the_lessons_and_back(self):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.page.goto(self.base + "/#/")
+        header = self.page.locator("header:visible")
+        tab = self.page.locator('nav:visible a[aria-current="page"]')
+        palette = self.page.get_by_role("dialog", name="Commands")
+
+        def shows(name: str, report: int):  # the header names the view first, then its rows
+            expect(header.get_by_role("button", name=name, exact=True)).to_be_visible()
+            expect(self.row("Tide tables")).to_have_count(1)
+            expect(self.row("How knots hold")).to_have_count(1)
+            expect(self.row("Page")).to_have_count(report)
+            expect(tab).to_have_text(["Pages"])
+
+        def run(name: str):
+            self.page.keyboard.press("Control+K")
+            palette.get_by_role("option", name=name, exact=True).click()
+            expect(palette).to_have_count(0)
+
+        shows("All pages", 1)
+        header.get_by_role("button", name="All pages").click()
+        self.page.get_by_role("menuitem", name=re.compile(r"^Lessons\s*2$")).click()
+        self.page.wait_for_url("**/#/lessons")
+        shows("Lessons", 0)
+        self.page.reload()
+        shows("Lessons", 0)
+        run("All pages")
+        shows("All pages", 1)
+        run("Lessons")
+        shows("Lessons", 0)
+
     def test_the_routes_of_the_screens_that_are_gone_show_the_list(self):
         asked = []
         self.ctx.on("request", lambda r: asked.append(r.url) if re.search(r"/api/(inbox|jobs)", r.url) else None)
