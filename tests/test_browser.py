@@ -4198,6 +4198,7 @@ class AppLessons(InApp):
                                   re.compile(r"^Lessons\s*2$")])
         entry = nav.last
         expect(entry.locator("svg.lucide-book")).to_have_count(1)
+        expect(nav.first.locator("svg.lucide-files")).to_have_count(1)
         entry.click()
         self.page.wait_for_url("**/#/lessons")
         expect(entry).to_have_attribute("aria-current", "page")
@@ -4211,6 +4212,7 @@ class AppLessons(InApp):
         self.page.goto(self.base + "/#/")
         tabs = self.page.locator("nav:visible").get_by_role("link")
         expect(tabs).to_have_text(["Pages", "Reading list", "Task list"])
+        expect(tabs.first.locator("svg.lucide-files")).to_have_count(1)
         for hash, name in (("#/reading", "Reading list"), ("#/tasks", "Task list"), ("#/", "Pages")):
             tabs.filter(has_text=name).click()
             self.page.wait_for_url("**/" + hash)
@@ -4237,6 +4239,7 @@ class AppLessons(InApp):
 
         shows("All pages", 1)
         header.get_by_role("button", name="All pages").click()
+        expect(self.page.get_by_role("menuitem", name=re.compile("^All pages")).locator("svg.lucide-files")).to_have_count(1)
         self.page.get_by_role("menuitem", name=re.compile(r"^Lessons\s*2$")).click()
         self.page.wait_for_url("**/#/lessons")
         shows("Lessons", 0)
