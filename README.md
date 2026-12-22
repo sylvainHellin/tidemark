@@ -161,15 +161,21 @@ On an iPhone, open the `base_url` address in Safari and use Share, Add to Home S
 ### Deploy
 
 `scripts/deploy.sh`, run on the server (`ssh homeserver code/side-projects/tidemark/scripts/deploy.sh`), brings the running service to the upstream main.
-It builds the new version in a temporary worktree while the old service runs, since the service reads `template/` and `apps/ui/dist` from its checkout on every request, then stops the service, switches the checkout and `dist`, starts it again and waits up to 20 s for a 200 from `/api/items`.
-When `tidemark migrate --list` names pending steps, it also pauses the Syncthing folders that hold the served roots, `_data` or a file to write, backs up `_data` and every listed file to `~/.local/state/tidemark/backups/<timestamp>/` (otherwise only `items.json`), runs the steps, and names any new `*.sync-conflict-*` file once Syncthing has resumed.
-A failed build leaves the old service untouched; a failure or signal after the stop puts back the commit, `dist` and the files the steps changed.
+It builds the new version in a temporary worktree while the old service runs, since the service reads `template/` and `apps/ui/dist` from its checkout on every request, then backs up `dist` and `items.json` to `~/.local/state/tidemark/backups/<timestamp>/`, stops the service, switches the checkout and `dist`, starts it again and waits up to 20 s for a 200 from `/api/items`.
+When `tidemark migrate --list` names pending steps, it also pauses the Syncthing folders that hold the served roots, `_data` or a file to write, backs up all of `_data` and every listed file, runs the steps, and names any new `*.sync-conflict-*` file once Syncthing has resumed.
+A failed build leaves the old service untouched.
+Without pending steps, a failure or signal after the stop puts back the commit and `dist` and starts the service again; if that fails too, the old `dist` stays in the backup.
 A Syncthing folder that does not resume is named at the end, and the deploy exits non-zero even when the new version runs.
 
-Only a deploy killed outright (`kill -9`, power loss) puts nothing back.
-The next run then reports the stopped service, the folders still paused and the unfinished backup, and stops.
-Run it again with `TIDEMARK_PROCEED=1` to deploy from the files as they are: it finishes the pending steps and resumes Syncthing.
-To go back first when the steps had started, `git reset --keep` the checkout to the commit in the backup's `commit` file, copy its `_data` over the data folder and the tree under `files/` over `/`, and delete the files `created` lists.
+A deploy with pending steps runs supervised: when it fails after the stop, it puts back and deletes nothing.
+The service stays stopped and the folders paused, and it prints the failing step, the backup, the commit that ran before and the commands to go back, which are also the backup's `restore.sh`.
+Until that is settled, as after a deploy killed outright (`kill -9`, power loss), the next run reports the unfinished backup and stops.
+
+- To go back, read `restore.sh` and run it with `bash`: it puts back `_data`, the listed files, the commit and `dist`, starts the service, resumes the folders and marks the backup as settled.
+  What it replaces in `_data` and `dist` moves to `_data.failed` and `dist.failed` in the backup, and the files the steps may have created are only listed.
+- To go on from the files as they are, or after restoring by hand, run the deploy with `TIDEMARK_PROCEED=1`: it runs the pending steps and resumes the folders.
+  If that fails, everything stays stopped again, and the `restore.sh` of each unfinished backup, run newest first, lead back to the start.
+
 The variables at the top of the script point it at a test setup.
 
 An open page follows its file: `GET /api/pages/events?url=<page url>` is a Server-Sent Events stream that sends `change` with the file's new revision (the `X-Tidemark-Revision` header the page answers with) within about a second of a write, and `gone` when the file is deleted or moved.

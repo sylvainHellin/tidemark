@@ -1,7 +1,7 @@
 """tidemark migrate: the one-time changes a new version makes to the data folder and the pages.
 
 scripts/deploy.sh runs it on the server with the service stopped: it asks for the pending steps and every file they
-write (`--list --json`), backs those up, runs the steps, and puts the files back when one fails.
+write (`--list --json`), backs those up and runs the steps. When one fails the service stays stopped for an operator.
 <lessons_dir>/_data/migrations.json records the steps done, so each runs once per data folder.
 """
 

@@ -1,8 +1,9 @@
 """scripts/deploy.sh and the dist swap of scripts/build-ui.sh, run for real on a temporary checkout with a remote.
 
 Real: both scripts, git, curl, jq, `tidemark migrate`, the data folder and the pages. Fake, as programs first on PATH:
-systemctl (a file with the state), pnpm (the build copies main.tsx) and uv (it runs `tidemark migrate` in this Python,
-with the steps in the steps.py of the version it is asked to run). An HTTP server here is both the service and Syncthing.
+systemctl (a file with the state), pnpm (the build copies main.tsx), syncthing (its CLI, which resumes a folder) and uv
+(it runs `tidemark migrate` in this Python, with the steps in the steps.py of the version it is asked to run). An HTTP
+server here is both the service and Syncthing.
 On macOS, which has no flock and BSD versions of realpath, cp and xargs, small programs stand in for the GNU ones.
 
     uv run python -m unittest tests.test_deploy
@@ -75,6 +76,13 @@ STUBS = {
             (out / "index.html").write_text(source)
             sys.exit("syntax error" in source)
         """,
+    "syncthing": """
+        import json, os, urllib.request
+        assert sys.argv[1:4] == ["cli", "config", "folders"] and sys.argv[5:] == ["paused", "set", "false"], sys.argv
+        urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{os.environ['TIDEMARK_PORT']}/rest/config/folders/{sys.argv[4]}", method="PATCH",
+            data=json.dumps({"paused": False}).encode(), headers={"X-API-Key": "secret"}))
+        """,
 }
 GNU_STUBS = {
     "flock": """
@@ -106,6 +114,8 @@ GNU_STUBS = {
             Path(target).parent.mkdir(parents=True, exist_ok=True)
         if "--remove-destination" in options:
             Path(target).unlink(missing_ok=True)
+        if "-aT" in options:
+            source += "/."
         os.execv("/bin/cp", ["cp", "-a", source, target])
         """,
 }
@@ -300,22 +310,69 @@ class Deploy(unittest.TestCase):
         self.assertEqual(self.happened(), ["stop", "start v2 v2"])
         self.assertEqual((self.paused(), self.worktrees()), ([], []))
 
-    def test_a_step_that_fails_after_writing_puts_everything_back(self):
-        self.release("v2", step=FAILS)
-        ran = self.deploy()
-        self.assert_as_before(ran)
-        self.assertIn("no such luck", ran.stderr)
-        self.assertEqual(self.happened(), ["pause documents", "pause lessons", "stop", "migrate", "stop", "start v1 v1",
-                                           "resume documents", "resume lessons"])
+    def assert_waits_for_the_operator(self, ran: subprocess.CompletedProcess, doing: str) -> Path:
+        """The deploy failed, stopped the service, left both folders paused and said how to go back. The last backup."""
+        self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertEqual((self.service.read_text(), self.paused()), ("inactive", ["documents", "lessons"]))
+        self.assertNotIn("resume documents", self.happened())
+        backup = max((self.state / "backups").iterdir())
+        self.assertFalse((backup / "outcome").exists())
+        self.assertIn(f"FAILED {doing}", ran.stderr)
+        self.assertIn(f"backup: {backup} ({(backup / 'commit').read_text().strip()} ran before)\n", ran.stderr)
+        self.assertIn((backup / "restore.sh").read_text(), ran.stderr)
+        self.assertIn("STILL PAUSED: documents lessons\n", ran.stderr)
+        return backup
 
-    def test_a_new_version_that_does_not_answer_puts_everything_back(self):
+    def test_a_step_that_fails_leaves_the_files_and_its_restore_script_puts_them_back(self):
+        self.release("v2", step='(page.parent / "new" / "mine.html").write_text("mine"); ' + FAILS)
+        ran = self.deploy()
+        backup = self.assert_waits_for_the_operator(ran, "running the migrate steps")
+        self.assertIn("no such luck", ran.stderr)
+        self.assertEqual(self.worktrees(), [])
+        self.assertEqual(self.happened(), ["pause documents", "pause lessons", "stop", "migrate", "stop"])
+        left = self.snapshot()
+        self.assertEqual((left["docs/page.html"], left["docs/new/created.html"], left["lessons/_data/items.json"]),
+                         ("migrated", "created", "migrated"))
+        self.assertEqual((backup / "created").read_text(), f"{self.docs}/new/created.html\n")
+
+        restore = ["bash", backup / "restore.sh"]
+        self.sh(*restore)
+        new = {"docs/new/created.html": "created", "docs/new/mine.html": "mine"}  # the operator's to delete
+        self.assertEqual(self.snapshot(), self.before | new)
+        self.assertEqual((self.service.read_text(), self.paused()), ("active", []))
+        self.assertEqual((backup / "_data.failed" / "items.json").read_text(), "migrated")
+        self.sh(*restore)
+        self.assertEqual(self.snapshot(), self.before | new)
+
+        self.release("v3", step="pass")
+        ran = self.deploy()
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_a_migrated_version_that_does_not_answer_is_stopped_and_nothing_is_put_back(self):
         self.release("v2", step="pass")
         self.mute = {"v2"}
         ran = self.deploy()
-        self.assert_as_before(ran)
+        self.assert_waits_for_the_operator(ran, "waiting for the new version to answer")
         self.assertIn("no 200 from", ran.stderr)
-        self.assertEqual(self.happened(), ["pause documents", "pause lessons", "stop", "migrate", "start v2 v2", "stop",
-                                           "start v1 v1", "resume documents", "resume lessons"])
+        self.assertEqual(self.happened(), ["pause documents", "pause lessons", "stop", "migrate", "start v2 v2", "stop"])
+        self.assertEqual((self.version(), self.snapshot()["docs/page.html"]), ("v2", "migrated"))
+
+    def test_a_failure_before_the_steps_offers_only_the_code_to_put_back(self):
+        self.release("v2", step="pass")
+        steps = self.dev / "steps.py"  # the second list, once the service is stopped, fails
+        steps.write_text(steps.read_text().replace("def files(cfg):", "def files(cfg):\n    if Path(os.environ['FAKE'], "
+                         "'service').read_text() == 'inactive': raise OSError('disk gone')").replace(
+                         "import os, signal", "import os, signal\nfrom pathlib import Path"))
+        self.sh("git", "-C", self.dev, "commit", "-qam", "v2 steps")
+        self.sh("git", "-C", self.dev, "push", "-q", "origin", "HEAD:main")
+        ran = self.deploy()
+        backup = self.assert_waits_for_the_operator(ran, "backing up the data")
+        self.assertIn("disk gone", ran.stderr)
+        self.assertNotIn("put_back _data", ran.stderr)
+        self.assertNotIn("migrate", self.happened())
+        self.sh("bash", backup / "restore.sh")
+        self.assertEqual(self.snapshot(), self.before)
+        self.assertEqual((self.service.read_text(), self.paused()), ("active", []))
 
     def test_a_code_deploy_that_does_not_answer_puts_the_old_version_back(self):
         self.release("v2")
@@ -379,14 +436,26 @@ class Deploy(unittest.TestCase):
             self.assertEqual((self.happened(), self.snapshot()), ([], half_migrated))
         assert_stops()
 
-        self.release("v3", step=FAILS)  # rolls back to the half-migrated files, so the first backup still counts
+        self.release("v3 syntax error", step="pass")  # fails before the stop: the folders stay paused all the same
         self.assertNotEqual(self.deploy(TIDEMARK_PROCEED="1").returncode, 0)
+        self.assertEqual((self.happened(), self.paused()), ([], ["documents", "lessons"]))
         assert_stops()
 
-        self.release("v4", step="pass")
+        for version, step in (("v4", FAILS), ("v5", None)):  # v5 has no step, yet the files wait for the operator
+            self.release(version, step)
+            self.mute = {"v5"}
+            ran = self.deploy(TIDEMARK_PROCEED="1")
+            backup = self.assert_waits_for_the_operator(ran, "")
+            self.assertIn(f"earlier unfinished backup: {unfinished}\n", ran.stderr)
+        self.sh("bash", backup / "restore.sh")  # goes back to files an earlier deploy left: not for the service yet
+        self.assertEqual((self.service.read_text(), self.paused()), ("inactive", ["documents", "lessons"]))
+        half_migrated = self.snapshot()
+        assert_stops()
+
+        self.release("v6", step="pass")
         ran = self.deploy(TIDEMARK_PROCEED="1")
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
-        self.assertEqual((self.version(), self.service.read_text(), self.paused()), ("v4", "active", []))
+        self.assertEqual((self.version(), self.service.read_text(), self.paused()), ("v6", "active", []))
         ran = self.deploy()
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
@@ -400,7 +469,8 @@ class Deploy(unittest.TestCase):
         self.assertEqual(self.happened(), [])
 
     def test_a_deploy_rolled_back_does_not_stop_the_next(self):
-        self.release("v2", step=FAILS)
+        self.release("v2")
+        self.mute = {"v2"}
         self.deploy()
         self.release("v3", step="pass")
         ran = self.deploy()
