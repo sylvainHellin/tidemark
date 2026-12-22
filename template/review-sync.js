@@ -18,7 +18,6 @@
    storage nor pushes, and the meta keeps the old base for the merge. The same holds when another tab of this device
    (the page open twice, or the app beside it) writes the page's keys: the page stops pushing and, once the reader is
    not typing, merges what that tab stored with what was saved here since and reloads.
-
    Accepted limitation: a comment saved while another device's newer save is pending (the reader was typing) reaches
    the server the next time the page is opened on this device; until then it stays in this device's storage. */
 (function () {
@@ -28,7 +27,6 @@
   var PARTS = { c: '', answers: ':answers', notes: ':notes', round: ':round', prev: ':prev', items: ':items' };
   var busy = {};
   var behind = {}; // key -> true: the server holds a newer state than this device's base (a push was refused)
-
   function key(k, part) { return 'anno:' + k + PARTS[part]; }
   function read(k) {
     var d = {};
