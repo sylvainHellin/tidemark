@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -154,6 +155,34 @@ class ServerRoutes(unittest.TestCase):
                 return r.status, r.read(), r.headers.get("Content-Type", "")
         except urllib.error.HTTPError as e:
             return e.code, e.read(), e.headers.get("Content-Type", "")
+
+    def logged(self, request) -> str:
+        """What the server wrote to stderr for one request, once its thread is through."""
+        err, threads = io.StringIO(), set(threading.enumerate())
+        with contextlib.redirect_stderr(err):
+            request()
+            for t in set(threading.enumerate()) - threads:
+                t.join(10)
+        return err.getvalue()
+
+    def test_a_client_that_hangs_up_is_one_line_in_the_log(self):
+        (self.home / "docs" / "area" / "reports" / "figures" / "chart.png").write_bytes(PNG + bytes(20_000_000))
+
+        def hang_up():
+            with socket.create_connection(self.srv.server_address[:2]) as s:
+                s.sendall(b"GET /documents/area/reports/figures/chart.png HTTP/1.0\r\n\r\n")
+                self.assertIn(b"200", s.recv(1000))
+        self.assertRegex(self.logged(hang_up), r"\Atidemark serve: 127\.0\.0\.1 closed the connection early "
+                                               r"\((BrokenPipe|ConnectionReset)Error\)\n\Z")
+
+    def test_an_error_of_the_server_keeps_its_traceback(self):
+        def fail():
+            with self.assertRaises(http.client.RemoteDisconnected):
+                self.get("/api/items")
+        with mock.patch.object(app.Handler, "do_GET", side_effect=ZeroDivisionError):
+            log = self.logged(fail)
+        self.assertIn("Traceback (most recent call last)", log)
+        self.assertIn("ZeroDivisionError", log)
 
     def test_report_page_links_rewritten(self):
         status, body, ctype = self.get("/documents/area/reports/page.html")
