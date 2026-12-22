@@ -5452,13 +5452,11 @@ class AppLiveUpdate(InApp):
         self.assertEqual(self.frame.locator(".bn-bar").count(), 1)
 
 
-class AppCachedPageUpdate(InApp):
-    """A page the worker saved and whose file changed while the app was closed opens from the cache first; the
-    worker's background check then finds the new version. A page that follows its file (report.js and live reload)
-    catches up in place by itself, so the app offers no reload; a page that cannot gets the "This page was updated"
-    hint with Reload, so it never stays stale silently."""
+class AppOffline(InApp):
+    """What the app's offline worker opens for a page it saved: the server's version, asked for each time, and the saved
+    copy when the server does not answer within 3 s or cannot be reached."""
 
-    DOC_ID = "app-cached-update"
+    DOC_ID = "app-offline"
     PLAIN = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Plain</title></head><body><main><h1>Plain</h1><p>Plain text.</p></main></body></html>'
     EXTRA = {"plain.html": PLAIN}
 
@@ -5490,28 +5488,58 @@ class AppCachedPageUpdate(InApp):
         self.page.goto(self.base + "/#/r/documents%2F" + name)
         self.frame = self.page.frame_locator("iframe")
 
-    def test_a_page_with_live_reload_catches_up_in_place_without_the_hint(self):
-        self.addCleanup(live.close_all)
-        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
-        self.edit_while_closed("page.html", "<p>Text.</p>", "<p>Edited text.</p>")
-        self.frame.locator("main p", has_text="Edited text.").wait_for(timeout=10000)  # no click
-        self.page.wait_for_timeout(2000)  # the worker's check has answered long before; a hint would be up by now
-        self.assertEqual(self.page.get_by_text("This page was updated").count(), 0)
-        self.assertEqual(self.page.get_by_role("button", name="Reload").count(), 0)
+    def stall(self) -> None:
+        """From now on the server takes every request and answers none, until the test ends."""
+        go = threading.Event()
+        get = app.Handler.do_GET
 
-    def assert_hint_reloads(self, new_text: str) -> None:
-        """The hint comes with Reload, the cached copy stays until then, and Reload shows the new version."""
-        reload = self.page.get_by_role("button", name="Reload")
-        reload.wait_for(timeout=10000)
-        expect(self.page.get_by_text("This page was updated")).to_be_visible()
-        self.assertEqual(self.frame.locator("main p", has_text=new_text).count(), 0)
-        reload.click()
-        self.frame.locator("main p", has_text=new_text).wait_for(timeout=10000)
+        def held(handler):
+            go.wait(30)
+            get(handler)
 
-    def test_a_page_without_report_js_gets_the_hint_with_reload(self):
+        patch = mock.patch.object(app.Handler, "do_GET", held)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(go.set)
+
+    def save_plain(self) -> None:
         self.saved("plain.html", lambda: self.frame.locator("main p", has_text="Plain text.").wait_for())
+
+    def test_the_first_open_after_an_edit_shows_the_new_version(self):
+        self.save_plain()
         self.edit_while_closed("plain.html", "<p>Plain text.</p>", "<p>Revised plain text.</p>")
-        self.assert_hint_reloads("Revised plain text.")
+        self.frame.locator("main p").wait_for(timeout=10000)
+        self.assertEqual(self.frame.locator("main p").inner_text(), "Revised plain text.")  # the first text it shows
+
+    def test_a_stalled_server_gives_the_saved_page_within_3_5_s(self):
+        self.save_plain()
+        self.page.close()
+        self.page = self.ctx.new_page()
+        self.stall()
+        start = time.monotonic()
+        self.page.goto(self.base + "/documents/plain.html", wait_until="commit")
+        self.page.locator("main p", has_text="Plain text.").wait_for(timeout=10000)
+        took = time.monotonic() - start
+        self.assertGreater(took, 2.5, "the server was not asked first")
+        self.assertLess(took, 3.5)
+
+    def test_a_stalled_server_gives_the_saved_page_in_the_app_after_one_wait(self):
+        self.save_plain()
+        self.page.close()
+        self.page = self.ctx.new_page()
+        self.stall()
+        start = time.monotonic()
+        self.page.goto(self.base + "/#/r/documents%2Fplain.html", wait_until="commit")
+        self.page.frame_locator("iframe").locator("main p", has_text="Plain text.").wait_for(timeout=20000)
+        self.assertLess(time.monotonic() - start, 4.5, "the shell, its lists and the page each waited")
+
+    def test_with_the_network_cut_the_saved_page_opens(self):
+        self.save_plain()
+        self.ctx.set_offline(True)
+        self.page.close()
+        self.page = self.ctx.new_page()
+        self.page.goto(self.base + "/#/r/documents%2Fplain.html")
+        self.page.frame_locator("iframe").locator("main p", has_text="Plain text.").wait_for(timeout=10000)
 
     def test_a_compare_view_of_a_saved_page_is_the_servers_never_the_saved_page(self):
         f = self.dir / "docs" / "page.html"
@@ -5539,226 +5567,6 @@ class AppCachedPageUpdate(InApp):
         self.page.goto("about:blank")
         self.page.goto(url)
         self.page.wait_for_selector("html[data-tm-compare]", timeout=10000)
-
-    def test_a_page_whose_live_update_fails_gets_the_hint_with_reload(self):
-        self.addCleanup(live.close_all)
-        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
-        f = self.dir / "docs" / "page.html"
-        st = f.stat()  # the new version has no <main>: report.js cannot show it in place
-        f.write_text(f.read_text().replace("<p>Text.</p>", "<p>Edited text.</p>").replace("<main", "<section")
-                     .replace("</main>", "</section>"))
-        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
-        reload = self.page.get_by_role("button", name="Reload")
-        reload.wait_for(timeout=10000)
-        expect(self.page.get_by_text("This page was updated")).to_be_visible()
-        reload.click()
-        self.frame.locator("section p", has_text="Edited text.").wait_for(timeout=10000)
-
-    def test_a_page_whose_stream_cannot_run_gets_the_hint_with_reload(self):
-        self.ctx.add_init_script("delete window.EventSource")  # a browser without server-sent events
-        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
-        self.edit_while_closed("page.html", "<p>Text.</p>", "<p>Edited text.</p>")
-        self.assert_hint_reloads("Edited text.")
-
-
-class AppSelfUpdate(InApp):
-    """Once the worker has saved a new version of the app (its shell and the files the shell names), the app reloads
-    itself onto it, on the same route, at a moment that interrupts nothing. The server serves a copy of the build, so a
-    test can publish a new version."""
-
-    DOC_ID = "app-update"
-    NEW = '<meta name="tidemark-test" content="v2">'
-
-    def setUp(self):
-        super().setUp()
-        dist = self.dir / "dist"
-        shutil.copytree(UI_DIST, dist)
-        self._ui = mock.patch.object(app, "UI", dist)
-        self._ui.start()
-        self.shell = dist / "index.html"
-
-    def tearDown(self):
-        self._ui.stop()
-        super().tearDown()
-
-    def installed(self):
-        """Open the page in the app and wait until the worker controls the app and has saved its shell."""
-        self.open_app()
-        self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
-        self.page.wait_for_function("async () => !!(await caches.match(location.origin + '/'))", timeout=10000)
-
-    def publish(self):
-        """A new build on the server, then the background check of the app's shell an open of the app makes (a request
-        for the shell, served from the cache and revalidated)."""
-        self.shell.write_text(self.shell.read_text().replace("</head>", self.NEW + "</head>"))
-        self.page.evaluate("() => { window.__oldVersion = true; fetch('./') }")
-
-    def assert_new_version(self, route: str):
-        self.page.wait_for_function("() => !!document.querySelector('meta[name=tidemark-test]')", timeout=10000)
-        self.assertFalse(self.page.evaluate("() => !!window.__oldVersion"))
-        self.assertEqual(self.page.evaluate("() => location.hash"), route)
-        self.status.wait_for()  # the page shows again in the reader
-
-    def test_a_new_version_loads_by_itself_on_the_same_route(self):
-        self.installed()
-        route = self.page.evaluate("() => location.hash")
-        with self.page.expect_navigation(timeout=15000):
-            self.publish()
-        self.assert_new_version(route)
-        self.page.evaluate("() => { window.__newVersion = true }")
-        self.page.wait_for_timeout(2000)
-        self.assertTrue(self.page.evaluate("() => !!window.__newVersion"), "one reload per version")
-        self.assertEqual(self.page.get_by_role("button", name="Reload").count(), 0)
-
-    def frame_top(self) -> dict:
-        """The frame's scroll and the first paragraph whose top is below the frame's top."""
-        return self.frame.locator("main").evaluate("""() => ({ y: scrollY,
-          first: [...document.querySelectorAll('main p')].find(p => p.getBoundingClientRect().top >= 0)?.textContent })""")
-
-    def settled_top(self, still_ms: int = 2000, timeout_ms: int = 15000) -> dict:
-        """frame_top once the frame's place has not moved for still_ms: a scroll or a reload of the frame that undoes
-        a restore comes some time after it."""
-        last, since = None, 0
-        deadline = time.monotonic() + timeout_ms / 1000
-        while time.monotonic() < deadline:
-            now = self.frame_top()
-            since = since + 100 if now == last else 0
-            if since >= still_ms:
-                return now
-            last = now
-            self.page.wait_for_timeout(100)
-        self.fail(f"the frame's place did not settle within {timeout_ms} ms (last {last})")
-
-    def test_the_reload_keeps_the_place_the_reader_had_scrolled_to(self):
-        page = self.dir / "docs" / "page.html"
-        page.write_text(page.read_text().replace(
-            "<p>Text.</p>", "".join(f"<p>Paragraph {i}.</p>" for i in range(400))))
-        self.installed()
-        route = self.page.evaluate("() => location.hash")
-        self.frame.locator("main").evaluate("() => window.scrollTo({ top: 6000, behavior: 'instant' })")
-        before = self.frame_top()
-        self.assertGreater(before["y"], 5000)
-        with self.page.expect_navigation(timeout=15000):
-            self.publish()
-        self.assert_new_version(route)
-        after = self.settled_top()
-        self.assertEqual(after["first"], before["first"])
-        self.assertLess(abs(after["y"] - before["y"]), 5)
-        self.page.reload()  # a reload by hand starts at the top, as before
-        self.status.wait_for()
-        self.assertEqual(self.settled_top()["y"], 0)
-
-    def test_the_place_given_back_survives_a_reload_of_the_page_alone(self):
-        """review-sync.js reloads the page in its frame when it takes in a newer review from the server, which can come
-        just after the app's reload has given the place back; the browser keeps the page's place across that one."""
-        page = self.dir / "docs" / "page.html"
-        page.write_text(page.read_text().replace(
-            "<p>Text.</p>", "".join(f"<p>Paragraph {i}.</p>" for i in range(400))))
-        self.installed()
-        route = self.page.evaluate("() => location.hash")
-        self.frame.locator("main").evaluate("() => window.scrollTo({ top: 6000, behavior: 'instant' })")
-        before = self.frame_top()
-        with self.page.expect_navigation(timeout=15000):
-            self.publish()
-        self.assert_new_version(route)
-        self.assertEqual(self.settled_top()["first"], before["first"])
-        self.frame.locator("main").evaluate("() => { window.__oldPage = true; location.reload() }")
-        self.page.wait_for_function("() => { const w = document.querySelector('iframe').contentWindow; "
-                                    "return !w.__oldPage && w.document.readyState === 'complete' }", timeout=10000)
-        self.assertEqual(self.settled_top()["first"], before["first"])
-
-    def test_back_from_an_outline_link_after_the_place_was_given_back_returns_to_it(self):
-        """The place given back holds the browser's own scroll restoration off only while it could undo it: an outline
-        link followed afterwards, then Back, brings the reader to where they were, as on any page."""
-        page = self.dir / "docs" / "page.html"
-        page.write_text(page.read_text().replace("<p>Text.</p>", "".join(
-            f"<h2 id=\"s{s}\">Section {s}</h2>" + "".join(f"<p>Paragraph {s}.{i}.</p>" for i in range(80))
-            for s in range(5))))
-        self.installed()
-        route = self.page.evaluate("() => location.hash")
-        self.frame.locator("main").evaluate("() => window.scrollTo({ top: 6000, behavior: 'instant' })")
-        before = self.frame_top()
-        with self.page.expect_navigation(timeout=15000):
-            self.publish()
-        self.assert_new_version(route)
-        self.assertEqual(self.settled_top()["first"], before["first"])
-        self.frame.locator("#bn-toc-list a[href='#s4']").click()  # the outline is shown beside the page
-        self.page.wait_for_function("() => document.querySelector('iframe').contentWindow.location.hash === '#s4'")
-        self.assertNotEqual(self.settled_top()["first"], before["first"])
-        at_link = self.frame.locator("main").evaluate("() => history.scrollRestoration")
-        self.frame.locator("main").evaluate("() => history.back()")  # Back: the frame's entry is the latest
-        self.page.wait_for_function("() => document.querySelector('iframe').contentWindow.location.hash === ''")
-        self.assertEqual(self.settled_top()["first"], before["first"])
-        self.assertEqual(self.frame.locator("main").evaluate("() => history.scrollRestoration"), "auto")
-        self.assertEqual(at_link, "auto", "the entry the link made")
-
-    def test_a_focused_box_with_text_holds_the_reload_until_it_is_left(self):
-        page = self.dir / "docs" / "page.html"
-        page.write_text(page.read_text().replace(
-            "<p>Text.</p>", '<div class="question" data-id="why" data-type="text"><p class="q-text">Why?</p></div>'))
-        self.installed()
-        route = self.page.evaluate("() => location.hash")
-        box = self.frame.locator(".question textarea.q-input")
-        box.fill("Half an answer")
-        box.focus()
-        self.publish()
-        self.page.get_by_text("A new version of the app is ready").wait_for(timeout=10000)
-        self.page.wait_for_timeout(2000)
-        self.assertTrue(self.page.evaluate("() => !!window.__oldVersion"), "no reload while the box has the focus")
-        self.assertEqual(box.input_value(), "Half an answer")
-        self.assertEqual(self.page.get_by_role("button", name="Reload").count(), 0)
-        with self.page.expect_navigation(timeout=15000):
-            box.evaluate("t => t.blur()")
-        self.assert_new_version(route)
-        self.assertEqual(self.frame.locator(".question textarea.q-input").input_value(), "Half an answer")
-
-    def test_a_comment_not_saved_holds_the_reload_also_while_the_app_is_hidden(self):
-        self.installed()
-        route = self.page.evaluate("() => location.hash")
-        p = self.frame.locator("main p")
-        p.click()
-        p.evaluate("p => { const r = document.createRange(); r.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(r) }")
-        self.page.keyboard.press("Control+Shift+M")
-        box = self.frame.locator(".anno-pop textarea")
-        box.wait_for()
-        self.page.keyboard.type("A thought")
-        box.evaluate("t => t.blur()")  # the draft alone, with no box in focus
-        self.publish()
-        self.page.get_by_text("A new version of the app is ready").wait_for(timeout=10000)
-        self.page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-          document.dispatchEvent(new Event('visibilitychange')) }""")
-        self.page.wait_for_timeout(2000)
-        self.assertTrue(self.page.evaluate("() => !!window.__oldVersion"), "no reload that loses the draft, even hidden")
-        with self.page.expect_navigation(timeout=15000):
-            box.focus()
-            self.page.keyboard.press("Control+Enter")
-        self.assert_new_version(route)
-        self.assertEqual(self.frame.locator("main").evaluate("() => bn.review.comments().map(c => c.body)"), ["A thought"])
-
-    def test_a_comment_not_saved_holds_the_reload_with_a_page_script_older_than_reload_block(self):
-        self.installed()
-        route = self.page.evaluate("() => location.hash")
-        self.frame.locator("main").evaluate("() => { delete window.bn.reloadBlock }")  # a report.js from before it
-        p = self.frame.locator("main p")
-        p.click()
-        p.evaluate("p => { const r = document.createRange(); r.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(r) }")
-        self.page.keyboard.press("Control+Shift+M")
-        box = self.frame.locator(".anno-pop textarea")
-        box.wait_for()
-        self.page.keyboard.type("A thought")
-        box.evaluate("t => t.blur()")
-        self.publish()
-        self.page.get_by_text("A new version of the app is ready").wait_for(timeout=10000)
-        self.page.evaluate("""() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-          document.dispatchEvent(new Event('visibilitychange')) }""")
-        self.page.wait_for_timeout(2000)
-        self.assertTrue(self.page.evaluate("() => !!window.__oldVersion"), "no reload that loses the draft, even hidden")
-        self.assertEqual(box.input_value(), "A thought")
-        with self.page.expect_navigation(timeout=15000):
-            box.focus()
-            self.page.keyboard.press("Control+Enter")
-        self.assert_new_version(route)
-        self.assertEqual(self.frame.locator("main").evaluate("() => bn.review.comments().map(c => c.body)"), ["A thought"])
 
 
 class AppLeader(InApp):

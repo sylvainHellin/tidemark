@@ -1,18 +1,11 @@
 /* Offline reading: registers the service worker (public/sw.js, served at the app root), tracks whether the app is
-   offline (navigator.onLine, or the worker saying a request failed), keeps the set of pages saved on this device,
-   shows the "page updated, reload" hint the worker asks for when the page in the frame cannot update itself, or the
-   page asks for when its live update failed (page-hint.ts), reloads the app onto a new version of itself once the
-   worker has saved it (app-update.ts, at a moment reload-block.ts says interrupts nothing), downloads pages for
-   offline reading (prefetchPages), and has the worker save every Open page unless the reader turned that off
-   (autoSave, auto-save.ts). */
+   offline (navigator.onLine, or the worker saying a request failed or got no answer in time), keeps the set of pages
+   saved on this device, downloads pages for offline reading (prefetchPages), has the worker save every Open page
+   unless the reader turned that off (autoSave, auto-save.ts). */
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { APP_ROOT, rootUrl } from './api'
-import { appUpdater } from './app-update'
-import { pageHinter } from './page-hint'
 import { AUTO_BUDGET, autoSaver, notSavedCount, readAutoSetting, writeAutoSetting, type AutoReason, type AutoResult } from './auto-save'
-import { reloadBlock, trackPresses } from './reload-block'
-import { saveFrameScroll } from './reload-scroll'
 import { askWorker, type Msg } from './worker-ask'
 
 export interface PrefetchResult {
@@ -70,39 +63,12 @@ export async function refreshSaved(): Promise<void> {
 
 /** Download pages (their HTML, the template files and the images they reference) for offline reading,
     adding at most `budget` bytes; files already saved cost nothing. */
-let downloading = 0 // Download for offline runs under way, which the app's reload onto a new version waits for
-
 export async function prefetchPages(urls: string[], { budget = 50e6 }: { budget?: number } = {}): Promise<PrefetchResult> {
-  downloading++
-  try {
-    const r = await ask<PrefetchResult>({ type: 'tidemark:prefetch', urls: urls.map((u) => rootUrl(u.replace(/^\//, ''))), budget }, 300_000)
-    if (r.error) throw new Error(r.error)
-    refreshSaved()
-    return r
-  } finally {
-    downloading--
-  }
+  const r = await ask<PrefetchResult>({ type: 'tidemark:prefetch', urls: urls.map((u) => rootUrl(u.replace(/^\//, ''))), budget }, 300_000)
+  if (r.error) throw new Error(r.error)
+  refreshSaved()
+  return r
 }
-
-const appUpdate = appUpdater({
-  block: () => reloadBlock(downloading ? 'busy' : ''),
-  offline: isOffline,
-  hidden: () => document.visibilityState === 'hidden',
-  reload: () => {
-    saveFrameScroll() // the reader's place in the page comes back once the page shows again
-    location.reload()
-  },
-  notify: () =>
-    toast('A new version of the app is ready', { id: 'updated:app', description: 'It loads as soon as nothing is in progress.', duration: 6000 }),
-  storage: (() => {
-    try {
-      return sessionStorage
-    } catch {
-      return null
-    }
-  })(),
-  later: (fn, ms) => setTimeout(fn, ms),
-})
 
 const runAuto = autoSaver({
   enabled: () => autoOn,
@@ -179,7 +145,6 @@ function onMessage(e: MessageEvent) {
   if (d.type === 'tidemark:net') {
     workerOffline = d.online === false
     emit()
-    appUpdate.nudge()
   } else if (d.type === 'tidemark:progress') {
     const total = Number(d.total) || 0
     saving = d.running && total ? { done: Number(d.done) || 0, total } : null
@@ -190,43 +155,18 @@ function onMessage(e: MessageEvent) {
       saved = new Set(saved).add(p)
       emit()
     }
-  } else if (d.type === 'tidemark:updated' && typeof d.url === 'string') {
-    const url = d.url
-    if (d.shell) {
-      if (new URL(url).pathname !== location.pathname.replace(/index\.html$/, '')) return
-      appUpdate.updated(typeof d.version === 'string' && d.version ? d.version : 'unknown') // an older worker sends none
-      return
-    }
-    pageHint.updated(url) // only for a page that cannot update itself (page-hint.ts)
   }
 }
-
-const pageHint = pageHinter({
-  frames: () => [...document.querySelectorAll('iframe')],
-  show: (url, frame) =>
-    toast('This page was updated', {
-      id: `updated:${url}`,
-      duration: 20_000,
-      action: { label: 'Reload', onClick: () => frame.contentWindow?.location.reload() },
-    }),
-})
 
 /** Once, at start: the worker, the online and offline events, and the list of saved pages. */
 export function startOffline(): void {
   const net = () => {
     if (navigator.onLine) workerOffline = false
     emit()
-    appUpdate.nudge()
   }
   window.addEventListener('online', net)
   window.addEventListener('offline', net)
-  // a page in the frame that failed to show a new version of itself in place (review-sync.js): offer a reload
-  window.addEventListener('message', (e) => {
-    if (e.origin === location.origin && (e.data as { type?: unknown } | null)?.type === 'tidemark:stale') pageHint.stale(e.source)
-  })
   if (!supported()) return
-  trackPresses()
-  document.addEventListener('visibilitychange', () => appUpdate.nudge())
   const first = !navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('message', onMessage)
   if (first) {

@@ -24,7 +24,6 @@ import { rootUrl, SETTABLE, STATUSES, type Item, type Status } from '@/lib/api'
 import { copyText, useIsDesktop } from '@/lib/hooks'
 import { prefetchPages } from '@/lib/offline'
 import { barCommands } from '@/lib/page-commands'
-import { restoreFrameScroll } from '@/lib/reload-scroll'
 import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, setPageFocus, topAnchor, useTextScale, type PageHooks } from '@/lib/reader-page'
 import { bindPageTheme, borrowPageTokens } from '@/lib/theme'
 import { framePage, hereUrl, navigate, pageHash, showsPage } from '@/lib/router'
@@ -837,7 +836,6 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
                 bindPageTheme(d)
                 borrowPageTokens(d)
                 if (d.title) setTitle(d.title)
-                restoreFrameScroll(frameRef.current) /* the place the reader had before the app reloaded itself */
                 /* bn.liveUpdate rebuilt the page in place after an edit: the app's buttons go into the new bar,
                    and the title may have changed */
                 d.defaultView?.addEventListener('tidemark:live-update', () => {
