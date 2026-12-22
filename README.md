@@ -172,6 +172,7 @@ Offline, a permanent link `/p/<id>` still opens: the worker redirects it, as the
 That reader is the one at `/app/` when the worker saved only the phone entry point's app, as on a Web Clip, and the root's otherwise.
 A page that moved and was saved under both addresses opens at the one the server sent last, and so does an id two live pages share, where the server would answer 409; the worker shows its offline notice when no saved page has the id, when the saved copies' dates cannot tell them apart, and for the template's placeholder id `report-slug`.
 Reset offline data (sidebar, or the phone's header menu) deletes everything saved on the device, Download for offline included, with the worker, and loads the app again from the server.
+It also works while the server does not answer, after a warning that nothing opens on the device until it does.
 When the worker does not confirm it, as an older version of it does not, the app deletes what is saved and asks the reader to close every other Tidemark tab and the app and open it again.
 Service workers need HTTPS or localhost, so offline reading works behind `tailscale serve` or on `127.0.0.1`, not on a plain `http://` tailnet address.
 A comment saved while another device's newer save is pending reaches the server the next time the page is opened on the same device.

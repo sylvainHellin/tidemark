@@ -5,7 +5,7 @@ import { CloudCheckIcon, CloudDownloadIcon, Trash2Icon, WifiOffIcon } from 'luci
 import { toast } from 'sonner'
 import { rootUrl } from '@/lib/api'
 import { useCommands } from '@/lib/commands'
-import { canReset, installed, resetOffline, setAutoSave, useAutoSave, useOffline, useSavedPages, useSaving } from '@/lib/offline'
+import { canReset, installed, isOffline, resetOffline, setAutoSave, useAutoSave, useOffline, useSavedPages, useSaving } from '@/lib/offline'
 import { useStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
@@ -82,8 +82,11 @@ export function AutoSaveMenuItem() {
 const RESET_LABEL = 'Reset offline data'
 const RESET_HINT = 'Deletes every page saved on this device and loads the app again from the server'
 
+/* Never disabled: the worker counts one request with no answer in time as offline, and a stalled server is a reason to
+   reset. Offline, the question says what it costs. */
 function reset() {
-  if (!window.confirm('Delete every page saved on this device and load the app again? Your comments and pages on the server stay.')) return
+  const cost = isOffline() ? 'The server does not answer now: until it does, neither the app nor any page opens on this device. ' : ''
+  if (!window.confirm(`Delete every page saved on this device and load the app again? ${cost}Your comments and pages on the server stay.`)) return
   resetOffline().then((done) => {
     if (done) return
     toast.warning('The reset is not finished', {
@@ -94,19 +97,17 @@ function reset() {
   }).catch((e) => toast.error(`Could not reset the offline data: ${(e as Error).message}`))
 }
 
-/** Desktop sidebar: the reset as a row, off while there is no server to load the app from again. */
+/** Desktop sidebar: the reset as a row. */
 export function ResetOfflineRow() {
-  const offline = useOffline()
-  const can = canReset() && !offline
+  const can = canReset()
   useCommands(() => (can ? [{ id: 'app.reset-offline', name: RESET_LABEL, run: reset }] : []), 2)
-  if (!canReset()) return null
+  if (!can) return null
   return (
     <button
       type="button"
       title={RESET_HINT}
-      disabled={offline}
       onClick={reset}
-      className="flex h-7 items-center rounded-md px-2 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.04] hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+      className="flex h-7 items-center rounded-md px-2 text-left text-[12.5px] text-muted-foreground transition-colors duration-150 hover:bg-foreground/[0.04] hover:text-foreground"
     >
       {RESET_LABEL}
     </button>
@@ -115,10 +116,9 @@ export function ResetOfflineRow() {
 
 /** Phone header menu: the reset as a menu row. */
 export function ResetOfflineMenuItem() {
-  const offline = useOffline()
   if (!canReset()) return null
   return (
-    <DropdownMenuItem disabled={offline} onSelect={reset} className="gap-2.5">
+    <DropdownMenuItem onSelect={reset} className="gap-2.5">
       <Trash2Icon className="text-muted-foreground" />
       <span className="flex-1">{RESET_LABEL}</span>
     </DropdownMenuItem>
