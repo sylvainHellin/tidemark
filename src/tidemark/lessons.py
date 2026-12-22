@@ -28,7 +28,7 @@ def _library(cfg: Config):
     """The server's lesson library module, pointed at the configured folders."""
     from .server import library
 
-    library.configure(cfg.lessons_dir, cfg.vault)
+    library.configure(cfg.lessons_dir, cfg.vault, cfg.data_dir)
     return library
 
 

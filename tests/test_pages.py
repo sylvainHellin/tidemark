@@ -53,6 +53,7 @@ class ConfigDefaults(TempHome):
         self.assertEqual(cfg.base_url, "http://127.0.0.1:8320")
         self.assertEqual(cfg.roots, {})
         self.assertEqual(cfg.lessons_dir, self.tmp / "data" / "tidemark" / "lessons")
+        self.assertEqual(cfg.data_dir, cfg.lessons_dir / "_data")
         self.assertEqual(cfg.theme, "plain")
         self.assertEqual(cfg.lesson_theme, "plain")
         self.assertEqual(cfg.app_theme, "plain")
@@ -91,8 +92,18 @@ class ConfigDefaults(TempHome):
         cfg = config.load()
         self.assertEqual((cfg.lesson_theme, cfg.app_theme), ("tum", "basenord"))
 
+    def test_the_data_folder_is_the_lessons_folders_data_unless_the_config_names_one(self):
+        self.cfg_file.write_text('lessons_dir = "~/lessons"\n')
+        cfg = config.load()
+        self.assertEqual(cfg.data_dir, Path.home() / "lessons" / "_data")
+        self.assertIn(f"data_dir = {str(Path.home() / 'lessons' / '_data')!r}", config.describe(cfg).splitlines())
+        self.cfg_file.write_text('lessons_dir = "~/lessons"\ndata_dir = "~/state"\n')
+        cfg = config.load()
+        self.assertEqual((cfg.lessons_dir, cfg.data_dir), (Path.home() / "lessons", Path.home() / "state"))
+        self.assertIn(f"data_dir = {str(Path.home() / 'state')!r}", config.describe(cfg).splitlines())
+
     def test_bad_values(self):
-        for text in ('port = "80"', 'figure_backend = "svg"', "nope = 1", 'vim_default = "no"', "[remote_open]\nx = 1"):
+        for text in ('port = "80"', "data_dir = 1", 'figure_backend = "svg"', "nope = 1", 'vim_default = "no"', "[remote_open]\nx = 1"):
             self.cfg_file.write_text(text)
             with self.assertRaises(config.ConfigError, msg=text):
                 config.load()

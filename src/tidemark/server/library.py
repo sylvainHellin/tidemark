@@ -3,7 +3,7 @@ general tags, plus the projects and areas of the Obsidian vault. No framework, s
 
 Paths come from the config through configure():
   LESSONS  the lessons folder (lessons_dir)
-  DATA     server state: review sync, inbox, jobs, items.json (<lessons>/_data)
+  DATA     server state: review sync, inbox, jobs, items.json (data_dir, by default <lessons>/_data)
   VAULT    the vault whose 01-projects/ and 02-areas/ notes are the projects (vault; None: no projects)
 
 A project's folders are its note's `repo:` and the folders listed under `pages:` (one path or a list). A page
@@ -17,7 +17,7 @@ Where the pages come from:
   tutor lessons <lessons>/<YYYY-MM-DD_slug>/index.html with title, topic, summary and created in lesson.json; they
                 always carry the tag "lesson"
 
-What the reader sets lives in <lessons>/_data/items.json, keyed by the page's storage key (reports.review_key: its
+What the reader sets lives in items.json in the data folder, keyed by the page's storage key (reports.review_key: its
 data-doc-id, else its URL; tutor:<slug> for a tutor lesson, so a copy of its page under a root, which carries the
 slug as its data-doc-id, is a page of its own): {status, tags, projects, topic, summary, title?, sent_at?, updated,
 lesson?}. A page that keeps its data-doc-id keeps its status and tags through a move. Statuses are open (the
@@ -79,11 +79,11 @@ _lock = threading.RLock()
 _pages = None  # the report page index (reports.Index)
 
 
-def configure(lessons_dir: Path, vault: Path | None) -> None:
-    """Point the library at the configured lessons folder and vault."""
+def configure(lessons_dir: Path, vault: Path | None, data_dir: Path) -> None:
+    """Point the library at the configured lessons folder, vault and data folder."""
     global LESSONS, DATA, VAULT, PAGES_META, ITEMS
     LESSONS = Path(lessons_dir)
-    DATA = LESSONS / "_data"
+    DATA = Path(data_dir)
     PAGES_META = DATA / "pages.json"
     ITEMS = DATA / "items.json"
     VAULT = Path(vault) if vault else None

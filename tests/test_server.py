@@ -629,7 +629,7 @@ class ServerRoutes(unittest.TestCase):
         (vault / "01-projects").mkdir(parents=True)
         for name, fm in notes.items():
             (vault / "01-projects" / f"{name}.md").write_text(f"---\n{fm}\n---\nA project.\n")
-        library.configure(self.cfg.lessons_dir, vault)
+        library.configure(self.cfg.lessons_dir, vault, self.cfg.data_dir)
         return vault
 
     def test_items_link_to_the_project_whose_folders_hold_them(self):

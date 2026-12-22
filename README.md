@@ -48,6 +48,7 @@ The config is `~/.config/tidemark/config.toml` (`TIDEMARK_CONFIG` overrides the 
 The keys a new machine usually sets:
 
 - `lessons_dir`: the folder that holds the lessons.
+- `data_dir`: the folder of the server's state (comments, statuses, sends, rounds), by default `<lessons_dir>/_data`; to change it, stop the server and move the old folder there.
 - `theme`, `lesson_theme` and `app_theme`: `plain`, `tum`, `basenord`, or the path to any stylesheet that overrides the template's tokens; `app_theme` gives the library app its colours and fonts and defaults to `lesson_theme`.
 - `figure_backend`: `matplotlib`, `texfig` (with `texfig_dir`), or `none`.
 - `[roots]` and `base_url`: the folders the server publishes and the address it is reached at, for the links `tidemark url` prints.
@@ -104,17 +105,17 @@ The browser tests (`tests/test_browser.py`) open pages in headless Chromium and 
 ## Where things live
 
 - Lessons: `<lessons_dir>/<YYYY-MM-DD>_<slug>/` with `index.html`, `lesson.json` and `figures/`; `<lessons_dir>/_assets` is a symlink to `template/` (`tidemark lesson new` creates it).
-- Server state (review sync, inbox, jobs, statuses and tags, Send to agent): `<lessons_dir>/_data/`, never served as files.
+- Server state (review sync, inbox, jobs, statuses and tags, Send to agent): the configured `data_dir`, by default `<lessons_dir>/_data/` and written `_data/` below; no file in it is listed or served, whichever symlink or root leads there.
 - Send to agent: `_data/agents/<session>.json`, one per pi registered with the server; `_data/sends/<send id>.json` with the export beside it as `<send id>.md`.
 - Round history: `_data/rounds/<page id>/`, one folder per page under the id Send to agent uses, with `rounds.json` (number, time, send ids, hash, size, URL and path of each round), `pages/<sha256>.html` (the page file's exact bytes, once per distinct content) and `exports/<n>.md` (the export round n sent).
-- Status, tags, projects, topic and summary of every page: `<lessons_dir>/_data/items.json`, keyed by the page's `data-doc-id` (its URL when it has none, `tutor:<slug>` for a tutor lesson), so a page that keeps its id keeps them through a move; the lesson tag of a page under a root is its marker, in the file.
+- Status, tags, projects, topic and summary of every page: `_data/items.json`, keyed by the page's `data-doc-id` (its URL when it has none, `tutor:<slug>` for a tutor lesson), so a page that keeps its id keeps them through a move; the lesson tag of a page under a root is its marker, in the file.
   Only a change through the server's `PATCH api/items` writes it, from the app or from `tidemark tags`, and only the fields it sets.
   `tags` replaces a page's tags; `add_tags` and `remove_tags` change only the tags they name, on the tags stored when the server writes, so a tag set elsewhere meanwhile stays (`tidemark tags` and the app's Add to reading list and Add to task list send these).
   Every other field of a tutor lesson comes from its `lesson.json` (status `open`, `done` or `archived`; `learning` and `understood` still read as open and done), which the server reads and never writes.
   The older URL-keyed `_data/pages.json` is not read for the list: `tidemark migrate-items`, run once by hand with the server stopped (its `items.json` lock holds only within one process), copies the entry of each URL that names a page today into `items.json` under that page's key (`understood` becomes `done`, `learning` becomes `open`, a field `items.json` already has stays), prints and drops the URLs with no page now, and renames the file `pages.json.migrated`.
   A `lesson.json` the tutor rewrites after a change in the app wins for each field whose value it changed.
   A field the tutor changes and later changes back to its value at that change in the app, with no app change between, shows the app's older value again, since it looks like a rewrite that left the field alone.
-- Comments, answers and notes of every page the server serves: `<lessons_dir>/_data/review/` (lessons by slug, report pages under `pages/` by their `data-doc-id`); a page opened as a file keeps them in that browser only.
+- Comments, answers and notes of every page the server serves: `_data/review/` (lessons by slug, report pages under `pages/` by their `data-doc-id`); a page opened as a file keeps them in that browser only.
 - Projects: the open notes in `<vault>/02-areas/` and `<vault>/01-projects/`; the id is the note name.
   A note's folders are its `repo:` and the paths under `pages:` (one path or a list); a page under one of them, or under a folder a symlink directly inside one points to (a repo's `.sync` and `.agents`), belongs to that project, the deepest folder winning, and `tidemark lesson new` run inside one links the lesson to it.
   Links set in the app replace the folder's: unlinking a page keeps it out of the project.

@@ -547,8 +547,8 @@ def page_items(cfg: Config, real: Path) -> dict:
             return {}
         die(f"the server refused the page's state ({e.code}: {e.read().decode(errors='replace')[:200]})")
     except (urllib.error.URLError, OSError) as e:
-        data = cfg.lessons_dir / "_data" if cfg.lessons_dir else None
-        if data is None or not data.is_dir():
+        data = cfg.data_dir
+        if not data.is_dir():
             die(f"the server at {cfg.base_url} is unreachable ({e}) and this machine holds no copy of its data")
         local = data / "review" / "pages" / f"{rid}.json"
         rec = json.loads(local.read_text()) if local.is_file() else {}
@@ -598,8 +598,8 @@ def _from_server(cfg: Config, path: str, local, what: str):
             return None
         die(f"the server refused {what} ({e.code}: {e.read().decode(errors='replace')[:200]})")
     except (urllib.error.URLError, OSError) as e:
-        data = cfg.lessons_dir / "_data" if cfg.lessons_dir else None
-        if data is None or not data.is_dir():
+        data = cfg.data_dir
+        if not data.is_dir():
             die(f"the server at {cfg.base_url} is unreachable ({e}) and this machine holds no copy of its data")
         return local(data, None)
 

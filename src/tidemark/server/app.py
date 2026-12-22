@@ -978,7 +978,7 @@ def build(cfg: Config, host: str | None = None, port: int | None = None) -> tupl
     """The server for a config, its page index scanned once; serve_forever() runs it."""
     host = host or cfg.host
     port = cfg.port if port is None else port
-    library.configure(cfg.lessons_dir, cfg.vault)
+    library.configure(cfg.lessons_dir, cfg.vault, cfg.data_dir)
     jobs.configure(library.DATA, f"http://{host}:{port}")
     agents.configure(library.DATA, cfg.paseo, cfg.amp, cfg.new_agent, cfg.pi)
     index = _scanned_index(cfg)
@@ -1016,7 +1016,7 @@ def _scanned_index(cfg: Config) -> Index:
 
 def migrate_items(cfg: Config, _args) -> None:
     """tidemark migrate-items: move <lessons_dir>/_data/pages.json into items.json once (library.migrate_items)."""
-    library.configure(cfg.lessons_dir, cfg.vault)
+    library.configure(cfg.lessons_dir, cfg.vault, cfg.data_dir)
     try:
         lines = library.migrate_items(_scanned_index(cfg))
     except library.MigrationError as e:

@@ -25,7 +25,7 @@ from unittest import mock
 # test_send.py, as `discover -s tests` imports it (the same module, not a second copy) and under -m unittest tests.x
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_send as ts  # noqa: E402
-from tidemark import cli, config
+from tidemark import cli, config, report
 from tidemark.server import agents, library, reports
 
 MD2 = "# Comments on Send test\n\n- the table is fixed, now the chart\n"
@@ -57,6 +57,13 @@ class RoundHistory(unittest.TestCase):
     setUp, start, tearDown = ts.SendToAgent.setUp, ts.SendToAgent.start, ts.SendToAgent.tearDown
     req, send, listen, item = ts.SendToAgent.req, ts.SendToAgent.send, ts.SendToAgent.listen, ts.SendToAgent.item
     paseo_agent = ts.SendToAgent.paseo_agent
+
+    def use_data_dir(self, folder: Path) -> None:
+        """Restart the server on a config that names its data folder."""
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.cfg = dataclasses.replace(self.cfg, data_dir=folder)
+        self.start()
 
     def rounds(self, rid: str = ts.RID) -> dict:
         status, body = self.req("GET", f"/api/rounds?page={rid}")
@@ -429,6 +436,25 @@ class RoundHistory(unittest.TestCase):
         # with the server down, from the data folder on this machine
         with mock.patch.object(urllib.request, "urlopen", side_effect=urllib.error.URLError("down")):
             self.assertEqual(self.cli(path).splitlines(), lines)
+
+    def test_the_server_and_the_commands_keep_the_data_in_the_configured_folder(self):
+        self.use_data_dir(self.docs.parent / "state")
+        self.two_rounds()
+        self.assertEqual(library.DATA, self.cfg.data_dir)
+        self.assertTrue((self.cfg.data_dir / "rounds" / ts.RID / "rounds.json").is_file())
+        self.assertTrue((self.cfg.data_dir / "sends" / "send-0001.json").is_file())
+        self.assertEqual(self.req("POST", f"/api/reviews/{ts.RID}", {"data": {"items": {"i1": {"s": "read"}}}})[0], 200)
+        self.assertEqual(self.req("PATCH", f"/api/items/{ts.RID}", {"tags": ["x"]})[0], 200)
+        self.assertTrue((self.cfg.data_dir / "items.json").is_file())
+        self.assertFalse((self.cfg.lessons_dir / "_data").exists())
+        path = str(self.page_file)
+        lines = self.cli(path).splitlines()
+        self.assertEqual(len(lines), 2)
+        # with the server down, the commands read the same folder
+        with mock.patch.object(urllib.request, "urlopen", side_effect=urllib.error.URLError("down")):
+            self.assertEqual(self.cli(path).splitlines(), lines)
+            self.assertIn("{+Revised text+}", self.cli(path, "--diff", "2"))
+            self.assertEqual(report.page_items(self.cfg, self.page_file), {"i1": {"s": "read"}})
 
 
 if __name__ == "__main__":

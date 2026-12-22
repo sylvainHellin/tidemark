@@ -17,7 +17,7 @@ from . import THEMES_DIR
 
 FIGURE_BACKENDS = ("texfig", "matplotlib", "none")
 KNOWN_KEYS = {
-    "host", "port", "base_url", "roots", "lessons_dir", "theme", "lesson_theme", "app_theme",
+    "host", "port", "base_url", "roots", "lessons_dir", "data_dir", "theme", "lesson_theme", "app_theme",
     "vim_default", "figure_backend", "texfig_dir", "vault", "remote_open", "template_aliases", "harness",
 }
 # Keys an older config may still hold, accepted and ignored: Send to agent no longer resumes a session in Paseo, so
@@ -114,6 +114,7 @@ class Config:
     base_url: str = ""
     roots: dict[str, Path] = field(default_factory=dict)
     lessons_dir: Path = Path()
+    data_dir: Path | None = None  # the server's state, never served; None becomes <lessons_dir>/_data
     theme: str = "plain"
     lesson_theme: str = "plain"
     app_theme: str = "plain"  # the library app's colours and fonts
@@ -127,6 +128,10 @@ class Config:
     amp: dict[str, list[str]] = field(default_factory=default_amp)  # Send to agent's Amp command lines
     pi: dict[str, list[str]] = field(default_factory=default_pi)  # Start a new agent's pi command line
     new_agent: str = "amp"  # the harness Start a new agent starts
+
+    def __post_init__(self) -> None:
+        if self.data_dir is None:
+            self.data_dir = default_data_dir(self.lessons_dir)
 
     def theme_css(self, name: str | None = None) -> Path:
         """The stylesheet of a theme: a name from template/themes/ or a path to a .css file."""
@@ -145,6 +150,10 @@ def config_path() -> Path:
 def default_lessons_dir() -> Path:
     base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share").expanduser()
     return base / "tidemark" / "lessons"
+
+
+def default_data_dir(lessons_dir: Path) -> Path:
+    return Path(lessons_dir) / "_data"
 
 
 def theme_css(theme: str) -> Path:
@@ -203,6 +212,7 @@ def load(path: Path | None = None) -> Config:
     cfg.roots = {name: Path(v).expanduser() for name, v in roots.items()}
 
     cfg.lessons_dir = _path(data, "lessons_dir") or default_lessons_dir()
+    cfg.data_dir = _path(data, "data_dir") or default_data_dir(cfg.lessons_dir)
     cfg.theme = _str(data, "theme", "") or "plain"
     cfg.lesson_theme = _str(data, "lesson_theme", "") or cfg.theme
     cfg.app_theme = _str(data, "app_theme", "") or cfg.lesson_theme
@@ -277,6 +287,7 @@ def describe(cfg: Config) -> str:
         f"port = {cfg.port}",
         f"base_url = {cfg.base_url!r}",
         f"lessons_dir = {str(cfg.lessons_dir)!r}",
+        f"data_dir = {str(cfg.data_dir)!r}",
         f"theme = {cfg.theme!r}",
         f"lesson_theme = {cfg.lesson_theme!r}",
         f"app_theme = {cfg.app_theme!r}",
