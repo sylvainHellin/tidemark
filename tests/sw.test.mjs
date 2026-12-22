@@ -252,20 +252,43 @@ function worker(files) {
       await settle(waits)
       return r
     },
-    // a navigation to the shell, served from the cache; resolves once the background revalidation is done
-    open: async (url) => {
+    // a navigation: the response the worker gives, and what it goes on doing in the background (waits)
+    navigate: (url, cache = 'default') => {
       const waits = []
       let response
       listeners.fetch({
-        request: { url, method: 'GET', mode: 'navigate', cache: 'default', headers: { has: () => false } },
+        request: { url, method: 'GET', mode: 'navigate', cache, headers: { has: () => false } },
         respondWith: (p) => { response = p },
         waitUntil: (p) => waits.push(p),
       })
-      await response
-      await settle(waits)
+      return { response, waits }
+    },
+    // the same once the background work is done; resolves to the response
+    open: async (url) => {
+      const n = w.navigate(url)
+      const r = await n.response
+      await settle(n.waits)
+      return r
     },
   })
 }
+
+// Network first: the app shell and the pages come from the server, asked with the saved copy's ETag; the saved copy
+// answers when the server says it is current, does not answer in time, or cannot be reached.
+const PAGE = 'documents/a/page.html'
+const savedPage = async (files, body = 'saved', etag = '"old"') => {
+  const w = worker(files)
+  await w.put(SW.CACHES.pages, SCOPE + PAGE, body, etag)
+  return w
+}
+
+test('a saved page opens in the version the server has now, which replaces the saved copy', async () => {
+  const w = await savedPage({ [PAGE]: 'newer' })
+  const r = await w.open(SCOPE + PAGE)
+  assert.equal(await r.text(), 'newer')
+  assert.deepEqual(w.fetched, [[PAGE, '"old"']])
+  assert.equal(await w.text(SW.CACHES.pages, SCOPE + PAGE), 'newer')
+})
 
 const NEW_SHELL = `<!doctype html><head><link rel="icon" href="./favicon.png"><link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="manifest" href="./app/manifest.webmanifest"><link rel="stylesheet" href="./api/theme.css">
