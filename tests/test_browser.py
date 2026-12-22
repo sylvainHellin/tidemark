@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import mimetypes
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -5628,6 +5630,29 @@ class AppOffline(InApp):
             self.page.wait_for_timeout(4000)
         self.assertEqual(self.page.evaluate("seen"), ["Status: Done"])
 
+    def test_an_export_from_a_page_opened_by_itself_is_in_the_saved_list_offline(self):
+        self.save_plain()
+        self.wait_cached(self.page, self.base + "/api/items")
+        self.page.goto(self.base + "/documents/page.html")
+        with self.page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/sent")) as sent:
+            self.page.evaluate("AgentSend.exported()")  # what Export, Download and Send to agent call
+        self.assertEqual(sent.value.status, 200)
+        self.ctx.set_offline(True)
+        self.page.goto(self.base + "/#/")
+        main = self.page.locator("main")
+        main.get_by_role("link", name="Plain").wait_for(timeout=10000)
+        expect(main.get_by_role("link", name="Page")).to_have_count(0)  # Sent: not in the Open list
+
+    def test_a_status_set_while_the_projects_are_on_their_way_stays_when_they_come(self):
+        self.open_status()
+        with self.page.expect_response(lambda r: r.url.endswith("/api/items")):
+            go = self.stall("/api/projects")
+            self.page.evaluate("window.dispatchEvent(new Event('online'))")  # asks for the pages and the projects
+        self.mark_done()
+        go.set()
+        self.page.wait_for_timeout(1000)
+        self.assertEqual(self.page.evaluate("seen"), ["Status: Done"])
+
     def test_after_a_status_change_the_saved_list_still_opens_and_shows_the_status_just_set(self):
         self.open_status()
         self.mark_done()
@@ -5798,18 +5823,27 @@ class AppOffline(InApp):
 
         self.reset_while_the_server_is_stalled(item)
 
-    def first_worker(self) -> threading.Event:
+    def first_worker(self, shell: bool = False) -> threading.Event:
         """The server gives the worker of the first version (caches v1), which does not know Reset offline data, until
-        the event returned is set."""
-        old = (Path(__file__).parent / "fixtures" / "sw-v1.js").read_bytes()
+        the event returned is set; shell: and that version's app, also after it."""
+        fixtures = Path(__file__).parent / "fixtures"
+        files = {}
+        if shell:  # index.html and its script and style sheet, as built from the last commit before the v2 worker
+            with tarfile.open(fixtures / "app-v1.tgz") as t:
+                files = {"/" + m.name: t.extractfile(m).read() for m in t.getmembers()}
+            files["/"] = files["/index.html"]
         upgraded = threading.Event()
         get = app.Handler.do_GET
 
         def older(handler):
-            if handler.path != "/sw.js" or upgraded.is_set():
+            if handler.path == "/sw.js" and not upgraded.is_set():
+                old = (fixtures / "sw-v1.js").read_bytes()
+            elif handler.path in files:
+                old = files[handler.path]
+            else:
                 return get(handler)
             handler.send_response(200)
-            handler.send_header("Content-Type", "text/javascript")
+            handler.send_header("Content-Type", mimetypes.guess_type(handler.path)[0] or "text/html")
             handler.send_header("Content-Length", str(len(old)))
             handler.end_headers()
             handler.wfile.write(old)
@@ -5873,6 +5907,25 @@ class AppOffline(InApp):
         self.until("""async (u) => { const n = (await caches.keys()).filter((n) => n.startsWith('tidemark-pages-'))
             return n.length === 1 && n[0] !== 'tidemark-pages-v1' && !!(await caches.match(u)) }""", page_url, 15)
         self.page.wait_for_timeout(500)
+        self.ctx.set_offline(True)
+        self.page.close()
+        self.page = self.ctx.new_page()
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main").get_by_role("link", name="Plain").wait_for(timeout=10000)
+        self.page.goto(self.base + "/#/r/documents%2Fplain.html")
+        self.page.frame_locator("iframe").locator("main p", has_text="Plain text.").wait_for(timeout=10000)
+
+    def test_the_first_versions_app_still_opens_offline_after_the_new_worker_took_over_under_it(self):
+        upgraded = self.first_worker(shell=True)
+        self.save_plain()
+        self.page.goto(self.base + "/#/")
+        self.page.reload()  # through the worker, which saves the app and its lists
+        for url in ("/", "/api/items", "/api/projects"):
+            self.wait_cached(self.page, self.base + url)
+        self.assertIn("tidemark-pages-v1", self.page.evaluate("() => caches.keys()"))
+        upgraded.set()
+        self.page.evaluate("async () => { await (await navigator.serviceWorker.getRegistration()).update() }")
+        self.until("async () => (await caches.keys()).every((n) => !n.endsWith('-v1'))", within=10)
         self.ctx.set_offline(True)
         self.page.close()
         self.page = self.ctx.new_page()

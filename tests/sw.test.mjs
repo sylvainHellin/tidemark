@@ -233,6 +233,12 @@ function worker(files) {
     text: async (name, key) => (await cache(name).match(key))?.body,
     keys: async (name) => (await cache(name).keys()).map((k) => k.url),
     names: () => [...stores.keys()],
+    // the worker takes over from the one before
+    activate: async () => {
+      const waits = []
+      listeners.activate({ waitUntil: (p) => waits.push(p) })
+      await settle(waits)
+    },
     // a message from the app, answered on its port
     ask: async (data) => {
       const waits = []
@@ -295,6 +301,7 @@ function worker(files) {
 // Network first: the app shell and the pages come from the server, asked with the saved copy's ETag; the saved copy
 // answers when the server says it is current, does not answer in time, or cannot be reached.
 const PAGE = 'documents/a/page.html'
+const ITEMS = SCOPE + 'api/items'
 const savedPage = async (files, body = 'saved', etag = '"old"') => {
   const w = worker(files)
   await w.put(SW.CACHES.pages, SCOPE + PAGE, body, etag)
@@ -541,6 +548,26 @@ test('what another version of the worker saved is never opened, and goes when th
   assert.equal(await w.text(SW.CACHES.pages, SCOPE + 'documents/b.html'), 'mine')
 })
 
+// The first version's app, open while this worker takes over, does not ask it to save anything again.
+const V1 = [['pages', SCOPE, 'shell'], ['assets', SCOPE + 'assets/index-1.js', 'app'], ['api', ITEMS, 'list'], ['pages', SCOPE + PAGE, 'page'], ['meta', SCOPE + '.tidemark-auto.json', '{}']]
+test('taking over from the first version keeps what it saved, and never over what this one has', async () => {
+  const w = worker({})
+  for (const [c, key, body] of V1) await w.put(`tidemark-${c}-v1`, key, body, null)
+  await w.put(SW.CACHES.pages, SCOPE + PAGE, 'newer')
+  await w.put('agent-pages-pages-v3', SCOPE + 'x.html', 'former name')
+  await w.activate()
+  assert.deepEqual(w.names().sort(), Object.values(SW.CACHES).sort())
+  for (const [c, key, body] of V1) assert.equal(await w.text(SW.CACHES[c], key), key === SCOPE + PAGE ? 'newer' : body, key)
+})
+
+test('taking over from the first version after a reset it did not take: what it saved goes, and so does the mark', async () => {
+  const w = worker({})
+  for (const [c, key, body] of V1) await w.put(`tidemark-${c}-v1`, key, body, null)
+  await w.put('tidemark-reset', SCOPE, '', null)
+  await w.activate()
+  assert.deepEqual(w.names(), [])
+})
+
 test('reset: a late 404 to a page asked before it leaves the copy saved after it', async () => {
   let release
   const w = await savedPage({ [PAGE]: { body: 'gone', status: 404, wait: new Promise((r) => { release = r }) } })
@@ -573,7 +600,6 @@ test('reset: the caches are deleted once the write going on has ended, or after 
 })
 
 // The app holds a saved list while the server is slow or away; it loads its lists again on {type: 'tidemark:lists'}.
-const ITEMS = SCOPE + 'api/items'
 const listsPosted = (w) => w.posted.filter((m) => m.type === 'tidemark:lists').length
 const savedList = async (files) => {
   const w = worker(files)
