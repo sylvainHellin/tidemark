@@ -2,7 +2,7 @@
 
 Setup once per machine: `uv run playwright install chromium-headless-shell`; without that browser the tests skip.
 Pages are built in a temporary folder, link template/report.css and report.js by file URL, and open from disk.
-The App* tests run the built app: `scripts/build-ui.sh` builds it, and a build older than its sources stops the module.
+The App* tests run the built app: `scripts/build-ui.sh` builds it; a missing build, or one older than its sources, stops the module.
 """
 
 from __future__ import annotations
@@ -55,11 +55,12 @@ def sections(content: str) -> str:
 
 
 def check_build(dist: Path = UI_DIST):
-    """Raise when the built app is older than its sources: each App* test would otherwise run old code or wait 30 s for
-    something that build does not have. Called on import, so either test runner reports it once and at once."""
+    """Raise when the app is not built, or the build is older than its sources: the App* tests would otherwise not run,
+    run old code or wait 30 s each for something that build does not have. Called on import, so either test runner
+    reports it once and at once."""
     index = dist / "index.html"
     if not index.exists():
-        return  # never built: the App* tests skip
+        raise RuntimeError("the app is not built (no apps/ui/dist/index.html); run scripts/build-ui.sh")
     files = [p for d in ("src", "public") for p in (dist.parent / d).rglob("*") if p.is_file()]
     newest = max(files, key=lambda p: p.stat().st_mtime)
     if newest.stat().st_mtime > index.stat().st_mtime:
@@ -3469,8 +3470,6 @@ class InApp(Browser):
     EXTRA: dict[str, str] = {}
 
     def setUp(self):
-        if not (UI_DIST / "index.html").exists():
-            self.skipTest("the app is not built (cd apps/ui && pnpm build)")
         super().setUp()
         docs = self.dir / "docs"
         docs.mkdir()
