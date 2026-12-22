@@ -109,7 +109,7 @@ GNU_STUBS = {
             Path(target).parent.mkdir(parents=True, exist_ok=True)
         if "--remove-destination" in options:
             Path(target).unlink(missing_ok=True)
-        if "-aT" in options:
+        if "-aT" in options and Path(source).is_dir():
             source += "/."
         os.execv("/bin/cp", ["cp", "-a", source, target])
         """,
@@ -337,13 +337,36 @@ class Deploy(unittest.TestCase):
         new = {"docs/new/created.html": "created", "docs/new/mine.html": "mine"}  # the operator's to delete
         self.assertEqual(self.snapshot(), self.before | new)
         self.assertEqual((self.service.read_text(), self.paused()), ("active", []))
-        self.assertEqual((backup / "_data.failed" / "items.json").read_text(), "migrated")
+        [replaced] = backup.glob("replaced.*")
+        self.assertEqual((replaced / "_data" / "items.json").read_text(), "migrated")
         self.sh(*restore)
         self.assertEqual(self.snapshot(), self.before | new)
 
         self.release("v3", step="pass")
         ran = self.deploy()
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_every_restore_moves_what_it_replaces_to_a_folder_of_its_own(self):
+        self.release("v2", step=FAILS)
+        steps = self.dev / "steps.py"  # two steps write the same page
+        steps.write_text(steps.read_text().replace("files, run)]", 'files, run), Step("again", "again", files, run)]'))
+        self.sh("git", "-C", self.dev, "commit", "-qam", "two steps")
+        self.sh("git", "-C", self.dev, "push", "-q", "origin", "HEAD:main")
+        backup = self.assert_waits_for_the_operator(self.deploy(), "running the migrate steps")
+
+        seen: set[Path] = set()
+        for edit in ("after the failure", "between two runs"):
+            with self.subTest(edit=edit):
+                for file in (self.docs / "page.html", self.data / "items.json", self.data / "new.json",
+                             self.checkout / "apps" / "ui" / "dist" / "index.html"):
+                    file.write_text(edit)
+                said = self.sh("bash", backup / "restore.sh")
+                self.assertEqual(self.snapshot(), self.before | {"docs/new/created.html": "created"})
+                [replaced] = set(backup.glob("replaced.*")) - seen
+                self.assertIn(f"{replaced}\n", said)
+                for file in (f"files{self.docs}/page.html", "_data/items.json", "_data/new.json", "dist/index.html"):
+                    self.assertEqual((replaced / file).read_text(), edit)
+                seen.add(replaced)
 
     def test_a_migrated_version_that_does_not_answer_is_stopped_and_nothing_is_put_back(self):
         self.release("v2", step="pass")

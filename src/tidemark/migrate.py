@@ -23,7 +23,7 @@ class Step:
     """One change. A step cut off halfway runs again from its start, so `run` must be idempotent."""
     id: str  # its name in migrations.json: never reused, never renamed
     title: str
-    files: Callable[[Config], list[Path]]  # every file `run` would write or create outside data_dir, which is saved whole
+    files: Callable[[Config], list[Path]]  # every file `run` would write or create outside data_dir, saved whole
     run: Callable[[Config], None]
 
 
