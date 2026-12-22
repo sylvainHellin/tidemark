@@ -80,15 +80,15 @@ pause_syncthing() {  # the folders that hold, or lie in, a served root, _data or
 still_paused() { sort -u "$PAUSED" | paste -sd ' ' -; }
 
 resume_syncthing() {  # then wait for the folders to settle, and name the conflicts that brought
-  local id ids end new
-  ids=$(sort -u "$PAUSED")
-  rm -f "$PAUSED"
-  for id in $ids; do
-    if ! syncthing PATCH "config/folders/$id" '{"paused": false}'; then
-      echo "$id" >>"$PAUSED"
+  local id end new
+  while read -r id; do
+    if ! syncthing PATCH "config/folders/$id" '{"paused": false}' ||
+      ! syncthing GET "config/folders/$id" | jq -e '.paused == false' >/dev/null; then
       say "Syncthing folder $id did not resume: do it by hand, or deploy again"
       continue
     fi
+    grep -vxF -e "$id" "$PAUSED" >"$PAUSED.new" || true  # only now: a kill before this line leaves the id to the next run
+    mv "$PAUSED.new" "$PAUSED"
     say "Syncthing folder $id resumed"
     syncthing POST "db/scan?folder=$id" || say "Syncthing folder $id: the scan failed"
     end=$((SECONDS + 60))
@@ -96,7 +96,8 @@ resume_syncthing() {  # then wait for the folders to settle, and name the confli
       if ((SECONDS > end)); then say "Syncthing folder $id is still syncing: look for new conflicts later"; break; fi
       sleep 1
     done
-  done
+  done <<<"$(sort -u "$PAUSED")"
+  if [[ ! -s $PAUSED ]]; then unlink "$PAUSED"; fi
   new=$(comm -13 <(echo "$conflicts") <(list_conflicts))
   if [[ -n $new ]]; then say "NEW SYNC CONFLICTS:"; echo "$new"; fi
 }

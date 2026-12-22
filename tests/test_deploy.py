@@ -165,10 +165,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.command == "PATCH":
             folder, paused = path.removeprefix("config/folders/"), json.loads(body)["paused"]
             if folder in t.stuck and not paused:
-                return self.reply(500)
+                return self.reply(t.stuck[folder])
             t.folders[folder]["paused"] = paused
             with t.events.open("a") as f:
                 print("pause" if paused else "resume", folder, file=f)
+        if path.startswith("config/folders/"):
+            return self.reply(200, t.folders[path.removeprefix("config/folders/")])
         return self.reply(200, {"state": "idle", "needTotalItems": 0})
 
     do_PATCH = do_POST = do_GET
@@ -203,7 +205,7 @@ class Deploy(unittest.TestCase):
             stub.chmod(0o755)
 
         self.mute: set[str] = set()  # versions that start but do not answer
-        self.stuck: set[str] = set()  # folders Syncthing does not resume
+        self.stuck: dict[str, int] = {}  # folders Syncthing does not resume, and the status it answers with
         self.folders = {"documents": {"path": str(self.docs), "paused": False},
                         "lessons": {"path": "~/lessons", "paused": False},
                         "music": {"path": str(home / "music"), "paused": False}}
@@ -479,17 +481,43 @@ class Deploy(unittest.TestCase):
 
     def test_a_folder_syncthing_does_not_resume_fails_the_deploy(self):
         self.release("v2", step="pass")
-        self.stuck = {"lessons"}
+        self.stuck = {"lessons": 500}
         ran = self.deploy()
         self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         self.assertIn("STILL PAUSED: lessons\n", ran.stderr)
         self.assertNotIn("nothing deployed", ran.stderr)
         self.assertEqual((self.version(), self.service.read_text(), self.paused()), ("v2", "active", ["lessons"]))
 
-        self.stuck = set()
+        self.stuck = {"lessons": 200}  # it accepts the request, and the folder stays paused
+        ran = self.deploy()
+        self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn("STILL PAUSED: lessons\n", ran.stderr)
+
+        self.stuck = {}
         again = self.deploy()
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertEqual(self.paused(), [])
+        self.assertFalse((self.state / "syncthing-paused").exists())
+
+    def test_a_deploy_killed_while_it_resumes_leaves_the_folders_still_paused_to_the_next(self):
+        curl = self.home / "bin" / "curl"
+        for version, killed_at, left in (("v2", "documents", ["documents", "lessons"]), ("v3", "lessons", ["lessons"])):
+            with self.subTest(killed_at=killed_at):
+                self.release(version, step="pass")
+                steps = self.dev / "steps.py"  # a step of its own for each version
+                steps.write_text(steps.read_text().replace('"fake"', f'"fake {version}"'))
+                self.sh("git", "-C", self.dev, "commit", "-qam", f"{version} step")
+                self.sh("git", "-C", self.dev, "push", "-q", "origin", "HEAD:main")
+                curl.write_text(f'#!/bin/bash\n[[ "$*" == *config/folders/{killed_at}*false}}* ]] && {{ kill -9 $PPID; exit; }}\n'
+                                'exec /usr/bin/curl "$@"\n')
+                curl.chmod(0o755)
+                self.assertEqual(self.deploy().returncode, -signal.SIGKILL)
+                curl.write_text('#!/bin/bash\nexec /usr/bin/curl "$@"\n')
+                self.assertEqual(self.paused(), left)
+                ran = self.deploy()
+                self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+                self.assertIn(f"still paused from a deploy that was cut off: {' '.join(left)}\n", ran.stderr)
+                self.assertEqual(self.paused(), [])
 
     def test_build_ui_replaces_dist_only_by_a_complete_build(self):
         ui = self.checkout / "apps" / "ui"
