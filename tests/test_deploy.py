@@ -317,6 +317,32 @@ class Deploy(unittest.TestCase):
         self.assertEqual(self.happened(), ["pause documents", "pause lessons", "stop", "migrate", "start v2 v2", "stop",
                                            "start v1 v1", "resume documents", "resume lessons"])
 
+    def test_a_code_deploy_that_does_not_answer_puts_the_old_version_back(self):
+        self.release("v2")
+        self.mute = {"v2"}
+        self.assert_as_before(self.deploy())
+        self.assertEqual(self.happened(), ["stop", "start v2 v2", "stop", "start v1 v1"])
+        [backup] = (self.state / "backups").iterdir()
+        self.assertIn("rolled back to", (backup / "outcome").read_text())
+
+    def test_an_old_app_that_cannot_be_put_back_stays_in_the_backup(self):
+        self.release("v2")
+        self.mute = {"v2"}
+        mv = self.home / "bin" / "mv"  # fails on the way back only: the new app comes from the worktree src/
+        mv.write_text(f'#!/bin/bash\n[[ $2 == "{self.checkout}/apps/ui/dist" && $1 != */src/* ]] && exit 1\n'
+                      'exec /bin/mv "$@"\n')
+        mv.chmod(0o755)
+        ran = self.deploy()
+        self.assertNotEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        [backup] = (self.state / "backups").iterdir()
+        self.assertEqual((backup / "dist" / "index.html").read_text(), "v1")
+        self.assertFalse((backup / "outcome").exists())
+        self.assertIn("COULD NOT GO BACK", ran.stderr)
+
+        ran = self.deploy()
+        self.assertIn(f"unfinished backup: {backup} ", ran.stderr)
+        self.assertEqual(self.happened(), [])
+
     def test_a_build_that_fails_never_stops_the_service(self):
         self.release("v2 syntax error", step="pass")
         ran = self.deploy()

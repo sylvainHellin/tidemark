@@ -137,6 +137,12 @@ unfinished_backups() {
   done
 }
 
+swap_dist() {  # <the dist to take> <name for the one it replaces, which goes with the worktree>
+  if [[ ! -d $1 ]]; then return; fi
+  if [[ -d $DIST ]]; then mv "$DIST" "$work/dist.$2" || return 1; fi
+  mv "$1" "$DIST"
+}
+
 # ---------- the way back ----------
 
 roll_back() {
@@ -150,13 +156,11 @@ roll_back() {
     fi
     say "_data and the listed files restored from $backup"
   fi
-  git -C "$CHECKOUT" reset --quiet --keep "$prev"
-  sync_venv "$CHECKOUT"
-  if [[ -d $work/dist.prev ]]; then
-    rm -rf "$DIST"
-    mv "$work/dist.prev" "$DIST"
+  if git -C "$CHECKOUT" reset --quiet --keep "$prev" && sync_venv "$CHECKOUT" && swap_dist "$backup/dist" new; then
+    echo "rolled back to $prev" >"$backup/outcome"
+  else
+    say "COULD NOT GO BACK to ${prev:0:7}: its app is in $backup/dist" >&2
   fi
-  if [[ $(git -C "$CHECKOUT" rev-parse HEAD) == "$prev" ]]; then echo "rolled back to $prev" >"$backup/outcome"; fi
   service start
   if healthy; then say "the previous version answers again"; else say "THE PREVIOUS VERSION DOES NOT ANSWER"; fi
 }
@@ -231,13 +235,13 @@ main() {
   backup=$STATE/backups/$(date +%Y-%m-%dT%H-%M-%S)
   mkdir -p "$STATE/backups"
   mkdir "$backup"
+  if [[ -d $DIST ]]; then cp -a "$DIST" "$backup/dist"; fi
   stopped=true
   echo "$prev" >"$backup/commit"
   service stop
   git -C "$CHECKOUT" merge --quiet --ff-only "$target"
   sync_venv "$CHECKOUT"
-  if [[ -e $DIST ]]; then mv "$DIST" "$work/dist.prev"; fi
-  mv "$work/src/apps/ui/dist" "$DIST"
+  swap_dist "$work/src/apps/ui/dist" old
 
   if [[ -e $data/items.json ]]; then cp -a "$data/items.json" "$backup/"; fi
   if pending; then
