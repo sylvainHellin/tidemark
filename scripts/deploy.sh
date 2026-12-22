@@ -169,6 +169,12 @@ finish() {
 
 # ---------- deploy ----------
 
+report_leftovers() {  # of a deploy that was killed; first, since any check may end this one
+  local state; state=$(service is-active || true)
+  if [[ $state != active ]]; then say "$UNIT is $state" >&2; fi
+  if [[ -s $PAUSED ]]; then say "Syncthing folders still paused from a deploy that was cut off: $(still_paused)" >&2; fi
+}
+
 pending() { [[ $(jq '.pending | length' <<<"$plan") != 0 ]]; }
 
 main() {
@@ -181,6 +187,7 @@ main() {
   mkdir -p "$STATE"
   exec 9>"$STATE/deploy.lock"
   flock -n 9 || die "another deploy is running"
+  report_leftovers
   [[ -z $(git -C "$CHECKOUT" status --porcelain --untracked-files=no) ]] || die "$CHECKOUT has uncommitted changes"
   git -C "$CHECKOUT" fetch --quiet
   prev=$(git -C "$CHECKOUT" rev-parse HEAD)
