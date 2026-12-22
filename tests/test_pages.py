@@ -107,6 +107,26 @@ class ConfigDefaults(TempHome):
             self.cfg_file.write_text(text)
             with self.assertRaises(config.ConfigError, msg=text):
                 config.load()
+        # a data folder that holds a root or the lessons folder, whose pages the server would then refuse
+        t = self.tmp
+        (t / "docs" / "area").mkdir(parents=True)
+        (t / "link").symlink_to(t / "docs")
+
+        def write(data_dir: str, lessons_dir: str) -> None:
+            self.cfg_file.write_text(f'data_dir = "{t}/{data_dir}"\nlessons_dir = "{t}/{lessons_dir}"\n'
+                                     f'[roots]\nother = "{t}/other"\ndocuments = "{t}/docs/area"\n')
+
+        for data_dir, lessons_dir, holds in (("docs/area", "lessons", "documents"), ("docs", "lessons", "documents"),
+                                             ("link", "lessons", "documents"),
+                                             ("other/../docs/area", "lessons", "documents"),
+                                             ("lessons", "lessons", "lessons_dir"),
+                                             ("state", "state/lessons", "lessons_dir")):
+            write(data_dir, lessons_dir)
+            with self.subTest(data_dir=data_dir), self.assertRaisesRegex(config.ConfigError, f"data_dir .*{holds}"):
+                config.load()
+        for data_dir in ("docs/area/state", "docs/are", "lessons/state"):  # inside or beside them is fine
+            write(data_dir, "lessons")
+            self.assertEqual(config.load().data_dir, t / data_dir)
 
     def test_send_to_agent_commands(self):
         self.cfg_file.write_text('[harness.paseo]\n'
