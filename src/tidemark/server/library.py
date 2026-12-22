@@ -238,15 +238,21 @@ def page_file(slug: str) -> Path | None:
     return page if SLUG_RE.match(slug) and page.is_file() else None
 
 
+def is_data(real: Path) -> bool:
+    """Whether a resolved path in the lessons folder is server state: in the configured data folder, or in a folder
+    named _data (its default place, where a copy may stay behind after a move)."""
+    return reports.in_folder(real, DATA) or "_data" in real.relative_to(LESSONS.resolve()).parts
+
+
 def served_lesson_file(slug: str) -> Path | None:
     """The file the lesson route serves for a tutor lesson's page, judged as it judges it: the file its index.html
-    resolves to, inside the lessons folder, in no hidden folder or _data, and a lesson's index.html; else None."""
+    resolves to, inside the lessons folder, in no hidden or data folder, and a lesson's index.html; else None."""
     try:
         real = (LESSONS / slug / "index.html").resolve()
         rel = real.relative_to(LESSONS.resolve()).parts
     except (OSError, ValueError):
         return None
-    if reports.hidden(rel) or "_data" in rel or len(rel) != 2 or rel[1] != "index.html" or not real.is_file() \
+    if reports.hidden(rel) or is_data(real) or len(rel) != 2 or rel[1] != "index.html" or not real.is_file() \
             or page_file(rel[0]) is None:
         return None
     return real

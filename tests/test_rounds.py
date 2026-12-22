@@ -127,6 +127,50 @@ class RoundHistory(unittest.TestCase):
             self.assertTrue(url.startswith("/documents/lessons/_data/rounds/"), url)
             self.assertEqual(self.raw(url)[0], 404, url)
 
+    def check_listed_once(self, folder: Path) -> None:
+        self.use_data_dir(folder)
+        self.two_rounds()  # it scans in between, and a listed copy would refuse the second send (a shared data-doc-id)
+        self.index.scan()
+        copies = sorted((folder.resolve() / "rounds" / ts.RID / "pages").iterdir())
+        self.assertEqual(len(copies), 2)
+        self.assertEqual([i["url"] for i in self.req("GET", "/api/items")[1]["items"]], [URL])
+        self.assertEqual(self.send("send-0003")[0], 200)
+        self.assertIn("AgentSend.page(", self.req("GET", URL)[1])
+        self.assertEqual(self.raw("/documents/" + copies[0].relative_to(self.docs).as_posix())[0], 404)
+        self.assertFalse([p for p in self.index.stamps if Path(p).is_relative_to(folder.resolve())], "not walked")
+        with self.assertRaisesRegex(ValueError, "data folder"):
+            report.page_url(self.cfg, copies[0])
+
+    def test_a_page_with_rounds_is_listed_once_with_the_data_folder_under_a_root(self):
+        self.check_listed_once(self.docs / "_data")
+
+    def test_a_page_with_rounds_is_listed_once_with_a_data_folder_named_with_dots(self):
+        self.check_listed_once(self.docs / "area" / ".." / "other" / "_data")
+
+    def test_a_page_with_rounds_is_listed_once_with_the_data_folder_behind_a_symlink(self):
+        (self.docs / "real").mkdir()
+        (self.docs / "link").symlink_to(self.docs / "real")
+        self.check_listed_once(self.docs / "link" / "_data")
+
+    def test_a_link_into_the_data_folder_is_not_served(self):
+        self.use_data_dir(self.cfg.lessons_dir / "state")
+        self.two_rounds()
+        copy = next((self.store() / "pages").iterdir())
+        (self.docs / "area" / "link.html").symlink_to(copy)
+        (self.docs / "area" / "items.html").write_text('<a href="items.json">x</a><a href="../lessons/state/s.json">y</a>')
+        (self.cfg.data_dir / "s.json").write_text("{}")
+        (self.docs / "area" / "items.json").symlink_to(self.cfg.data_dir / "s.json")
+        slug = "2026-12-01_linked"
+        (self.cfg.lessons_dir / slug).mkdir()
+        (self.cfg.lessons_dir / slug / "s.json").symlink_to(self.cfg.data_dir / "s.json")
+        self.index.scan()
+        rel = copy.relative_to(self.cfg.lessons_dir).as_posix()
+        for url in ("/documents/area/link.html", "/documents/area/items.json", "/documents/lessons/state/s.json",
+                    "/lessons/state/s.json", f"/lessons/{rel}", f"/lessons/{slug}/s.json"):
+            with self.subTest(url=url):
+                self.assertEqual(self.raw(url)[0], 404)
+        self.assertEqual(self.raw("/documents/area/items.html")[0], 200)
+
     def test_each_send_is_a_round_of_its_own_and_an_unchanged_page_shares_one_copy(self):
         self.listen(ts.S_NEW, where="t1")
         self.send("send-0001")

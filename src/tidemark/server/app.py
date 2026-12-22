@@ -783,7 +783,7 @@ class Handler(BaseHTTPRequestHandler):
                 rel = real.relative_to(library.LESSONS.resolve()).parts
             except (OSError, ValueError):
                 return self.send_error(HTTPStatus.NOT_FOUND)
-            if hidden(rel) or "_data" in rel:  # judged on the file a symlink leads to, as servable() does
+            if hidden(rel) or library.is_data(real):  # judged on the file a symlink leads to, as servable() does
                 return self.send_error(HTTPStatus.NOT_FOUND)
             if real.is_file() and self._lesson_slug(real) is not None:
                 return self._page(real, rewrite=False)
@@ -1009,7 +1009,7 @@ def serve(cfg: Config, args) -> None:
 
 def _scanned_index(cfg: Config) -> Index:
     """The page index of the config's roots, scanned once."""
-    index = Index(Site(cfg.roots, TEMPLATE_DIR, cfg.template_aliases, exclude=[cfg.lessons_dir]))
+    index = Index(Site(cfg.roots, TEMPLATE_DIR, cfg.template_aliases, cfg.data_dir, exclude=[cfg.lessons_dir]))
     index.scan()
     return index
 

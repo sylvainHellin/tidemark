@@ -177,12 +177,15 @@ def skipped_dir(name: str) -> bool:
     return (name.startswith(".") and name not in SERVED_DOT_DIRS) or name in SKIP_DIRS
 
 
-def servable(path: Path, roots: dict[str, Path]) -> tuple[str, Path] | None:
+def servable(path: Path, roots: dict[str, Path], data_dir: Path) -> tuple[str, Path] | None:
     """The first root (in config order) that may serve a file, and the file's path under it, judged on the file
-    the path resolves to after every symlink: inside the resolved root, with no hidden() segment below it. None
-    for anything else, so a link whose own path is harmless but whose target is private or outside every root
-    is refused. The server (pages, assets, listing) and tidemark url and open share this one check."""
+    the path resolves to after every symlink: inside the resolved root, with no hidden() segment below it, and
+    outside the server's data folder. None for anything else, so a link whose own path is harmless but whose
+    target is private or outside every root is refused. The server (pages, assets, listing) and tidemark url and
+    open share this one check."""
     real = _resolve(path)
+    if in_folder(real, data_dir):
+        return None
     for name, root in roots.items():
         try:
             rel = real.relative_to(_resolve(Path(root)))
@@ -191,6 +194,11 @@ def servable(path: Path, roots: dict[str, Path]) -> tuple[str, Path] | None:
         if not hidden(rel.parts):
             return name, rel
     return None
+
+
+def in_folder(real: Path, folder: Path) -> bool:
+    """Whether a resolved path is a folder or lies in it, the folder resolved too (symlinks and ..)."""
+    return real.is_relative_to(_resolve(folder))
 
 
 def _under(path: Path, folder: Path) -> Path | None:
@@ -212,11 +220,12 @@ def _resolve(p: Path) -> Path:
 
 
 class Site:
-    """What the server publishes: roots, the repo template and the folders that alias it."""
+    """What the server publishes: roots, the repo template and the folders that alias it; never its data folder."""
 
-    def __init__(self, roots: dict[str, Path], template: Path, aliases: list[Path], home: Path | None = None,
-                 exclude: list[Path] | None = None):
+    def __init__(self, roots: dict[str, Path], template: Path, aliases: list[Path], data_dir: Path,
+                 home: Path | None = None, exclude: list[Path] | None = None):
         self.roots = {name: Path(p) for name, p in roots.items()}
+        self.data_dir = Path(data_dir)
         self.template = Path(template)
         self.aliases = [Path(a) for a in aliases]
         self.home = Path(home or Path.home())
@@ -272,6 +281,9 @@ class Site:
         except ValueError:
             return path.as_posix()
 
+    def servable(self, path: Path) -> tuple[str, Path] | None:
+        return servable(path, self.roots, self.data_dir)
+
     def listed(self, path: Path) -> bool:
         return not any(_under(path, f) is not None for f in (*self.exclude, *self.aliases))
 
@@ -313,6 +325,8 @@ class Index:
 
     def _scan(self) -> None:
         site = self.site
+        data = _resolve(site.data_dir)  # left out of the walk, whose paths are resolved: it starts at a resolved
+        # root and follows no symlinked folder
         started = time.time_ns()
         stamps: dict[str, int] = {}
         pages, lessons, allowed, entries = [], {}, set(), []
@@ -328,7 +342,7 @@ class Index:
                 continue
             rroot = root.resolve()
             for dirpath, dirnames, filenames in os.walk(rroot):
-                dirnames[:] = [d for d in dirnames if not skipped_dir(d)]
+                dirnames[:] = [d for d in dirnames if not skipped_dir(d) and Path(dirpath, d) != data]
                 try:
                     stamps[dirpath] = os.stat(dirpath).st_mtime_ns  # a file added, removed or renamed here changes it
                 except OSError:
@@ -344,9 +358,9 @@ class Index:
                         continue
                     stamps[str(p)] = st.st_mtime_ns  # a page rewritten in place (another data-doc-id) changes it
                     real = p.resolve()
-                    found = servable(real, site.roots)
+                    found = site.servable(real)
                     if found is None:
-                        continue  # a symlink into a hidden folder or out of every root: never served or listed
+                        continue  # a symlink into a hidden or the data folder or out of every root: never served or listed
                     allowed.add(real)
                     for ref in REF_RE.findall(text):
                         self._allow_asset(site.target(ref, p.parent), allowed)
@@ -448,7 +462,7 @@ class Index:
                 return
         except OSError:
             return
-        if servable(real, self.site.roots) is None:
+        if self.site.servable(real) is None:
             return  # the template has its own route; hidden folders and anything outside the roots have none
         allowed.add(real)
         if real.suffix.lower() == ".css" and depth < 3:
@@ -470,7 +484,7 @@ class Index:
         return stale
 
     def is_allowed(self, real: Path) -> bool:
-        if servable(real, self.site.roots) is None:
+        if self.site.servable(real) is None:
             return False
         with self.lock:
             if real in self.allowed or self._pasted(real):
@@ -561,7 +575,7 @@ class Index:
             real = (root / rel).resolve()
         except OSError:
             return None
-        if real.suffix.lower() not in PAGE_EXT or servable(real, self.site.roots) is None or not real.is_file() \
+        if real.suffix.lower() not in PAGE_EXT or self.site.servable(real) is None or not real.is_file() \
                 or not self.is_allowed(real):
             return None
         return real, name

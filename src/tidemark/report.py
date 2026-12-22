@@ -34,7 +34,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 from .config import Config
 from . import pagefile
 from .page import current_session, page_sessions, report_page, with_session
-from .server.reports import servable
+from .server.reports import in_folder, servable
 
 IS_MAC = platform.system() == "Darwin"
 # Paths a file sync never carries inside the synced folders.
@@ -435,10 +435,12 @@ def page_url(cfg: Config, path: Path) -> str:
     """The server link of a file under one of the configured roots (raises ValueError otherwise), judged as the
     server judges it: on the file the path resolves to after every symlink (reports.servable)."""
     real = path.expanduser().absolute().resolve()
-    found = servable(real, cfg.roots)
+    found = servable(real, cfg.roots, cfg.data_dir)
     if found is not None:
         name, rel = found
         return f"{cfg.base_url}/{name}/{quote(rel.as_posix())}"
+    if in_folder(real, cfg.data_dir):
+        raise ValueError(f"{real} is in the server's data folder ({cfg.data_dir}), which the server does not serve")
     if any(real.is_relative_to(root.resolve()) for root in cfg.roots.values()):
         raise ValueError(f"{real} sits in a hidden or skipped folder (only a repo's .sync is served), "
                          "which the server does not serve")
