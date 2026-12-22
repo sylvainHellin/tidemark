@@ -7,14 +7,9 @@
                                 it pushes every 1.5 s, when hidden or left, and pulls (reloading if needed) when it comes
                                 back to the front, and at load when the app's service worker served it (its offline
                                 copy may carry an older state). opts = {api, path: 'reviews/<id>' | 'lessons/<slug>/review',
-                                state: {updated, data}, lesson, shared: [urls of other pages with the same data-doc-id]}
-     TutorSync.pull(api, slug)  the library app (apps/ui), before a lesson page loads and when it comes back to the front;
-                                resolves true when it changed what is stored on this device; for a lesson its frame
-                                shows, it asks that page to catch up (the page reloads itself) and resolves false
-     TutorSync.push(api, slug)  the app, after edits; for a lesson its frame shows, through that page (the page merges)
+                                state: {updated, data}, shared: [urls of other pages with the same data-doc-id]}
      TutorSync.follows()        whether the page catches up with its file by itself (live reload below runs and
                                 report.js defined bn.liveUpdate); the app offers a reload only for a page that does not
-   pull and push take an optional last argument `key`, the page's storage key, when it differs from the lesson slug.
    Last sync per page and device: localStorage tl-sync:<key> = {at: server time, sig: the data sent or received},
    the common base of the three-way merge when both sides changed. A push sends `at`; the server refuses it (409,
    {stale: true}) when another device saved since, and the device pulls and merges first.
@@ -23,8 +18,7 @@
    storage nor pushes, and the meta keeps the old base for the merge. The same holds when another tab of this device
    (the page open twice, or the app beside it) writes the page's keys: the page stops pushing and, once the reader is
    not typing, merges what that tab stored with what was saved here since and reloads.
-   The app never merges into the storage of a page its frame shows (report.js there would write its older copy
-   back): its push and its pull for that key go through the page's own, which merges only as above.
+
    Accepted limitation: a comment saved while another device's newer save is pending (the reader was typing) reaches
    the server the next time the page is opened on this device; until then it stays in this device's storage. */
 (function () {
@@ -34,7 +28,7 @@
   var PARTS = { c: '', answers: ':answers', notes: ':notes', round: ':round', prev: ':prev', items: ':items' };
   var busy = {};
   var behind = {}; // key -> true: the server holds a newer state than this device's base (a push was refused)
-  var pages = {}; // key -> {send, catchUp} of the page() running here for that key
+
   function key(k, part) { return 'anno:' + k + PARTS[part]; }
   function read(k) {
     var d = {};
@@ -123,8 +117,6 @@
       return r.json().then(function (b) { e.stale = !!(b && b.stale); throw e; }, function () { throw e; });
     });
   }
-  function lessonPath(slug) { return 'lessons/' + encodeURIComponent(slug) + '/review'; }
-
   function pushTo(api, path, k, keepalive) {
     if (busy[k]) return Promise.resolve(false);
     var d = read(k), s = JSON.stringify(d), m = meta(k);
@@ -153,55 +145,6 @@
     write(k, merge(sd, loc, base(k)));
     setMeta(k, srv.updated, sd); // not yet sent: the next push uploads the merge
     return 'merged';
-  }
-
-  function pullFrom(api, path, k) {
-    return req(api, path).then(function (srv) {
-      var r = apply(k, srv);
-      if (r === 'dirty') { pushTo(api, path, k); return false; }
-      if (r === 'merged') return pushTo(api, path, k).then(function () { return true; });
-      return r === 'wrote';
-    }).catch(function () { return false; });
-  }
-
-  // The app's push: a refused one (another device saved since) pulls, merges and sends the merge.
-  function pushMerge(api, path, k, keepalive) {
-    return pushTo(api, path, k, keepalive).then(function (ok) {
-      return ok || !behind[k] ? ok : pullFrom(api, path, k);
-    });
-  }
-  // The TutorSync of a page in one of this window's frames (the app's reader) that runs page() for the key.
-  function hostOf(k) {
-    var fs = window.frames;
-    for (var i = 0; fs && i < fs.length; i++) {
-      try { var t = fs[i].TutorSync; if (t && t !== window.TutorSync && t.hosts && t.hosts(k)) return t; } catch (e) {}
-    }
-    return null;
-  }
-  function push(api, slug, keepalive, k) {
-    if (!slug) return Promise.resolve(false);
-    k = k || slug;
-    var host = hostOf(k);
-    if (!host) return pushMerge(api, lessonPath(slug), k, keepalive);
-    // A frame copy without send (another version, as for catchUp below): the page there pushes on its own tick.
-    if (typeof host.send !== 'function') return Promise.resolve(false);
-    return Promise.resolve().then(function () { return host.send(k, keepalive); })
-      .then(function (x) { return !!x; }, function () { return false; });
-  }
-  // The app's pull; for a page its frame shows, the page catches up itself (it waits while the reader types and
-  // reloads when it took a newer state in), so the app has nothing to reload. A frame may run an older copy of
-  // this file (the frame and the app load it from two URLs, two service-worker cache entries) without catchUp:
-  // then nothing is pulled for that page, since writing its storage would be overwritten by report.js there.
-  function pull(api, slug, k) {
-    if (!slug) return Promise.resolve(false);
-    k = k || slug;
-    var host = hostOf(k);
-    if (host) {
-      if (typeof host.catchUp !== 'function') return Promise.resolve(false);
-      return Promise.resolve().then(function () { return host.catchUp(k); })
-        .then(function () { return false; }, function () { return false; });
-    }
-    return pullFrom(api, lessonPath(slug), k);
   }
 
   // The storage key report.js uses (docIdOf there).
@@ -379,11 +322,10 @@
         '" is also used by ' + o.shared.join(', ') + '; give each page its own id');
       return;
     }
-    var framed = window.parent !== window;
     // The app's service worker serves a page from its offline cache first, so the state in its head may be old:
-    // nothing is pushed until the load-time pull has answered (a lesson in the app: the app pulled before loading it).
+    // nothing is pushed until the load-time pull has answered.
     var sw = window.navigator && window.navigator.serviceWorker;
-    var waiting = !!(sw && sw.controller) && !(o.lesson && framed), pulling = false;
+    var waiting = !!(sw && sw.controller), pulling = false;
     // Another tab of this device (the page open twice, or the app's reader beside it) wrote this page's keys:
     // report.js here still holds the older copy and writes it back on the next edit. Until the reader is not typing,
     // nothing is pushed; then what the other tab stored is merged with what was saved here since, and the page reloads.
@@ -440,7 +382,6 @@
       }).catch(function () { waiting = false; return false; })
         .then(function (changed) { pulling = false; if (changed) location.reload(); return changed; });
     }
-    pages[k] = { send: send, catchUp: function () { return pulling ? Promise.resolve(false) : catchUp(); } };
     if (o.state) {
       var r = apply(k, o.state); // before report.js reads the storage
       if (r === 'merged' || r === 'dirty') setTimeout(function () { send(); }, 0);
@@ -450,10 +391,7 @@
       else if (!behind[k]) send();
       else if (!pulling && !editing()) catchUp();
     }, 1500);
-    function back() {
-      if (o.lesson && framed) return; // the app's reader asks the page to catch up when the app comes back
-      if (!pulling) catchUp();
-    }
+    function back() { if (!pulling) catchUp(); }
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'hidden') send(true);
       else back();
@@ -464,13 +402,10 @@
   }
 
   window.TutorSync = {
-    pull: pull, push: push, read: read, merge: merge, page: page,
-    hosts: function (k) { return !!pages[k]; },
+    read: read, merge: merge, page: page,
     follows: function () {
       return !!following && location.pathname === following && !/(^|&)(round|compare)=/.test(location.search.slice(1)) &&
         typeof (window.bn && window.bn.liveUpdate) === 'function';
-    },
-    send: function (k, keepalive) { return pages[k] ? pages[k].send(keepalive) : Promise.resolve(false); },
-    catchUp: function (k) { return pages[k] ? pages[k].catchUp() : Promise.resolve(false); }
+    }
   };
 })();
