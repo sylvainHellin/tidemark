@@ -973,7 +973,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "no such link"}, HTTPStatus.NOT_FOUND)
 
 
-def build(cfg: Config, host: str | None = None, port: int | None = None) -> tuple[ThreadingHTTPServer, Index]:
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """One line for a client that hangs up before its answer is through; every other error keeps its traceback."""
+        e = sys.exc_info()[1]
+        if not isinstance(e, (BrokenPipeError, ConnectionResetError)):
+            return super().handle_error(request, client_address)
+        print(f"tidemark serve: {client_address[0]} closed the connection early ({type(e).__name__})",
+              file=sys.stderr, flush=True)
+
+
+def build(cfg: Config, host: str | None = None, port: int | None = None) -> tuple[Server, Index]:
     """The server for a config, its page index scanned once; serve_forever() runs it."""
     host = host or cfg.host
     port = cfg.port if port is None else port
@@ -989,7 +999,7 @@ def build(cfg: Config, host: str | None = None, port: int | None = None) -> tupl
         print(f"tidemark serve: app theme: {e}", flush=True)
         theme = None
     handler = type("PagesHandler", (Handler,), {"site": site, "index": index, "theme": theme, "theme_name": cfg.app_theme})
-    return ThreadingHTTPServer((host, port), handler), index
+    return Server((host, port), handler), index
 
 
 def serve(cfg: Config, args) -> None:
