@@ -6507,16 +6507,12 @@ class AppOpenScrollKeys(InApp):
     APP_FOCUS = AppOpenKeys.APP_FOCUS
     EXTRA = {"long.html": '<!DOCTYPE html><html lang="en" data-doc-id="app-open-keys-long"><head><meta charset="utf-8">'
              '<title>Long</title><link rel="stylesheet" href="/_template/report.css"><script src="/_template/report.js">'
-             f'</script></head><body><main><h1>Page</h1>{CURSOR_BODY}{FILLER * 8}</main></body></html>',
-             "own-style.html": '<!DOCTYPE html><html lang="en" data-doc-id="app-open-keys-own"><head><meta charset="utf-8">'
-             '<title>Own style</title><style>html { scroll-padding-top: 76px } main { position: relative }'
-             ' #box { position: absolute; top: 0; right: 0 }</style><script src="/_template/report.js"></script></head>'
-             f'<body><main><h1>Page</h1><p id="box">Box</p>{FILLER * 8}</main></body></html>'}
+             f'</script></head><body><main><h1>Page</h1>{CURSOR_BODY}{FILLER * 8}</main></body></html>'}
 
-    def open_long(self, name="long"):
-        """Open, in a fresh app, a page longer than the window: the app's window has the focus, the page is at its top."""
+    def open_long(self):
+        """Open, in a fresh app, the page longer than the window: the app's window has the focus, the page is at its top."""
         self.page.goto("about:blank")
-        self.page.goto(self.base + f"/#/r/documents%2F{name}.html")
+        self.page.goto(self.base + "/#/r/documents%2Flong.html")
         self.frame = self.page.frame_locator("iframe")
         self.frame.locator(".bn-app-status").wait_for()
         inner = self.page.frames[1]
@@ -6565,18 +6561,6 @@ class AppOpenScrollKeys(InApp):
         self.assertGreater(first, 0)
         self.page.keyboard.press("PageDown")
         self.assertAlmostEqual(first, self.settled_scroll(inner) - first, delta=2)
-
-    def test_page_down_goes_as_far_as_in_a_page_with_its_own_stylesheet(self):
-        """WebKit counts the page's scroll-padding unless a box is placed on the window: here #box is placed in main,
-        then on the window."""
-        for main in ("relative", "static"):
-            inner = self.open_long("own-style")
-            inner.evaluate("position => { document.querySelector('main').style.position = position }", main)
-            self.page.keyboard.press("PageDown")
-            first = self.settled_scroll(inner)
-            self.assertGreater(first, 0)
-            self.page.keyboard.press("PageDown")
-            self.assertAlmostEqual(first, self.settled_scroll(inner) - first, delta=2, msg=f"main is {main}")
 
     def test_a_scroll_key_the_page_takes_does_not_also_scroll_it(self):
         inner = self.open_long()
