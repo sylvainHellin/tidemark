@@ -384,6 +384,24 @@ test('a page the server no longer has shows its 404, not the saved copy', async 
   assert.equal((await w.open(SCOPE + PAGE)).status, 404)
 })
 
+test('a page the server says is gone (404, 410) is no longer saved, under any query; its saved compare view stays', async () => {
+  for (const status of [404, 410]) {
+    const w = await savedPage({ [PAGE + '?print=1']: { body: 'gone', status } })
+    await w.put(SW.CACHES.pages, SCOPE + PAGE + '?compare=1', 'compare', '"c"')
+    await w.open(SCOPE + PAGE + '?print=1')
+    assert.deepEqual(await w.keys(SW.CACHES.pages), [SCOPE + PAGE + '?compare=1'], String(status))
+  }
+})
+
+test('a compare view the server no longer has leaves the page itself saved', async () => {
+  const w = await savedPage({ [PAGE]: 'newer' })
+  await w.put(SW.CACHES.pages, SCOPE + PAGE + '?compare=1', 'compare', '"c"')
+  await w.put(SW.CACHES.pages, SCOPE + PAGE + '?compare=2', 'compare two', '"c"')
+  w.files[PAGE + '?compare=1'] = { body: 'no such round', status: 404 }
+  await w.open(SCOPE + PAGE + '?compare=1')
+  assert.deepEqual(await w.keys(SW.CACHES.pages), [SCOPE + PAGE, SCOPE + PAGE + '?compare=2'])
+})
+
 test('a template file opens from the saved copy at once and is current on the next open', async () => {
   const w = worker({ '_template/report.js': 'new code' })
   await w.put(SW.CACHES.pages, SCOPE + '_template/report.js', 'old code', '"old"')

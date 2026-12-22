@@ -8,8 +8,9 @@
      the app shell, pages           network first, asked with the saved copy's ETag (If-None-Match); the saved copy when it
                                     is current (304), when the server fails or cannot be reached, or when the whole
                                     file has not come within 3 s (WAIT, each request its own); a later answer is saved
-                                    for the next open. A new shell is saved after the files it names (save), and older
-                                    builds' files are then deleted (prune)
+                                    for the next open. A page the server says is gone (404, 410) is no longer saved
+                                    (forget). A new shell is saved after the files it names (save), and older builds'
+                                    files are then deleted (prune)
      _template/*, lessons/_assets/*, same-origin images, fonts, CSS, JS
                                     stale-while-revalidate: the saved copy at once, then a background request with its
                                     ETag, so the next open is current; a reload asks the network first
@@ -318,6 +319,17 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       }).catch(function () {})
     }
 
+    /* The saved copies of a page the server no longer has, those lookup() could answer with; a round or compare view goes
+       alone. */
+    function forget(s) {
+      return caches.open(s.cache).then(function (c) {
+        if (SW.isView(new URL(s.key))) return c.delete(s.key)
+        return c.keys(s.key, { ignoreSearch: true }).then(function (keys) {
+          return Promise.all(keys.filter(function (k) { return !SW.isView(new URL(k.url)) }).map(function (k) { return c.delete(k) }))
+        })
+      }).catch(function () {})
+    }
+
     /* The server's answer to whether the saved copy hit is current: a 304 when it is. A redirect is left to the browser,
        which refuses a followed one as the answer to a navigation. */
     function ask(s, hit, redirect) {
@@ -354,6 +366,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         var answer = asked.then(function (res) {
           if (shown) owed.delete(s.key)
           if (res.status === 304 || res.status >= 500) return hit
+          if ((res.status === 404 || res.status === 410) && s.notify && !s.shell) e.waitUntil(forget(s))
           if (!cacheable(res)) return res
           return res.clone().blob().then(function () { // a connection lost halfway rejects: the saved copy answers
             e.waitUntil(save(s, res).then(function (ok) { if (ok && shown) post({ type: 'tidemark:lists' }) }))
