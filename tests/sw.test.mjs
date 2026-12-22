@@ -327,25 +327,22 @@ test('a server that does not answer: the saved copy after 3 s, and the late answ
   assert.deepEqual(w.posted.filter((m) => m.type === 'tidemark:net').map((m) => m.online), [false, true])
 })
 
-test('after one wait the next saved files of the same open do not wait again, until the server answers or 10 s pass', async () => {
+test('after a request that timed out, the next page still gets its own 3 s and shows what the server has now', async () => {
   const never = new Promise(() => {})
-  const w = await savedPage({ [PAGE]: { body: 'newer', wait: never }, 'documents/a/two.html': { body: 'newer two', wait: never }, 'documents/a/up.html': 'up' })
+  let release
+  const w = await savedPage({
+    [PAGE]: { body: 'newer', wait: never },
+    'documents/a/two.html': { body: 'newer two', wait: new Promise((r) => { release = r }) },
+  })
   await w.put(SW.CACHES.pages, SCOPE + 'documents/a/two.html', 'saved two', '"old"')
   w.navigate(SCOPE + PAGE)
   await w.tick(3000)
-  let two = answerOf(w.navigate(SCOPE + 'documents/a/two.html'))
-  await w.tick(0)
-  assert.equal(two.text, 'saved two')
-  await w.tick(10_000)
-  two = answerOf(w.navigate(SCOPE + 'documents/a/two.html'))
-  await w.tick(2999)
-  assert.equal(two.text, null, '10 s later the server gets its 3 s again')
-  await w.tick(1)
-  assert.equal(two.text, 'saved two')
-  await w.open(SCOPE + 'documents/a/up.html') // the server answers
-  two = answerOf(w.navigate(SCOPE + 'documents/a/two.html'))
+  const two = answerOf(w.navigate(SCOPE + 'documents/a/two.html'))
   await w.tick(2999)
   assert.equal(two.text, null)
+  release()
+  await w.tick(0)
+  assert.equal(two.text, 'newer two')
 })
 
 test('a page never saved waits for the server however long it takes', async () => {
