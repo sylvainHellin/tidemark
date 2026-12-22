@@ -528,6 +528,19 @@ test('reset: a page, an Open page and a Download still on their way do not bring
   assert.deepEqual(await w.keys(SW.CACHES.pages), [url('next')])
 })
 
+// The browser may keep the worker of the first version (caches v1) for a tab still open, beside this one.
+test('what another version of the worker saved is never opened, and goes when the app starts', async () => {
+  const w = worker({})
+  await w.put('tidemark-pages-v1', SCOPE + 'documents/a.html', 'old')
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/b.html', 'mine')
+  w.down = true
+  assert.equal((await w.request(SCOPE + 'documents/a.html', { mode: 'navigate' })).status, 503)
+  const { urls } = await w.ask({ type: 'tidemark:cached' })
+  assert.deepEqual([...urls], [SCOPE + 'documents/b.html'])
+  assert.equal(await w.text('tidemark-pages-v1', SCOPE + 'documents/a.html'), undefined)
+  assert.equal(await w.text(SW.CACHES.pages, SCOPE + 'documents/b.html'), 'mine')
+})
+
 test('reset: a late 404 to a page asked before it leaves the copy saved after it', async () => {
   let release
   const w = await savedPage({ [PAGE]: { body: 'gone', status: 404, wait: new Promise((r) => { release = r }) } })

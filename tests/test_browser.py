@@ -5479,6 +5479,13 @@ class AppOffline(InApp):
             page.wait_for_timeout(100)
         raise AssertionError(f"{url} never cached")
 
+    def until(self, js: str, arg=None, within: float = 5) -> None:
+        """Wait until the async function js is true in the app (wait_for_function takes a promise itself for true)."""
+        end = time.monotonic() + within
+        while not self.page.evaluate(js, arg):
+            self.assertLess(time.monotonic(), end, js)
+            self.page.wait_for_timeout(100)
+
     def edit_while_closed(self, name: str, old: str, new: str) -> None:
         """Close the app, edit the page's file, and open the app again on the page."""
         self.page.close()
@@ -5683,6 +5690,24 @@ class AppOffline(InApp):
         expect(badge).to_have_count(0, timeout=10000)  # with nothing done in the app
         self.assertFalse(go.is_set())
 
+    def test_the_browser_back_online_does_not_hide_that_the_server_still_does_not_answer(self):
+        self.save_plain()
+        self.page.goto(self.base + "/#/")
+        self.page.wait_for_timeout(500)
+        go = self.stall()
+        self.page.evaluate("() => { fetch('/documents/plain.html') }")
+        badge = self.page.get_by_text("Offline: saved copies")
+        badge.wait_for(timeout=8000)
+        self.page.evaluate("""() => {
+            window.shown = true
+            new MutationObserver(() => { window.shown &&= document.body.innerText.includes('Offline: saved copies') })
+              .observe(document.body, { subtree: true, childList: true, characterData: true })
+            window.dispatchEvent(new Event('online')) }""")
+        self.page.wait_for_timeout(6000)
+        self.assertTrue(self.page.evaluate("() => window.shown"), "the offline badge went while the server did not answer")
+        go.set()
+        expect(badge).to_have_count(0, timeout=9000)
+
     def test_with_the_network_cut_the_saved_page_opens(self):
         self.save_plain()
         self.ctx.set_offline(True)
@@ -5744,7 +5769,7 @@ class AppOffline(InApp):
         asked = []
         self.page.on("dialog", lambda d: (asked.append(d.message), d.accept()))
         open_reset().click(timeout=3000)
-        self.page.wait_for_function("async () => !(await caches.keys()).length", timeout=8000)
+        self.until("async () => !(await caches.keys()).length", within=8)
         self.assertEqual(len(asked), 1)
         self.assertIn("does not answer", asked[0])  # the reader knows that nothing opens until it does
         go.set()
@@ -5761,6 +5786,84 @@ class AppOffline(InApp):
             return self.page.get_by_role("menuitem", name="Reset offline data")
 
         self.reset_while_the_server_is_stalled(item)
+
+    @contextmanager
+    def first_worker(self):
+        """The server gives the worker of the first version (caches v1), which does not know Reset offline data."""
+        old = (Path(__file__).parent / "fixtures" / "sw-v1.js").read_bytes()
+        get = app.Handler.do_GET
+
+        def older(handler):
+            if handler.path != "/sw.js":
+                return get(handler)
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/javascript")
+            handler.send_header("Content-Length", str(len(old)))
+            handler.end_headers()
+            handler.wfile.write(old)
+
+        with mock.patch.object(app.Handler, "do_GET", older):
+            yield
+
+    def reset_beside_a_held_page(self) -> threading.Event:
+        """The first version's worker controls the app and another tab, whose page the server has yet to answer; the app
+        resets, which that worker does not acknowledge. Returns the event that lets the answer come."""
+        with self.first_worker():
+            self.save_plain()
+            go = self.stall("/documents/page.html")
+            self.other = self.ctx.new_page()
+            self.other.goto(self.base + "/#/")
+            self.other.evaluate("() => { document.body.append(Object.assign(document.createElement('iframe'), { src: '/documents/page.html' })) }")
+            self.page.goto(self.base + "/#/")
+            self.page.on("dialog", lambda d: d.accept())
+            self.page.get_by_role("button", name="Reset offline data").click()
+            self.page.get_by_text("Close every other Tidemark tab and the app, then open it again").wait_for(timeout=10000)
+        return go
+
+    def reopen_and_expect_no_saved_page(self) -> None:
+        self.page.close()
+        self.other.close()
+        self.page = self.ctx.new_page()
+        self.page.goto(self.base + "/#/")
+        self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
+        self.until("async (u) => !(await caches.match(u))", self.base + "/documents/page.html")
+        self.until("async () => (await caches.keys()).every((n) => !n.endsWith('-v1'))")
+
+    def test_what_the_first_versions_worker_saves_after_a_reset_is_gone_once_the_app_is_opened_again(self):
+        go = self.reset_beside_a_held_page()
+        go.set()
+        self.wait_cached(self.page, self.base + "/documents/page.html")  # that worker saved the late answer
+        self.reopen_and_expect_no_saved_page()
+
+    def test_what_the_first_versions_worker_saves_after_a_reset_is_gone_with_the_app_opened_beside_its_tab(self):
+        go = self.reset_beside_a_held_page()
+        new = self.ctx.new_page()
+        new.goto(self.base + "/#/")
+        new.wait_for_timeout(1000)
+        go.set()  # the browser lets the old worker finish before the new one takes over
+        new.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
+        new.wait_for_timeout(1000)
+        new.close()
+        self.reopen_and_expect_no_saved_page()
+
+    def test_the_new_worker_that_takes_over_from_the_first_version_saves_the_app_and_the_pages_again_at_once(self):
+        self.ctx.add_init_script("""const mm = window.matchMedia.bind(window)
+            window.matchMedia = (q) => q === '(display-mode: standalone)' ? { matches: true } : mm(q)""")
+        page_url = f"{self.base}/documents/page.html"
+        with self.first_worker():
+            self.save_plain()
+            self.wait_cached(self.page, page_url)
+        self.page.reload()  # finds the new worker
+        self.until("""async (u) => { const n = (await caches.keys()).filter((n) => n.startsWith('tidemark-pages-'))
+            return n.length === 1 && n[0] !== 'tidemark-pages-v1' && !!(await caches.match(u)) }""", page_url, 15)
+        self.page.wait_for_timeout(500)
+        self.ctx.set_offline(True)
+        self.page.close()
+        self.page = self.ctx.new_page()
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main").get_by_role("link", name="Plain").wait_for(timeout=10000)
+        self.page.goto(self.base + "/#/r/documents%2Fplain.html")
+        self.page.frame_locator("iframe").locator("main p", has_text="Plain text.").wait_for(timeout=10000)
 
     def test_reset_that_the_worker_does_not_acknowledge_is_not_reported_as_done(self):
         worker = (UI_DIST / "sw.js").read_text()
