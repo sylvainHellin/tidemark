@@ -5638,6 +5638,16 @@ class AppOffline(InApp):
             self.page.wait_for_timeout(8000)
         self.assertEqual(len(asked), 1)
 
+    def test_a_request_never_answered_does_not_leave_an_idle_app_offline(self):
+        self.save_plain()
+        self.page.goto(self.base + "/#/")
+        go = self.stall("/documents/plain.html")  # this page only: the server answers everything else
+        self.page.evaluate("() => { fetch('/documents/plain.html') }")
+        badge = self.page.get_by_text("Offline: saved copies")
+        badge.wait_for(timeout=8000)
+        expect(badge).to_have_count(0, timeout=10000)  # with nothing done in the app
+        self.assertFalse(go.is_set())
+
     def test_with_the_network_cut_the_saved_page_opens(self):
         self.save_plain()
         self.ctx.set_offline(True)
