@@ -179,6 +179,15 @@ export function onNewerLists(f: () => void): () => void {
   }
 }
 
+let saveAgain = () => {}
+/** f runs when a new version of the worker takes over: it has none of the Open pages the one before had saved. */
+export function onNewWorker(f: () => void): () => void {
+  saveAgain = f
+  return () => {
+    saveAgain = () => {}
+  }
+}
+
 function onMessage(e: MessageEvent) {
   const d = (e.data || {}) as Msg
   if (d.type === 'tidemark:net') {
@@ -209,13 +218,11 @@ export function startOffline(): void {
   if (!supported()) return
   const first = !navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('message', onMessage)
-  if (first) {
-    navigator.serviceWorker.addEventListener(
-      'controllerchange',
-      () => ask({ type: 'tidemark:warm', urls: loadedUrls() }, 60_000).then(refreshSaved, () => {}),
-      { once: true },
-    )
-  }
+  // the first worker, or a new version of it, whose caches start empty
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    ask({ type: 'tidemark:warm', urls: loadedUrls() }, 60_000).then(refreshSaved, () => {})
+    if (!first) saveAgain()
+  })
   if (!first) refreshSaved() // before register(), which fails offline (it fetches sw.js to look for a new one)
   navigator.serviceWorker
     .register(rootUrl('sw.js'), { scope: APP_ROOT.href })

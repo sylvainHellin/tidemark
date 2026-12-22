@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { useDraft } from '@/lib/draft'
-import { autoSave, onNewerLists } from '@/lib/offline'
+import { autoSave, onNewerLists, onNewWorker } from '@/lib/offline'
 import { useIsDesktop } from '@/lib/hooks'
 import { navigate, parse, useHash } from '@/lib/router'
 import { useStore } from '@/lib/store'
@@ -48,8 +48,10 @@ export default function App() {
     window.addEventListener('focus', again)
     window.addEventListener('online', online)
     const stop = onNewerLists(online)
+    const stopSaving = onNewWorker(() => save('load'))
     return () => {
       stop()
+      stopSaving()
       document.removeEventListener('visibilitychange', again)
       window.removeEventListener('focus', again)
       window.removeEventListener('online', online)

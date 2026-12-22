@@ -54,7 +54,7 @@
    former name agent-pages. */
 var TidemarkSW = (function () {
   'use strict'
-  var VERSION = 'v1'
+  var VERSION = 'v2' // v1's worker does not know tidemark:reset and may save after one
   var CACHES = {
     assets: 'tidemark-assets-' + VERSION,
     pages: 'tidemark-pages-' + VERSION,
@@ -846,14 +846,20 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       })
     }
 
+    /* The caches of every other version deleted: when this worker takes over, and each time the app starts, since the
+       browser may keep an older worker for a tab still open on it, which goes on saving there. */
+    function sweep() {
+      var mine = Object.keys(SW.CACHES).map(function (k) { return SW.CACHES[k] })
+      return caches.keys().then(function (names) {
+        return Promise.all(names.filter(function (n) { return (n.indexOf('tidemark-') === 0 || n.indexOf('agent-pages-') === 0) && mine.indexOf(n) < 0 }).map(function (n) { return caches.delete(n) }))
+      })
+    }
+
     self.addEventListener('install', function () {
       self.skipWaiting()
     })
     self.addEventListener('activate', function (e) {
-      var mine = Object.keys(SW.CACHES).map(function (k) { return SW.CACHES[k] })
-      e.waitUntil(caches.keys().then(function (names) {
-        return Promise.all(names.filter(function (n) { return (n.indexOf('tidemark-') === 0 || n.indexOf('agent-pages-') === 0) && mine.indexOf(n) < 0 }).map(function (n) { return caches.delete(n) }))
-      }).then(function () { return self.clients.claim() }))
+      e.waitUntil(sweep().then(function () { return self.clients.claim() }))
     })
     self.addEventListener('fetch', function (e) {
       var s = strategyOf(e.request)
@@ -876,7 +882,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       else if (d.type === 'tidemark:probe') job = probe()
       else if (d.type === 'tidemark:claim') job = self.clients.claim()
       else if (d.type === 'tidemark:warm') job = warm(d.urls).then(function () { return { ok: true } })
-      else if (d.type === 'tidemark:cached') job = cachedPages(life).then(function (urls) { return { urls: urls, online: online } })
+      else if (d.type === 'tidemark:cached') job = sweep().then(function () { return cachedPages(life) }).then(function (urls) { return { urls: urls, online: online } })
       else return
       e.waitUntil(job.then(reply, function (err) { reply({ error: String((err && err.message) || err) }) }))
     })

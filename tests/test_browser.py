@@ -5787,14 +5787,15 @@ class AppOffline(InApp):
 
         self.reset_while_the_server_is_stalled(item)
 
-    @contextmanager
-    def first_worker(self):
-        """The server gives the worker of the first version (caches v1), which does not know Reset offline data."""
+    def first_worker(self) -> threading.Event:
+        """The server gives the worker of the first version (caches v1), which does not know Reset offline data, until
+        the event returned is set."""
         old = (Path(__file__).parent / "fixtures" / "sw-v1.js").read_bytes()
+        upgraded = threading.Event()
         get = app.Handler.do_GET
 
         def older(handler):
-            if handler.path != "/sw.js":
+            if handler.path != "/sw.js" or upgraded.is_set():
                 return get(handler)
             handler.send_response(200)
             handler.send_header("Content-Type", "text/javascript")
@@ -5802,38 +5803,41 @@ class AppOffline(InApp):
             handler.end_headers()
             handler.wfile.write(old)
 
-        with mock.patch.object(app.Handler, "do_GET", older):
-            yield
+        patch = mock.patch.object(app.Handler, "do_GET", older)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return upgraded
 
     def reset_beside_a_held_page(self) -> threading.Event:
         """The first version's worker controls the app and another tab, whose page the server has yet to answer; the app
         resets, which that worker does not acknowledge. Returns the event that lets the answer come."""
-        with self.first_worker():
-            self.save_plain()
-            go = self.stall("/documents/page.html")
-            self.other = self.ctx.new_page()
-            self.other.goto(self.base + "/#/")
-            self.other.evaluate("() => { document.body.append(Object.assign(document.createElement('iframe'), { src: '/documents/page.html' })) }")
-            self.page.goto(self.base + "/#/")
-            self.page.on("dialog", lambda d: d.accept())
-            self.page.get_by_role("button", name="Reset offline data").click()
-            self.page.get_by_text("Close every other Tidemark tab and the app, then open it again").wait_for(timeout=10000)
+        upgraded = self.first_worker()
+        self.save_plain()
+        go = self.stall("/documents/page.html")
+        self.other = self.ctx.new_page()
+        self.other.goto(self.base + "/#/")
+        self.other.evaluate("() => { document.body.append(Object.assign(document.createElement('iframe'), { src: '/documents/page.html' })) }")
+        self.page.goto(self.base + "/#/")
+        self.page.on("dialog", lambda d: d.accept())
+        self.page.get_by_role("button", name="Reset offline data").click()
+        self.page.get_by_text("Close every other Tidemark tab and the app, then open it again").wait_for(timeout=10000)
+        upgraded.set()
         return go
 
-    def reopen_and_expect_no_saved_page(self) -> None:
+    def reopen_and_expect_nothing_of_the_first_version(self) -> None:
         self.page.close()
         self.other.close()
         self.page = self.ctx.new_page()
         self.page.goto(self.base + "/#/")
         self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
-        self.until("async (u) => !(await caches.match(u))", self.base + "/documents/page.html")
         self.until("async () => (await caches.keys()).every((n) => !n.endsWith('-v1'))")
 
     def test_what_the_first_versions_worker_saves_after_a_reset_is_gone_once_the_app_is_opened_again(self):
         go = self.reset_beside_a_held_page()
         go.set()
         self.wait_cached(self.page, self.base + "/documents/page.html")  # that worker saved the late answer
-        self.reopen_and_expect_no_saved_page()
+        self.reopen_and_expect_nothing_of_the_first_version()
+        self.assertFalse(self.page.evaluate("async (u) => !!(await caches.match(u))", self.base + "/documents/page.html"))
 
     def test_what_the_first_versions_worker_saves_after_a_reset_is_gone_with_the_app_opened_beside_its_tab(self):
         go = self.reset_beside_a_held_page()
@@ -5844,15 +5848,16 @@ class AppOffline(InApp):
         new.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
         new.wait_for_timeout(1000)
         new.close()
-        self.reopen_and_expect_no_saved_page()
+        self.reopen_and_expect_nothing_of_the_first_version()  # the new worker may save anew what a tab still shows
 
     def test_the_new_worker_that_takes_over_from_the_first_version_saves_the_app_and_the_pages_again_at_once(self):
         self.ctx.add_init_script("""const mm = window.matchMedia.bind(window)
             window.matchMedia = (q) => q === '(display-mode: standalone)' ? { matches: true } : mm(q)""")
         page_url = f"{self.base}/documents/page.html"
-        with self.first_worker():
-            self.save_plain()
-            self.wait_cached(self.page, page_url)
+        upgraded = self.first_worker()
+        self.save_plain()
+        self.wait_cached(self.page, page_url)
+        upgraded.set()
         self.page.reload()  # finds the new worker
         self.until("""async (u) => { const n = (await caches.keys()).filter((n) => n.startsWith('tidemark-pages-'))
             return n.length === 1 && n[0] !== 'tidemark-pages-v1' && !!(await caches.match(u)) }""", page_url, 15)
