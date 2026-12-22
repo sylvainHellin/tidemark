@@ -639,29 +639,71 @@ test('a list whose late answer is a gateway error or breaks off is loaded again 
   }
 })
 
-test('a change leaves the saved lists, whether the server took it, refused it or never got it', async () => {
-  const w = await savedList({ 'api/items/a': '{}', 'api/items': '{}', 'api/items/b': { body: '{}', status: 409 } })
-  assert.equal((await w.write('api/items/a')).status, 200)
-  assert.equal((await w.write('api/items')).status, 200)
-  assert.equal((await w.write('api/items/b')).status, 409)
-  assert.equal(await w.text(SW.CACHES.api, ITEMS), 'open')
-  w.down = true
-  await assert.rejects(w.write('api/items/a'))
-  await w.tick(2000)
-  assert.equal(await w.text(SW.CACHES.api, ITEMS), 'open')
+// The pages this device changes, as the server answers, are written into the saved list, and laid over a list asked for
+// before the change; a list asked for after it is the server's, whatever it says.
+const rows = (o, more = {}) => JSON.stringify({ items: Object.entries({ a: 'open', b: 'open', ...o }).map(([id, status]) => ({ id, url: `/${id}.html`, status, ...more })) })
+const row = (id, status) => JSON.stringify({ id, url: `/${id}.html`, status })
+const statuses = (text) => Object.fromEntries(JSON.parse(text).items.map((i) => [i.id, i.status]))
+const savedRows = async (files) => {
+  const w = worker(files)
+  await w.put(SW.CACHES.api, ITEMS, rows(), null)
+  return w
+}
+const saved = async (w) => statuses(await w.text(SW.CACHES.api, ITEMS))
+
+test('a change the server took is in the saved list once the app has its answer: one page, several, an export', async () => {
+  for (const [path, method, body, want] of [
+    ['api/items/a', 'PATCH', row('a', 'done'), { a: 'done', b: 'open' }],
+    ['api/items', 'PATCH', rows({ a: 'done', b: 'done' }), { a: 'done', b: 'done' }],
+    ['api/items/b/sent', 'POST', row('b', 'sent'), { a: 'open', b: 'sent' }],
+  ]) {
+    const w = await savedRows({ [path]: body })
+    assert.equal((await w.write(path, method)).body, body)
+    assert.deepEqual(await saved(w), want, path)
+  }
 })
 
-test('a change made while a saved list is on screen: the newer list still on its way is saved and announced', async () => {
+test('a change the server refused, or never got, leaves the saved list; without a saved list none is made', async () => {
+  const w = await savedRows({ 'api/items/a': { body: '{"error":"shared"}', status: 409 } })
+  assert.equal((await w.write('api/items/a')).status, 409)
+  w.down = true
+  await assert.rejects(w.write('api/items/a'))
+  assert.deepEqual(await saved(w), { a: 'open', b: 'open' })
+  const none = worker({ 'api/items/a': row('a', 'done') })
+  assert.equal((await none.write('api/items/a')).status, 200)
+  assert.deepEqual(await none.keys(SW.CACHES.api), [])
+})
+
+test('a list asked for before a change and answered after it has the change, on screen and saved; one asked for after it is as the server says', async () => {
   let release
-  const w = await savedList({ 'api/items': { body: 'done', wait: new Promise((r) => { release = r }) }, 'api/items/a': '{}' })
+  const w = await savedRows({ 'api/items': { body: rows({ b: 'archived' }), wait: new Promise((r) => { release = r }) }, 'api/items/a': row('a', 'done') })
   const got = askList(w)
-  await w.tick(3000)
-  assert.equal(got.text, 'open')
+  await w.tick(0)
   await w.write('api/items/a')
   release()
   await w.tick(0)
+  assert.deepEqual(statuses(got.text), { a: 'done', b: 'archived' })
+  assert.deepEqual(await saved(w), { a: 'done', b: 'archived' })
+  w.files['api/items'] = rows({ a: 'open' }) // reopened on another device
+  const next = askList(w)
+  await w.tick(0)
+  assert.deepEqual(statuses(next.text), { a: 'open', b: 'open' })
+  assert.deepEqual(await saved(w), { a: 'open', b: 'open' })
+})
+
+test('the saved list shown after 3 s has a change made meanwhile, and the newer list still on its way is saved and announced', async () => {
+  let release
+  const w = await savedRows({ 'api/items': { body: rows({ b: 'archived' }), wait: new Promise((r) => { release = r }) }, 'api/items/a': row('a', 'done') })
+  const got = askList(w)
+  await w.tick(0)
+  await w.write('api/items/a')
+  await w.tick(3000)
+  assert.deepEqual(statuses(got.text), { a: 'done', b: 'open' })
+  assert.equal(listsPosted(w), 0)
+  release()
+  await w.tick(0)
   assert.equal(listsPosted(w), 1)
-  assert.equal(await w.text(SW.CACHES.api, ITEMS), 'done')
+  assert.deepEqual(await saved(w), { a: 'done', b: 'archived' })
 })
 
 test('one list that keeps failing beside one that answers is not asked in a loop', async () => {
