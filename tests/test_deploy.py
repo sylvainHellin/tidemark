@@ -11,6 +11,7 @@ On macOS, which has no flock and BSD versions of realpath and cp, small programs
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import http.server
 import json
@@ -550,6 +551,30 @@ class Deploy(unittest.TestCase):
         ran = self.deploy()
         self.assert_waits_for_the_operator(ran, "running the migrate steps")
         self.assertEqual((ran.returncode, self.happened()[-1]), (143, "stop"))
+
+    def test_a_signal_once_the_new_version_answers_changes_nothing(self):
+        """The reader of its output stops reading, so the deploy waits in its last line, where the signal comes."""
+        self.release("v2")
+        read, write = os.pipe()
+        with open(read, "rb") as out:
+            deploy = subprocess.Popen([self.checkout / "scripts" / "deploy.sh"], env=self.env, stdout=write,
+                                      stderr=subprocess.PIPE, text=True)
+            self.assertIn(b"building", out.readline())
+            os.set_blocking(write, False)
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    os.write(write, b"\n")
+            os.set_blocking(write, True)
+            os.close(write)
+            end = time.time() + 30
+            while not list(self.state.glob("backups/*/outcome")) and time.time() < end:
+                time.sleep(0.05)
+            deploy.send_signal(signal.SIGTERM)
+            said = out.read().decode()
+            err = deploy.communicate(timeout=30)[1]
+        self.assertEqual((deploy.returncode, err), (0, ""))
+        self.assertIn("answers on port", said)
+        self.assertEqual((self.version(), self.happened()), ("v2", ["stop", "start v2 v2"]))
 
     def test_a_second_deploy_at_the_same_time_does_nothing(self):
         self.release("v2")
