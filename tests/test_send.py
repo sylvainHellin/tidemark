@@ -747,7 +747,9 @@ class SendToAgent(unittest.TestCase):
 
     def test_a_new_amp_thread_that_names_no_thread_in_time_is_stopped(self):
         (self.state / "amp-silent").write_text("")
-        with mock.patch.multiple(agents, COMMAND_S=0.5):
+        # 2 s, not less: the fake amp must install its SIGTERM handler before the deadline, and its first
+        # start on a loaded Mac takes up to about 0.9 s.
+        with mock.patch.multiple(agents, COMMAND_S=2):
             self.send(new=True)
             rec = until(lambda: (r := self.record())["state"] == "failed" and r, what="the failure")
         self.assertIn("named no thread", rec["error"])
