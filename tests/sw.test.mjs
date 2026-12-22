@@ -256,12 +256,13 @@ function worker(files) {
       await settle(waits)
       return r
     },
-    // a navigation: the response the worker gives, and what it goes on doing in the background (waits)
-    navigate: (url, cache = 'default') => {
+    // a navigation (or a request of another mode): the response the worker gives, and what it goes on doing in the
+    // background (waits)
+    navigate: (url, cache = 'default', mode = 'navigate') => {
       const waits = []
       let response
       listeners.fetch({
-        request: { url, method: 'GET', mode: 'navigate', cache, headers: { has: () => false } },
+        request: { url, method: 'GET', mode, cache, headers: { has: () => false } },
         respondWith: (p) => { response = p },
         waitUntil: (p) => waits.push(p),
       })
@@ -436,6 +437,65 @@ test('after a fresh install, with the network down, the lists the app loads come
     assert.equal(await r.text(), w.files[p], p)
   }
   assert.deepEqual(w.fetched.map((f) => f[0]).filter((p) => /api\/(pages|lessons)$/.test(p)), [], 'no request for the lists that are gone')
+})
+
+// The app holds a saved list while the server is slow or away; it loads its lists again on {type: 'tidemark:lists'}.
+const ITEMS = SCOPE + 'api/items'
+const listsPosted = (w) => w.posted.filter((m) => m.type === 'tidemark:lists').length
+const savedList = async (files) => {
+  const w = worker(files)
+  await w.put(SW.CACHES.api, ITEMS, 'open', '"old"')
+  return w
+}
+const askList = (w, path = 'api/items') => answerOf(w.navigate(SCOPE + path, 'no-store', 'cors'))
+
+test('a list answered from the saved copy after 3 s: the app hears of the newer one once it is saved', async () => {
+  let release
+  const w = await savedList({ 'api/items': { body: 'done', wait: new Promise((r) => { release = r }) } })
+  const got = askList(w)
+  await w.tick(3000)
+  assert.equal(got.text, 'open')
+  assert.equal(listsPosted(w), 0)
+  release()
+  await w.tick(0)
+  assert.equal(listsPosted(w), 1)
+  assert.equal(await w.text(SW.CACHES.api, ITEMS), 'done')
+})
+
+test('a list the server answers in time, or says late is current, is not loaded again (a slow server is not asked in a loop)', async () => {
+  const quick = await savedList({ 'api/items': 'done' })
+  const got = askList(quick)
+  await quick.tick(0)
+  assert.equal(got.text, 'done')
+  assert.equal(listsPosted(quick), 0)
+  let release
+  const slow = await savedList({ 'api/items': { body: '', etag: '"old"', wait: new Promise((r) => { release = r }) } })
+  askList(slow)
+  await slow.tick(3000)
+  release()
+  await slow.tick(0)
+  assert.equal(listsPosted(slow), 0)
+})
+
+test('lists shown while the server was away are loaded again once it answers a later request, and only once', async () => {
+  const w = await savedList({ 'api/items': 'done', [PAGE]: 'page' })
+  w.down = true
+  const got = askList(w)
+  await w.tick(0)
+  assert.equal(got.text, 'open')
+  w.down = false
+  await w.open(SCOPE + PAGE)
+  assert.equal(listsPosted(w), 1)
+  await w.open(SCOPE + PAGE)
+  assert.equal(listsPosted(w), 1)
+})
+
+test('one list that keeps failing beside one that answers is not asked in a loop', async () => {
+  const w = await savedList({ 'api/items': { body: '', down: true }, 'api/projects': 'projects' })
+  askList(w)
+  askList(w, 'api/projects')
+  await w.tick(0)
+  assert.equal(listsPosted(w), 0)
 })
 
 // Every Open page downloaded (tidemark:auto): the app sends the URLs of the pages whose status is open, newest first.

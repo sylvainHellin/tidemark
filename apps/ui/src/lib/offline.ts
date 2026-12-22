@@ -144,11 +144,22 @@ function loadedUrls(): string[] {
   return [...out]
 }
 
+let reloadLists = () => {}
+/** f runs when the lists on screen are ones the worker saved earlier and the server has answered since. */
+export function onNewerLists(f: () => void): () => void {
+  reloadLists = f
+  return () => {
+    reloadLists = () => {}
+  }
+}
+
 function onMessage(e: MessageEvent) {
   const d = (e.data || {}) as Msg
   if (d.type === 'tidemark:net') {
     workerOffline = d.online === false
     emit()
+  } else if (d.type === 'tidemark:lists') {
+    reloadLists()
   } else if (d.type === 'tidemark:progress') {
     const total = Number(d.total) || 0
     saving = d.running && total ? { done: Number(d.done) || 0, total } : null

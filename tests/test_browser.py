@@ -5489,19 +5489,22 @@ class AppOffline(InApp):
         self.page.goto(self.base + "/#/r/documents%2F" + name)
         self.frame = self.page.frame_locator("iframe")
 
-    def stall(self) -> None:
-        """From now on the server takes every request and answers none, until the test ends."""
+    def stall(self, path: str = "/") -> threading.Event:
+        """From now on the server takes every GET request (those for paths that start with path) and answers none, until
+        the event returned is set or the test ends."""
         go = threading.Event()
         get = app.Handler.do_GET
 
         def held(handler):
-            go.wait(30)
+            if handler.path.startswith(path):
+                go.wait(30)
             get(handler)
 
         patch = mock.patch.object(app.Handler, "do_GET", held)
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(go.set)
+        return go
 
     def save_plain(self) -> None:
         self.saved("plain.html", lambda: self.frame.locator("main p", has_text="Plain text.").wait_for())
@@ -5533,6 +5536,20 @@ class AppOffline(InApp):
         self.page.goto(self.base + "/#/r/documents%2Fplain.html", wait_until="commit")
         self.page.frame_locator("iframe").locator("main p", has_text="Plain text.").wait_for(timeout=20000)
         self.assertLess(time.monotonic() - start, 10.5, "more than the shell, its theme and the page waited, 3 s each")
+
+    def test_a_status_just_set_comes_back_once_the_slow_server_has_answered(self):
+        self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
+        self.wait_cached(self.page, self.base + "/api/items")
+        status = self.frame.locator(".bn-app-status")
+        with self.page.expect_response(lambda r: r.request.method == "PATCH" and "/api/items/" in r.url):
+            status.click()
+            self.frame.get_by_role("menuitem", name="Done").click()
+        expect(status).to_have_attribute("aria-label", "Status: Done")
+        go = self.stall("/api/items")
+        self.page.evaluate("window.dispatchEvent(new Event('online'))")  # the app loads its lists again
+        expect(status).to_have_attribute("aria-label", "Status: Open", timeout=5000)  # after 3 s the list saved before
+        go.set()
+        expect(status).to_have_attribute("aria-label", "Status: Done", timeout=5000)
 
     def test_with_the_network_cut_the_saved_page_opens(self):
         self.save_plain()

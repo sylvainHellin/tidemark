@@ -39,7 +39,9 @@
      {type: 'tidemark:warm', urls}               what the app loaded before this worker controlled it
      {type: 'tidemark:cached'}                   the pages that are saved, {urls: [...]}
    Network state changes are posted as {type: 'tidemark:net', online}, a page put in the cache as
-   {type: 'tidemark:saved', url}, the progress of auto as {type: 'tidemark:progress', done, total, running}.
+   {type: 'tidemark:saved', url}, the progress of auto as {type: 'tidemark:progress', done, total, running}, and
+   {type: 'tidemark:lists'} when the app shows a saved list (api/items, api/projects) and should load both again: a newer
+   one came after the 3 s, or the server answers again after it was away.
    Bump VERSION when the cache layout changes: activate deletes every tidemark cache of another version, and the caches of the
    former name agent-pages. */
 var TidemarkSW = (function () {
@@ -196,6 +198,11 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     var SW = TidemarkSW
     var scope = self.registration.scope
     var online = true
+    /* The lists shown from the saved copy with no answer from the server since (key -> its turn). A request that began
+       after that and is answered has the app load them again; one that began before says nothing new, so a slow server
+       or a list that keeps failing is not asked in a loop. */
+    var owed = new Map()
+    var turn = 0
 
     function cacheable(res) {
       return !!res && res.status === 200 && res.type === 'basic' && !res.redirected
@@ -214,9 +221,20 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       online = ok
       post({ type: 'tidemark:net', online: ok })
     }
+    function isList(s) {
+      return s.cache === SW.CACHES.api && !/\.css$/.test(s.key)
+    }
     function fetchNet(input, init) {
+      var began = ++turn
       return fetch(input, init).then(
-        function (res) { net(true); return res },
+        function (res) {
+          net(true)
+          if (Array.from(owed.values()).some(function (t) { return t < began })) {
+            owed.clear()
+            post({ type: 'tidemark:lists' })
+          }
+          return res
+        },
         function (e) { net(false); throw e },
       )
     }
@@ -332,17 +350,24 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       var req = e.request
       return lookup(s).then(function (hit) {
         if (!hit) return fetchNet(req).then(function (res) { e.waitUntil(save(s, res)); return res })
-        var asked = ask(s, hit, req.redirect)
+        var asked = ask(s, hit, req.redirect), shown = false // shown: the app has the saved list
         var answer = asked.then(function (res) {
+          if (shown) owed.delete(s.key)
           if (res.status === 304 || res.status >= 500) return hit
           if (!cacheable(res)) return res
           return res.clone().blob().then(function () { // a connection lost halfway rejects: the saved copy answers
-            e.waitUntil(save(s, res))
+            e.waitUntil(save(s, res).then(function (ok) { if (ok && shown) post({ type: 'tidemark:lists' }) }))
             return res
           })
         })
         e.waitUntil(answer.catch(function () {}))
-        return inTime(asked, answer, function () { return Promise.resolve(hit) })
+        return inTime(asked, answer, function () {
+          if (isList(s)) {
+            shown = true
+            owed.set(s.key, ++turn)
+          }
+          return Promise.resolve(hit)
+        })
       })
     }
 

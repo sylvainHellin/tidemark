@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { useDraft } from '@/lib/draft'
-import { autoSave } from '@/lib/offline'
+import { autoSave, onNewerLists } from '@/lib/offline'
 import { useIsDesktop } from '@/lib/hooks'
 import { navigate, parse, useHash } from '@/lib/router'
 import { useStore } from '@/lib/store'
@@ -22,7 +22,8 @@ export default function App() {
   const desk = useIsDesktop()
   const back = useRef('#/') // the list a page was opened from
 
-  // first load, and fresh lists whenever the app comes back to the front or back online; each list loaded from the
+  // first load, and fresh lists whenever the app comes back to the front or back online, or the server answers after the
+  // offline worker had to show the lists it saved (onNewerLists); each list loaded from the
   // server has the offline worker save its Open pages (lib/offline.ts autoSave: on load, then at most every 30 min)
   useEffect(() => {
     const { loadInbox, loadPages } = useStore.getState()
@@ -46,7 +47,9 @@ export default function App() {
     document.addEventListener('visibilitychange', again)
     window.addEventListener('focus', again)
     window.addEventListener('online', online)
+    const stop = onNewerLists(online)
     return () => {
+      stop()
       document.removeEventListener('visibilitychange', again)
       window.removeEventListener('focus', again)
       window.removeEventListener('online', online)
