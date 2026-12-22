@@ -14,6 +14,7 @@ import http.server
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -317,6 +318,18 @@ class Deploy(unittest.TestCase):
         ran = self.deploy()
         self.assert_as_before(ran)
         self.assertIn("the app build failed", ran.stderr)
+        self.assertEqual(self.happened(), [])
+
+    def test_what_a_killed_deploy_left_is_reported_before_anything_can_end_the_next(self):
+        self.release("v2", step=KILLS)
+        self.assertEqual(self.deploy().returncode, -signal.SIGKILL)
+        self.assertEqual((self.paused(), self.service.read_text()), (["documents", "lessons"], "inactive"))
+        (self.checkout / "steps.py").write_text("# changed by hand")
+        ran = self.deploy()
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("still paused from a deploy that was cut off: documents lessons\n", ran.stderr)
+        self.assertIn("tidemark-test.service is inactive\n", ran.stderr)
+        self.assertIn("has uncommitted changes", ran.stderr)
         self.assertEqual(self.happened(), [])
 
     def test_a_folder_syncthing_does_not_resume_fails_the_deploy(self):
