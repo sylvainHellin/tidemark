@@ -151,6 +151,7 @@ A page the agent rewrites on a schedule (a news radar, an inbox of findings) mar
 
 `report.js` puts two buttons on the item's title line, its `.item-title`, else its first heading, else its first element.
 Read folds the item to that line (Unread opens it again), and Archive hides it, with Undo in a toast; a Show archived button after the last item brings the archived ones back, dimmed, each with Unarchive.
+With Vim keys, Space m r and the palette's Mark as read (or Mark as unread) do the same as the Read button on the item the page cursor is in; on such a page the command that clears the change marks is called Mark changes as read and has no leader key.
 The state is stored under the item id (`anno:<key>:items`), synced between devices with the comments, and never reset when the page changes, unlike the section folds.
 Item headings stay out of the outline and fold only with Read.
 `tidemark items <path>` prints the ids of the page's archived items, one per line (`--state read` or `all`, `--json` for the whole state), from the server, or from its data folder when the server is down, so the next run moves them off the page.
@@ -230,7 +231,7 @@ Ways to comment:
 Cmd+Enter (or Ctrl+Enter) or Ctrl+S saves a comment and closes its box.
 Clicking a highlight, a badge or an entry in the panel reopens it for editing or deletion.
 
-An image pasted (Cmd+V or Ctrl+V) or dropped into the comment box, the general notes or the answer box of a free-text question card goes to the server, which saves it beside the page in `<page-stem>.assets/` (PNG, JPEG, GIF or WebP, up to 10 MB).
+An image pasted (Cmd+V or Ctrl+V) or dropped into the comment box, the general notes, the answer box of a free-text question card or the comment on a card's option goes to the server, which saves it beside the page in `<page-stem>.assets/` (PNG, JPEG, GIF or WebP, up to 10 MB).
 The box gets `![image](<absolute path on the server>)` at the cursor and a thumbnail strip under it, so the comment, note or answer keeps the image across reloads and devices, and the export (and Send to agent) gives an agent a path it can open, an answer's image under that answer.
 While the image uploads, the box is read-only and dimmed; the path then replaces what was selected at paste time (in Vim normal mode it goes after the character under the cursor), and one Ctrl+Z takes it out again.
 A failed upload leaves the text as it was and says why.

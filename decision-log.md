@@ -1,5 +1,12 @@
 # Decision log
 
+## 2026-12-23 - On a page with items, Mark as read by key or palette marks the item under the cursor
+Why: on the news radar the command Mark as read cleared the page's change marks and left the entry as it was, while the entry's own Read button worked.
+Rule: on a page with `data-item-id` elements, Space m r and the palette's Mark as read (Mark as unread on a read item) press the Read button of the item the page cursor is in, and the cursor goes to its title line; without Vim keys the item is the one holding the focus.
+Rule: on such a page the change view's command is called Mark changes as read, in the palette, the bar and the More menu, and has no leader key, so a press outside an item clears nothing; other pages keep Mark as read on Space m r.
+Source: Sylvain's report in the pi session of 2026-12-23.
+Status: accepted
+
 ## 2026-12-22 - Tidemark's data folder is one setting, and nothing in it is a page
 Why: the audit found round copies in `_data` listed as second pages and served as documents, which broke Send for the original page.
 Rule: the config key `data_dir` (default `<lessons_dir>/_data`) names the folder for items, comments, rounds and sends; every reader and writer uses it.

@@ -597,7 +597,8 @@ mark.bn-hit.current { background: var(--hit-current); color: var(--hit-current-i
                      gap: .4rem .25rem; }
 .question li.q-opt > label { grid-row: 1; grid-column: 1; }
 .question li.q-opt > button { grid-row: 1; }
-.question li.q-opt > textarea, .question li.q-opt > .q-foot { grid-column: 1; }
+.question li.q-opt > textarea, .question li.q-opt > .q-foot, .question li.q-opt > .anno-shots { grid-column: 1; }
+.question li.q-opt > .anno-shots { margin: 0 0 0 2.25rem; }
 .question .q-opt-btn { flex: none; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0;
                        border: 1px solid transparent; border-radius: var(--r-s); background: transparent; color: var(--muted);
                        cursor: pointer; }
@@ -786,8 +787,8 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 .anno-foot .hint.warn { color: var(--accent); }
 /* A comment box, the general notes or a free-text answer while a pasted image uploads: read-only and dimmed. */
 .anno-pop textarea[aria-busy="true"], .bn-dialog-notes textarea[aria-busy="true"],
-.question textarea.q-input[aria-busy="true"] { opacity: .6; cursor: progress; }
-/* Thumbnails of the images pasted into a comment box, the general notes or a free-text answer, under the box. */
+.question textarea:is(.q-input, .q-opt-note)[aria-busy="true"] { opacity: .6; cursor: progress; }
+/* Thumbnails of the images pasted into one of these boxes, under the box. */
 .anno-shots { display: flex; flex-wrap: wrap; gap: .4rem; margin: .45rem 0 0; }
 .anno-shots img { display: block; max-width: 8rem; max-height: 5.5rem; border: 1px solid var(--line);
                   border-radius: var(--r-s); background: var(--bg); }

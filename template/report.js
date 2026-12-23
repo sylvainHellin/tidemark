@@ -948,6 +948,9 @@
     { id: 'theme', name: 'Dark mode', menu: 'bn-theme', icon: 'moon' },
     { id: 'vim', name: 'Vim keys', menu: 'bn-vim', icon: 'keys' }
   ];
+  /* A page with items (data-item-id): Mark as read there is the item's, so the change view's command says what it clears. */
+  function hasItems() { return !!document.querySelector('main [data-item-id]'); }
+  function readName() { return hasItems() ? 'Mark changes as read' : 'Mark as read'; }
   function barDefault() {
     var sw = (window.screen && screen.width) || innerWidth, sh = (window.screen && screen.height) || innerHeight;
     var coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
@@ -961,6 +964,7 @@
     /* this build's copy of the list, which it fills with its own controls (bn.liveUpdate builds the bar again) */
     var items = BAR_ITEMS.map(function (s) { var it = {}; for (var k in s) it[k] = s[k]; return it; });
     items.forEach(function (it) {
+      if (it.id === 'changes.read') { it.name = readName(); $(it.bar).setAttribute('aria-label', it.name); }
       byId[it.id] = it;
       var own = $(it.bar || it.menu), act = $(it.act || it.bar || it.menu), twin;
       it.own = own; it.act = act;
@@ -1633,7 +1637,7 @@
     /* Mark as read runs wherever its button sits (the bar or the More menu), unless a dialog or a figure covers the page;
        the compare view has nothing to mark read */
     function uncovered() { var lb = $('bn-lightbox'); return !modal && !(lb && !lb.hidden); }
-    command({ id: 'changes.read', leader: 'mr', name: 'Mark as read', when: function () { return !cmp && changed() && uncovered(); },
+    command({ id: 'changes.read', leader: hasItems() ? null : 'mr', name: readName(), when: function () { return !cmp && changed() && uncovered(); },
               help: 'Mark this version as read: the change marks go away', run: function () { api.markRead(); } });
     listen(document, 'keydown', function (e) {
       if (!stops.length || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || editable(e.target)) return;
@@ -3619,8 +3623,9 @@
     document.body.appendChild(addBtn);
     var notesVim = vim.attach(notesTa, notesInd);
 
-    /* Pasted images: an image pasted or dropped into a comment box or the general notes goes to the server
-       (POST /api/assets), which saves it beside the page as <stem>.assets/<file> and answers its absolute path.
+    /* Pasted images: an image pasted or dropped into a comment box (an option's too), a free-text answer or the
+       general notes goes to the server (POST /api/assets), which saves it beside the page as <stem>.assets/<file>
+       and answers its absolute path.
        While an image uploads the box is read-only and marked aria-busy, so nothing the reader did not type is
        saved meanwhile; the answer puts ![image](<path>) in place of the selection made at paste time (after the
        character under the cursor in Vim normal mode, which keeps it) in one execCommand edit that one Ctrl+Z
@@ -3629,7 +3634,7 @@
        from disk has no server to keep the image, so it only says so. */
     var SHOT_RE = /!\[[^\]]*\]\((?:<([^<>]+)>|([^()\s]+))\)/g, SHOT_MAX = 10 * 1024 * 1024;
     function pasteImages(ta, vimMode) {
-      var strip = el('div', 'anno-shots'), shown = null, spots = [], waiting = [];
+      var strip = el('div', 'anno-shots'), shown = null, folded = false, spots = [], waiting = [];
       function show() {
         var paths = [], m;
         SHOT_RE.lastIndex = 0;
@@ -3648,7 +3653,7 @@
           img.src = seg.slice(-2).map(encodeURIComponent).join('/'); // <stem>.assets/<file>, beside the page
           strip.appendChild(img);
         });
-        strip.hidden = !paths.length;
+        strip.hidden = folded || !paths.length;
       }
       function lock() {
         ta.readOnly = !!spots.length;
@@ -3728,9 +3733,10 @@
       show();
       return {
         strip: strip, show: show,
+        fold: function (off) { folded = off; strip.hidden = folded || !strip.firstChild; }, // with a box that folds
         /* Code that rewrites the box (Restore, Clear all, setNotes) goes through here: pending uploads keep their
-           stored image but no longer touch the box, which unlocks. */
-        set: function (v) { spots = []; lock(); ta.value = v; },
+           stored image but no longer touch the box, which unlocks, and what waited for them is off. */
+        set: function (v) { spots = []; waiting = []; lock(); ta.value = v; },
         pending: function () { return spots.length; },
         whenDone: function (cb) { if (spots.length) waiting.push(cb); else cb(); }
       };
@@ -4193,6 +4199,28 @@
               help: 'In a card: open the comment on the option', when: onCard, run: cardRun('gc') });
     command({ id: 'question.leave', vim: true, local: true, name: 'Leave the card', keys: ['Esc'], order: 142,
               help: 'In a card: give the keys back to the page cursor', when: onCard, run: cardRun('Escape') });
+    /* Items (data-item-id): the Read button of the item the cursor is in, or without Vim keys the focus. The cursor
+       goes to the title line, since the text it was in may fold away. */
+    function itemUnder(read) {
+      var a = document.activeElement, n = !hasItems() ? null : vimKeys() ? normal() && under('[data-item-id]') : a && a.closest('main [data-item-id]');
+      return n && itemList.filter(function (it) {
+        var s = itemState[it.id] && itemState[it.id].s;
+        return it.el.contains(n) && s !== 'archived' && (s === 'read') === read;
+      })[0];
+    }
+    function toggleRead(read) {
+      return function () {
+        var it = itemUnder(read);
+        it.read.click();
+        if (vimKeys()) page.cursor.place(firstText(it.title), 0);
+      };
+    }
+    command({ id: 'item.read', leader: 'mr', name: 'Mark as read', offered: hasItems,
+              help: 'Mark the item the cursor is in as read, which folds it to its title, or as unread',
+              when: function () { return !!itemUnder(false); }, run: toggleRead(false) });
+    command({ id: 'item.unread', leader: 'mr', name: 'Mark as unread', offered: function () { return false; },
+              help: 'Mark the item the cursor is in as unread, which opens it again',
+              when: function () { return !!itemUnder(true); }, run: toggleRead(true) });
     vimKeys = function () { return vimOn; };
     page.cursor.sync();
     function showKeys() {
@@ -4964,7 +4992,7 @@
       read.type = arch.type = 'button';
       bar.appendChild(read); bar.appendChild(arch);
       title.appendChild(bar);
-      var it = { id: iid, el: n, read: read, arch: arch };
+      var it = { id: iid, el: n, title: title, read: read, arch: arch };
       read.addEventListener('click', function () {
         setItem(it, itemState[iid] && itemState[iid].s === 'read' ? null : 'read');
       });
@@ -5099,25 +5127,37 @@
           r.box.placeholder = 'Comment on this option';
           r.box.title = r.btn.title;
           r.li.appendChild(r.box);
-          attachBox(r.box);
+          r.shots = pasteImages(r.box, attachBox(r.box).mode);
+          r.li.appendChild(ui(r.shots.strip)); // after the box's Vim line, which its CSS wants right under the box
           fitting(r.box);
           r.box.addEventListener('input', function () { r.btn.classList.toggle('has-note', !!r.box.value.trim()); storeOne(); });
         }
         r.box.hidden = !on;
+        r.shots.fold(!on);
         fitBox(r.box);
         r.btn.setAttribute('aria-expanded', on ? 'true' : 'false');
         r.btn.classList.toggle('has-note', !!r.box.value.trim());
       }
       /* A comment moves with its option's text, into the target's box, open or folded as that box is (a click may
-         just have folded it). */
+         just have folded it); one with an image still uploading moves once the image is in, or goes if the option
+         was removed meanwhile. */
       function moveNote(from, to) {
-        var ob = rows[from].box;
+        var ob = rows[from].box, target = rows[to];
+        if (ob && rows[from].shots.pending()) {
+          rows[from].shots.whenDone(function () {
+            if (rows[to] === target) moveNote(from, to);
+            else { rows[from].shots.set(''); rows[from].shots.show(); showOptNote(from, false); }
+            storeOne();
+          });
+          return;
+        }
         if (!ob || !ob.value.trim()) return;
         var open = !rows[to].box || !rows[to].box.hidden;
         showOptNote(to, true);
         var nb = rows[to].box;
         nb.value = nb.value.trim() ? nb.value + '\n' + ob.value : ob.value;
         ob.value = '';
+        rows[from].shots.show(); rows[to].shots.show();
         showOptNote(from, false); showOptNote(to, open);
       }
       /* An own option: Other's text moved into the list, with its own row, choice and comment.
@@ -5304,10 +5344,10 @@
         if (other) { other.checked = typeof a.other === 'string'; otherBox.value = a.other || ''; }
         Object.keys(rows).forEach(function (v) {
           var r = rows[v], t = (v === OTHER ? a.otherNote : a.optNotes && a.optNotes[v]) || '';
-          if (!t && (!r.box || document.activeElement === r.box)) return;
+          if (!t && !r.box) return;
           if (t) showOptNote(v, true);
-          r.box.value = t;
-          showOptNote(v, !!t);
+          r.shots.set(t); r.shots.show();
+          showOptNote(v, !!t || document.activeElement === r.box); // an emptied box in use stays open
         });
         showOther();
         state();

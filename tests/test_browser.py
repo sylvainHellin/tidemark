@@ -1282,6 +1282,54 @@ class ItemState(Browser):
         self.assertTrue(self.item("b").is_visible(), "unarchived stays visible after a reload")
         self.assertEqual(self.page.get_by_role("button", name="Show 1 archived item").count(), 0)
 
+    def cursor_in(self, text: str) -> bool:
+        """Whether the page cursor sits in a text node holding the text."""
+        return text in self.page.evaluate("bnCursor.range().startContainer.nodeValue")
+
+    def test_mark_as_read_by_key_folds_the_item_under_the_cursor(self):
+        """Space m r and the palette's Mark as read do what the item's Read button does, on the item the cursor is in,
+        also while the page has change marks, which they leave alone."""
+        p = self.write(sections("<p id='lede'>Lede.</p>" + self.items("a", "b")), "items-key")
+        self.open(p)
+        p.write_text(page_html(sections("<p id='lede'>Lede, revised.</p>" + self.items("a", "b")), "items-key"))
+        self.open(p)
+        self.page.evaluate("bn.review.vim(true)")
+        changes = self.page.evaluate("bnChanges.state().stops")
+        self.assertTrue(changes, "the page has changes since the last read")
+        kb = self.page.keyboard
+        self.item("a").get_by_text("Body of Item a.").click()
+        for k in (" ", "m", "r"):
+            kb.press(k)
+        self.assertEqual(self.state(), {"a": "read"})
+        self.assertFalse(self.item("a").get_by_text("Body of Item a.").is_visible())
+        self.assertTrue(self.cursor_in("Item a"), "the cursor goes to the title line, not into the folded text")
+        for k in (" ", "m", "r"):
+            kb.press(k)
+        self.assertEqual(self.state(), {}, "the same keys open it again, as the button does")
+        self.item("b").get_by_text("Body of Item b.").click()
+        kb.press("Control+k")
+        kb.type("mark as read")
+        kb.press("Enter")
+        self.assertEqual(self.state(), {"b": "read"})
+        self.assertEqual(self.page.evaluate("bnChanges.state().stops"), changes, "the change marks stay")
+
+    def test_mark_as_read_outside_an_item_never_clears_the_change_marks(self):
+        """On a page with items the change view's own command carries a name of its own, and no key."""
+        p = self.write(sections("<p id='lede'>Lede.</p>" + self.items("a")), "items-key-out")
+        self.open(p)
+        p.write_text(page_html(sections("<p id='lede'>Lede, revised.</p>" + self.items("a")), "items-key-out"))
+        self.open(p)
+        self.page.evaluate("bn.review.vim(true)")
+        changes = self.page.evaluate("bnChanges.state().stops")
+        self.page.click("#lede")
+        for k in (" ", "m", "r", "Escape"):
+            self.page.keyboard.press(k)
+        self.assertEqual(self.state(), {})
+        self.assertEqual(self.page.evaluate("bnChanges.state().stops"), changes)
+        self.page.click("#bn-more")
+        self.page.get_by_role("menuitem", name="Mark changes as read").click()
+        self.assertEqual(self.page.evaluate("bnChanges.state().stops"), [])
+
     def test_item_buttons_leave_the_revision_and_comments_alone(self):
         p = self.write(sections(self.items("a")), "items-rev")
         self.open(p)
@@ -4736,6 +4784,9 @@ PASTE_BODY = "<h2>Budget</h2><p id='p1'>The budget grows by ten percent next yea
 ANSWER_BODY = (PASTE_BODY + "<div class='question' data-id='name' data-type='text'><p class='q-text'>Which name?</p></div>"
                "<h2>Later</h2><div class='question' data-id='when' data-type='text'><p class='q-text'>When?</p></div>")
 ANSWER = ".question[data-id='name'] textarea.q-input"
+OPTION_BODY = (PASTE_BODY + "<div class='question' data-id='queue' data-type='single'><p class='q-text'>Which queue?</p>"
+               "<ul><li data-value='pg'>Postgres</li><li data-value='redis'>Redis</li></ul></div>")
+OPT_NOTE = ".question textarea.q-opt-note"
 
 
 class PasteImage(Browser):
@@ -5018,6 +5069,90 @@ class PasteImage(Browser):
         self.page.wait_for_selector(".bn-bar")
         self.answer_shot()
         self.assertIn(f"![image]({shot})", self.page.input_value(ANSWER))
+
+    def test_pasted_image_in_an_option_comment_shows_and_exports_with_it(self):
+        """The comment under an option of a choice card takes an image as every other comment box does."""
+        self.page.goto(self.serve(OPTION_BODY))
+        self.page.wait_for_selector(".bn-bar")
+        self.page.get_by_title("Comment on Redis").click()
+        box = self.page.locator(OPT_NOTE)
+        box.fill("See the chart:")
+        self.assertTrue(self.page.evaluate(PASTE, [OPT_NOTE, "image"]), "the page takes the paste")
+        thumb = self.page.locator(".question li.q-opt .anno-shots img")
+        expect(thumb).to_be_visible()
+        (shot,) = (self.docs / "review.assets").iterdir()
+        want = f"See the chart:\n![image]({shot})\n"
+        self.assertEqual(box.input_value(), want)
+        self.assertEqual(self.page.evaluate("bn.review.answers().queue.optNotes"), {"redis": want})
+        self.assertIn(f"![image]({shot})", self.page.evaluate("bn.review.markdown()"))
+        # folding the comment takes its thumbnail along; a reload brings both back
+        self.page.get_by_title("Comment on Redis").and_(self.page.locator("button")).click()
+        expect(thumb).to_be_hidden()
+        self.page.reload()
+        self.page.wait_for_selector(".bn-bar")
+        expect(thumb).to_be_visible()
+
+    def test_image_still_uploading_moves_with_the_comment_on_other(self):
+        """Leaving Other's row moves its comment to the new option; an image on its way lands there too."""
+        self.page.goto(self.serve(OPTION_BODY))
+        self.page.wait_for_selector(".bn-bar")
+        self.page.evaluate(HOLD)
+        self.page.fill(".question textarea.q-other-text", "Kafka")
+        self.page.get_by_title("Comment on Other").click()
+        self.page.fill(OPT_NOTE, "Why:")
+        self.assertTrue(self.page.evaluate(CLIP, [OPT_NOTE, "paste", "one"]))
+        self.page.click("#p1")
+        self.page.wait_for_function("() => (bn.review.answers().queue.added || [])[0] === 'Kafka'")
+        self.page.evaluate("release()")
+        self.page.wait_for_function("() => ((bn.review.answers().queue.optNotes || {}).Kafka || '').includes('![image]')")
+        (one,) = (self.docs / "review.assets").iterdir()
+        a = self.page.evaluate("bn.review.answers().queue")
+        self.assertEqual(a["optNotes"], {"Kafka": f"Why:\n![image]({one})\n"})
+        self.assertNotIn("otherNote", a)
+
+    def test_image_still_uploading_goes_with_the_removed_option(self):
+        """An own option removed before its comment's image is in takes the comment along: the next one starts empty."""
+        self.page.goto(self.serve(OPTION_BODY))
+        self.page.wait_for_selector(".bn-bar")
+        self.page.evaluate(HOLD)
+        other = ".question textarea.q-other-text"
+        self.page.fill(other, "Kafka")
+        self.page.get_by_title("Comment on Other").click()
+        self.page.fill(OPT_NOTE, "Why:")
+        self.assertTrue(self.page.evaluate(CLIP, [OPT_NOTE, "paste", "one"]))
+        self.page.click("#p1")
+        self.page.get_by_title("Remove Kafka").click()
+        self.page.evaluate("release()")
+        self.page.wait_for_function(f"() => !document.querySelector(\"{OPT_NOTE}[aria-busy]\")")
+        self.page.wait_for_timeout(300)  # the comment would move or stay
+        self.page.fill(other, "Pulsar")
+        self.page.click("#p1")
+        self.page.wait_for_function("() => ((bn.review.answers().queue || {}).added || [])[0] === 'Pulsar'")
+        a = self.page.evaluate("bn.review.answers().queue")
+        self.assertNotIn("otherNote", a)
+        self.assertNotIn("optNotes", a)
+
+    def test_clear_all_empties_the_option_comment_in_focus(self):
+        """The dialog gives the focus back to the comment box; the box is cleared all the same, its upload dropped."""
+        self.page.goto(self.serve(OPTION_BODY))
+        self.page.wait_for_selector(".bn-bar")
+        self.page.evaluate(HOLD)
+        self.page.get_by_title("Comment on Redis").click()
+        box = self.page.locator(OPT_NOTE)
+        box.fill("See the chart:")
+        self.assertTrue(self.page.evaluate(CLIP, [OPT_NOTE, "paste", "one"]))
+        box.focus()
+        self.page.keyboard.press("ControlOrMeta+k")
+        self.page.keyboard.type("clear all")
+        self.page.keyboard.press("Enter")
+        self.page.get_by_role("alertdialog").get_by_role("button", name="Clear all").click()
+        expect(box).to_be_focused()
+        with self.page.expect_response(lambda r: "/api/assets" in r.url):
+            self.page.evaluate("release()")
+        self.page.wait_for_timeout(300)  # the answer is read and would land
+        self.assertEqual(box.input_value(), "")
+        self.assertEqual(self.page.evaluate("bn.review.answers()"), {})
+        self.assertFalse(box.evaluate("b => b.readOnly"))
 
     def test_dropped_image_in_an_answer_uploads_like_a_paste(self):
         self.page.goto(self.serve(ANSWER_BODY))
