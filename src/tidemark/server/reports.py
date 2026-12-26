@@ -449,8 +449,8 @@ class Index:
                 page_keys[real] = (key, entry["url"])
                 if entry["kind"] == "app":
                     apps.append({k: entry[k] for k in ("url", "title", "path")} | {"changed": entry["mtime"]})
-                    continue
-                pages.append(entry)
+                else:
+                    pages.append(entry)
             entries.append(full)
         apps.sort(key=lambda a: (a["title"].casefold(), a["url"]))
         pages.sort(key=lambda d: d["mtime"], reverse=True)

@@ -720,7 +720,10 @@ def page_tags(cfg: Config, real: Path, add: list[str], remove: list[str]) -> dic
     from .server.library import norm_tags
     url, rid = _rounds_page(cfg, real)
     path = unquote(url[len(cfg.base_url):])
-    item = next((i for i in _server_json(cfg, "/api/items")["items"]
+    listing = _server_json(cfg, "/api/items")
+    if path in {unquote(a["url"]) for a in listing.get("apps", [])}:
+        die(f"{url} is an app (its tidemark-kind marker), which has no tags")
+    item = next((i for i in listing["items"]
                  if i["id"] == rid and path in {unquote(u) for u in [i["url"], *i.get("shared", [])]}), None)
     if item is None:
         die(f"the server does not list {url} (a new page shows up once the server has scanned it)")

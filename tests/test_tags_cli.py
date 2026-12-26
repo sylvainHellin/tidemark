@@ -118,6 +118,12 @@ class TagsCommand(unittest.TestCase):
         if stored is not None:
             self.assertEqual(self.stored(), stored)
 
+    def test_an_app_page_is_an_error_that_says_so(self):
+        page = self.path("/documents/area/board.html")
+        page.write_text(tsv.PLAIN_PAGE.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n' + tsv.MARKER.replace("lesson", "app")))
+        self.index.scan()
+        self.assertIn("is an app", self.refused(str(page)))
+
     def test_a_page_the_server_does_not_list_is_an_error(self):
         extra = self.home / "extra"
         extra.mkdir()

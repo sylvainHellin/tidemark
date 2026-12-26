@@ -4146,7 +4146,8 @@ class AppApps(InApp):
 
     DOC_ID = "beside-an-app"
     EXTRA = {"stories.html": '<!DOCTYPE html><html lang="en" data-doc-id="stories"><head><meta charset="utf-8">'
-             '<meta name="tidemark-kind" content="app"><title>Stories</title></head><body><h1>Once upon a time</h1></body></html>'}
+             '<meta name="tidemark-kind" content="app"><title>Stories</title></head><body><h1>Once upon a time</h1><a href="near.html">Near</a></body></html>',
+             "near.html": served_page("near-the-app", "Near", '<p><a href="stories.html">To the stories</a></p>')}
     HASH = "#/app/documents%2Fstories.html"
 
     def opened(self):
@@ -4157,7 +4158,7 @@ class AppApps(InApp):
 
     def test_the_sidebar_entry_opens_it_and_the_bar_leads_back_to_the_list(self):
         self.page.goto(self.base + "/#/unlinked")
-        expect(self.page.locator("main a[href^='#/r/']")).to_have_count(1)
+        expect(self.page.locator("main a[href^='#/r/']")).to_have_count(2)
         expect(self.page.locator("main").get_by_text("Stories")).to_have_count(0)
         self.page.locator("aside").get_by_role("link", name="Stories").click()
         self.opened()
@@ -4180,6 +4181,14 @@ class AppApps(InApp):
     def test_a_link_to_the_page_in_the_reader_goes_on_to_the_app(self):
         self.page.goto(self.base + "/#/r/documents%2Fstories.html")
         self.opened()
+
+    def test_a_link_between_an_app_and_a_page_changes_the_reader(self):
+        self.page.goto(self.base + "/#/r/documents%2Fnear.html")
+        self.page.frame_locator("iframe").get_by_role("link", name="To the stories").click()
+        self.opened()
+        self.page.frame_locator("iframe").get_by_role("link", name="Near").click()
+        self.page.wait_for_url(re.compile(re.escape("#/r/documents%2Fnear.html")))
+        expect(self.page.frame_locator("iframe").locator(".bn-app-status")).to_have_attribute("aria-label", "Status: Open")
 
 
 class AppLessons(InApp):

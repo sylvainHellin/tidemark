@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { HouseIcon } from 'lucide-react'
 import { pageUrl } from '@/lib/api'
+import { framePage, navigate, pageHash } from '@/lib/router'
 import { useStore } from '@/lib/store'
 import { IconTip } from '@/components/bits'
 import { Button } from '@/components/ui/button'
@@ -33,6 +34,9 @@ export function AppView({ url, backHash }: { url: string; backHash: string }) {
         className="min-h-0 w-full flex-1 border-0"
         onLoad={(e) => {
           try {
+            /* an ordinary link to a page of the lists: the page reader shows it, with its own bar */
+            const at = e.currentTarget.contentWindow && framePage(e.currentTarget.contentWindow, useStore.getState().pages)
+            if (at) return navigate(pageHash(at), { replace: true })
             setOwn(e.currentTarget.contentDocument?.title || '')
           } catch {
             /* another origin */

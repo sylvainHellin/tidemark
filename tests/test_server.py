@@ -321,6 +321,16 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(self.post(f"/api/reviews/{rid}", {"data": {"answers": {"a": 1}}, "at": 0})[0], 200)
         self.assertEqual(json.loads(self.get(f"/api/reviews/{rid}")[1])["data"], {"answers": {"a": 1}})
 
+    def test_an_app_page_with_the_report_script_can_be_sent_to_an_agent(self):
+        page = self.home / "docs" / "area" / "board.html"
+        page.write_text(REVIEW_PAGE.format(id="board").replace('<meta charset="utf-8">', '<meta charset="utf-8">\n' + MARKER.replace("lesson", "app")))
+        self.index.scan()
+        self.assertIn("AgentSend.page(", self.get("/documents/area/board.html")[1].decode())
+        rid = reports.review_id("board")
+        self.assertEqual(self.post(f"/api/items/{rid}/sent", {})[0], 200)
+        self.assertEqual(library.get_item(rid)["status"], "sent")
+        self.assertNotIn("board", [i["key"] for i in library.list_items()])
+
     def test_inplace_revision_targets_the_page(self):
         slug = reports.inplace_slug(INPLACE_URL)
         job = jobs.create_revision(slug, "## Notes\nmore on parts")

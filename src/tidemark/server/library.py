@@ -409,7 +409,7 @@ def _store(items: dict, item: dict, patch: dict, now: float) -> dict:
 
 def mark_sent(key: str, at: float | None = None) -> dict:
     """Status sent from now (Send to agent); the page is open again once its file changes after `at`."""
-    item = next((i for i in list_items() if i["key"] == key), None)
+    item = next((i for i in list_items(apps=True) if i["key"] == key), None)
     with _lock:
         items = _items()
         now = time.time()
@@ -542,9 +542,11 @@ def _tutor_bases() -> list[tuple[dict, dict]]:
     return out
 
 
-def _page_bases() -> list[tuple[dict, str | None, Path]]:
+def _page_bases(apps: bool) -> list[tuple[dict, str | None, Path]]:
     out = []
     for e in _pages.all_entries() if _pages is not None else []:
+        if e["kind"] == "app" and not apps:
+            continue
         base = {k: e[k] for k in ("key", "url", "title", "path", "mtime", "root", "area", "slug", "doc_id", "sessions")}
         base.update(origin="report", created=_created(Path(e["file"]).name, e["mtime"]),
                     shared=[u for u in _pages.urls_of(e["key"]) if u != e["url"]])
@@ -554,13 +556,14 @@ def _page_bases() -> list[tuple[dict, str | None, Path]]:
     return out
 
 
-def list_items() -> list[dict]:
-    """Every page, newest change first; reads the stores and writes nothing."""
+def list_items(apps: bool = False) -> list[dict]:
+    """Every page, newest change first; reads the stores and writes nothing. The pages marked as apps are in no list
+    (reports.Index.app_pages has them); apps=True adds them, to find one by its id or key."""
     known = project_ids()
     with _lock:
         items = _items()
         out = [_item(b, items.get(b["key"]) or {}, b["slug"] is not None, known, folder, file)
-               for b, folder, file in _page_bases()]
+               for b, folder, file in _page_bases(apps)]
         for base, meta in _tutor_bases():
             entry = _tutor_entry(base["slug"], items, meta, _lesson_mtime(base["slug"]))
             out.append(_item(base, entry, True, known))
@@ -569,7 +572,7 @@ def list_items() -> list[dict]:
 
 
 def get_item(rid: str) -> dict | None:
-    return next((i for i in list_items() if i["id"] == rid), None)
+    return next((i for i in list_items(apps=True) if i["id"] == rid), None)
 
 
 def _check(patch: dict) -> dict:

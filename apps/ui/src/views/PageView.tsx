@@ -26,7 +26,7 @@ import { prefetchPages } from '@/lib/offline'
 import { barCommands } from '@/lib/page-commands'
 import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, setPageFocus, topAnchor, useTextScale, type PageHooks } from '@/lib/reader-page'
 import { bindPageTheme, borrowPageTokens } from '@/lib/theme'
-import { framePage, hereUrl, navigate, pageHash, showsPage } from '@/lib/router'
+import { appHash, framePage, hereUrl, navigate, pageHash, showsPage } from '@/lib/router'
 import { useStore } from '@/lib/store'
 import { onList, type TagList } from '@/lib/tags'
 import { cn } from '@/lib/utils'
@@ -825,8 +825,9 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
             try {
               const d = frameRef.current?.contentDocument
               /* an ordinary link took the frame to another page of the library: the route follows it in place */
-              const at = d?.defaultView ? framePage(d.defaultView, useStore.getState().pages) : null
-              if (at && !showsPage(d?.defaultView, url)) navigate(pageHash(at), { replace: true })
+              const { pages, apps } = useStore.getState()
+              const at = d?.defaultView ? framePage(d.defaultView, [...pages, ...apps]) : null
+              if (at && !showsPage(d?.defaultView, url)) navigate(apps.some((a) => a.url === at) ? appHash(at) : pageHash(at), { replace: true })
               if (d) {
                 frameRef.current?.contentWindow?.addEventListener('tidemark:item', () => {
                   useStore.getState().loadPages().catch(() => {})
