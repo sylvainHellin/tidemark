@@ -4140,6 +4140,48 @@ class AppReadingListLesson(InApp):
         self.assertIn(self.MARKER, (self.dir / "docs" / "page.html").read_text())
 
 
+class AppApps(InApp):
+    """A page with the app marker has its own entry below the lists and opens at #/app/<url> under a bar with its title
+    and no path; no list shows it, and the installed app saves it for offline as it does the Open pages."""
+
+    DOC_ID = "beside-an-app"
+    EXTRA = {"stories.html": '<!DOCTYPE html><html lang="en" data-doc-id="stories"><head><meta charset="utf-8">'
+             '<meta name="tidemark-kind" content="app"><title>Stories</title></head><body><h1>Once upon a time</h1></body></html>'}
+    HASH = "#/app/documents%2Fstories.html"
+
+    def opened(self):
+        self.page.wait_for_url(re.compile(re.escape(self.HASH)))
+        expect(self.page.frame_locator("iframe").get_by_role("heading", name="Once upon a time")).to_be_visible()
+        expect(self.page.locator("header")).to_have_text("Stories")
+        expect(self.page).to_have_title("Stories · Tidemark")
+
+    def test_the_sidebar_entry_opens_it_and_the_bar_leads_back_to_the_list(self):
+        self.page.goto(self.base + "/#/unlinked")
+        expect(self.page.locator("main a[href^='#/r/']")).to_have_count(1)
+        expect(self.page.locator("main").get_by_text("Stories")).to_have_count(0)
+        self.page.locator("aside").get_by_role("link", name="Stories").click()
+        self.opened()
+        self.page.get_by_role("link", name="Back to the list").click()
+        self.page.wait_for_url(re.compile("#/unlinked$"))
+
+    def test_the_phone_header_and_the_palette_offer_it(self):
+        self.page.set_viewport_size({"width": 393, "height": 852})
+        self.page.goto(self.base + "/#/")
+        self.page.locator("header").get_by_role("button", name="All pages").click()
+        self.page.get_by_role("menuitem", name="Stories").click()
+        self.opened()
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main a[href^='#/r/']").first.wait_for()
+        self.page.keyboard.press("ControlOrMeta+k")
+        self.page.get_by_placeholder("Type a command").fill("Stories")
+        self.page.keyboard.press("Enter")
+        self.opened()
+
+    def test_a_link_to_the_page_in_the_reader_goes_on_to_the_app(self):
+        self.page.goto(self.base + "/#/r/documents%2Fstories.html")
+        self.opened()
+
+
 class AppLessons(InApp):
     """Lessons, at #/lessons: the pages with the lesson tag and the tutor's lessons, from the sidebar's book entry; the
     phone's tab bar offers Pages, Reading list and Task list, and the routes of the screens that are gone show the list."""
@@ -5629,7 +5671,7 @@ class AppOffline(InApp):
 
     DOC_ID = "app-offline"
     PLAIN = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Plain</title></head><body><main><h1>Plain</h1><p>Plain text.</p></main></body></html>'
-    EXTRA = {"plain.html": PLAIN}
+    EXTRA = {"plain.html": PLAIN, "stories.html": PLAIN.replace("<title>", '<meta name="tidemark-kind" content="app"><title>')}
 
     def saved(self, name: str, wait_for) -> None:
         """Open the page in the app and wait until the worker controls the app and has saved the page."""
@@ -5931,6 +5973,7 @@ class AppOffline(InApp):
         self.page.goto(self.base + "/#/")
         self.page.reload()
         self.wait_cached(self.page, page_url)
+        self.wait_cached(self.page, f"{self.base}/documents/stories.html")  # an app, in no list
         expect(self.page.get_by_text("Save Open pages offline")).to_be_visible()
 
     def test_reset_offline_data_deletes_the_saved_pages_and_the_worker(self):

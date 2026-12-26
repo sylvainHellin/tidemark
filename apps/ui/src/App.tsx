@@ -2,14 +2,15 @@ import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { autoSave, onNewerLists, onNewWorker } from '@/lib/offline'
 import { useIsDesktop } from '@/lib/hooks'
-import { parse, useHash } from '@/lib/router'
-import { useStore } from '@/lib/store'
+import { appHash, navigate, parse, useHash } from '@/lib/router'
+import { savable, useStore } from '@/lib/store'
 import { TAG_LISTS } from '@/lib/tags'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AppShell } from '@/components/shell'
 import { OfflineBadge } from '@/components/offline'
 import { AppPalette } from '@/components/palette'
+import { AppView } from '@/views/AppView'
 import { ListView } from '@/views/LibraryView'
 import { LessonRedirect, PageView } from '@/views/PageView'
 
@@ -23,7 +24,7 @@ export default function App() {
   // offline worker had to show the lists it saved (onNewerLists); each list loaded from the
   // server has the offline worker save its Open pages (lib/offline.ts autoSave: on load, then at most every 30 min)
   useEffect(() => {
-    const save = (reason: 'load' | 'visible' | 'online') => autoSave(useStore.getState().pages, reason)
+    const save = (reason: 'load' | 'visible' | 'online') => autoSave(savable(useStore.getState()), reason)
     useStore.getState().loadPages().then(
       () => save('load'),
       (e) => toast.error(`Could not load the pages: ${(e as Error).message}`),
@@ -52,8 +53,8 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (route.name !== 'lesson' && route.name !== 'page') back.current = hash || '#/'
-    if (route.name === 'lesson' || route.name === 'page') return // the reader sets the page title
+    if (route.name === 'lesson' || route.name === 'page' || route.name === 'app') return // the reader sets the page title
+    back.current = hash || '#/'
     document.title =
       route.name === 'project'
         ? `${route.id} · Tidemark`
@@ -66,6 +67,12 @@ export default function App() {
               : 'Tidemark'
     window.scrollTo(0, 0)
   }, [hash]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a link to an app in the page reader (an old one, Copy link) goes on to the app
+  const isApp = useStore((s) => route.name === 'page' && s.apps.some((a) => a.url === route.url))
+  useEffect(() => {
+    if (isApp && route.name === 'page') navigate(appHash(route.url), { replace: true })
+  }, [isApp, hash]) // eslint-disable-line react-hooks/exhaustive-deps
 
   let view: React.ReactNode
   switch (route.name) {
@@ -89,6 +96,9 @@ export default function App() {
     case 'page':
       view = <PageView url={route.url} backHash={back.current} />
       break
+    case 'app':
+      view = <AppView key={route.url} url={route.url} backHash={back.current} />
+      break
     default:
       view = <ListView scope={{ kind: 'all' }} />
   }
@@ -97,7 +107,7 @@ export default function App() {
     <TooltipProvider delayDuration={400} skipDelayDuration={200}>
       <AppShell route={route}>{view}</AppShell>
       <OfflineBadge />
-      <AppPalette off={route.name === 'page' || route.name === 'lesson'} />
+      <AppPalette off={route.name === 'page' || route.name === 'lesson' || route.name === 'app'} />
       <Toaster
         position={desk ? 'bottom-right' : 'top-center'}
         offset={desk ? { right: 20, bottom: 64 } : undefined}

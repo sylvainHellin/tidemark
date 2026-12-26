@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { rootUrl } from '@/lib/api'
 import { useCommands } from '@/lib/commands'
 import { canReset, installed, isOffline, resetOffline, setAutoSave, useAutoSave, useOffline, useSavedPages, useSaving } from '@/lib/offline'
-import { useStore } from '@/lib/store'
+import { savable, useStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
@@ -42,7 +42,7 @@ const AUTO_HINT = 'Downloads every Open page (up to 150 MB) when the list loads;
 
 function toggleAuto(on: boolean) {
   const s = useStore.getState()
-  setAutoSave(on, s.pagesLoaded && !s.loadError ? s.pages : null)
+  setAutoSave(on, s.pagesLoaded && !s.loadError ? savable(s) : null)
 }
 
 /** Desktop sidebar: the switch as a row. */

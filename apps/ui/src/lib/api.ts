@@ -37,6 +37,14 @@ export interface Item {
   shared?: string[] // other pages with the same data-doc-id (their status cannot be set)
 }
 
+/** A page marked as an app (tidemark-kind app): in no list, with an entry of its own (GET api/items, "apps"). */
+export interface AppPage {
+  url: string
+  title: string
+  path: string
+  changed: number
+}
+
 export interface Project {
   id: string
   status?: string | null

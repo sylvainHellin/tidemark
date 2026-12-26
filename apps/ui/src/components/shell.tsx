@@ -1,16 +1,16 @@
 /* App frame. Desktop (>= 900 px): a narrow sidebar. Phone: a slim header + bottom tab bar. The readers use the whole screen.
    Below All pages, the reading list (the pages with the tag reading-list), then the task list (the pages with the tag
-   task-list), then the lessons. The sidebar's lower list narrows the one list: the projects (and "Not linked yet"), then the areas (group, then its
+   task-list), then the lessons, then one entry per app (a page marked tidemark-kind app, in no list). The sidebar's lower list narrows the one list: the projects (and "Not linked yet"), then the areas (group, then its
    sub-areas once the group is picked), counted for the status picked in the list; on a phone the header title is the
    same picker. */
 import { useState, type ReactNode } from 'react'
-import { ArrowUpRightIcon, BookIcon, BookmarkIcon, CheckIcon, ChevronDownIcon, FilesIcon, RefreshCwIcon, SquareCheckIcon } from 'lucide-react'
+import { AppWindowIcon, ArrowUpRightIcon, BookIcon, BookmarkIcon, CheckIcon, ChevronDownIcon, FilesIcon, RefreshCwIcon, SquareCheckIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { VAULT } from '@/lib/api'
 import { areaGroups, groupOf } from '@/lib/areas'
 import { useCommands, type Cmd } from '@/lib/commands'
 import type { Route } from '@/lib/router'
-import { areaHash, lessonsHash, navigate, projectHash, readingHash, tasksHash } from '@/lib/router'
+import { appHash, areaHash, lessonsHash, navigate, projectHash, readingHash, tasksHash } from '@/lib/router'
 import { filterItems, useStore } from '@/lib/store'
 import { isLesson, onReadingList, onTaskList } from '@/lib/tags'
 import { toggleMode, useTheme } from '@/lib/theme'
@@ -117,7 +117,7 @@ function NavItem({ href, icon, label, active, count }: { href: string; icon: Rea
   return (
     <a href={href} aria-current={active ? 'page' : undefined} className={cn(sideItem, '[&_svg]:size-[15px] [&_svg]:text-muted-foreground aria-[current=page]:[&_svg]:text-foreground')}>
       {icon}
-      <span className="flex-1">{label}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
       {count ? <span className="text-[11.5px] font-normal text-faint tabular-nums">{count}</span> : null}
     </a>
   )
@@ -128,6 +128,7 @@ type Refresh = ReturnType<typeof useRefresh>
 function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
   const { total, per, ids, unlinked, reading, tasks, lessons } = useProjectCounts()
   const areas = useAreas(route)
+  const apps = useStore((s) => s.apps)
   const dark = useTheme((s) => s.mode) === 'dark'
   // the sidebar's links and buttons (mounted on a phone too, where the header and tab bar offer the same)
   useCommands(() => {
@@ -139,6 +140,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
       ...go('app.reading', 'Reading list', readingHash, route.name === 'reading', ['read later', 'bookmarks']),
       ...go('app.tasks', 'Task list', tasksHash, route.name === 'tasks', ['to do', 'todo', 'tasks', 'to answer', 'action']),
       ...go('app.lessons', 'Lessons', lessonsHash, route.name === 'lessons'),
+      ...apps.flatMap((a) => go(`app.app.${a.url}`, a.title, appHash(a.url), false, ['app'])),
       ...ids.flatMap((id) => go(`app.project.${id}`, `Project: ${id}`, projectHash(id), route.name === 'project' && route.id === id)),
       ...(unlinked ? go('app.unlinked', 'Not linked yet', '#/unlinked', route.name === 'unlinked') : []),
       ...(areas.total
@@ -171,6 +173,9 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
         <NavItem href={readingHash} icon={<BookmarkIcon />} label="Reading list" active={route.name === 'reading'} count={reading} />
         <NavItem href={tasksHash} icon={<SquareCheckIcon />} label="Task list" active={route.name === 'tasks'} count={tasks} />
         <NavItem href={lessonsHash} icon={<BookIcon />} label="Lessons" active={route.name === 'lessons'} count={lessons} />
+        {apps.map((a) => (
+          <NavItem key={a.url} href={appHash(a.url)} icon={<AppWindowIcon />} label={a.title} active={false} />
+        ))}
       </nav>
       <div className="mt-6 flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-3">
         <div className="mb-1 px-2 text-[11.5px] font-medium text-faint">Projects</div>
@@ -202,10 +207,11 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
   )
 }
 
-/** Phone: the header title picks the list: all pages, the reading list, the task list, the lessons, one project, not linked, one area. */
+/** Phone: the header title picks the list: all pages, the reading list, the task list, the lessons, one project, not linked, one area; an app opens from it too. */
 function FilterMenu({ route }: { route: Route }) {
   const { total, per, ids, unlinked, reading, tasks, lessons } = useProjectCounts()
   const { groups, area } = useAreas(route)
+  const apps = useStore((s) => s.apps)
   const label =
     route.name === 'project'
       ? route.id
@@ -220,7 +226,7 @@ function FilterMenu({ route }: { route: Route }) {
               : route.name === 'lessons'
                 ? 'Lessons'
                 : 'All pages'
-  const row = (key: string, href: string, icon: ReactNode, text: string, n: number, on: boolean) => (
+  const row = (key: string, href: string, icon: ReactNode, text: string, n: number | null, on: boolean) => (
     <DropdownMenuItem key={key} onSelect={() => navigate(href)} className="gap-2.5">
       {icon}
       <span className="min-w-0 flex-1 truncate">{text}</span>
@@ -242,6 +248,7 @@ function FilterMenu({ route }: { route: Route }) {
         {row('reading', readingHash, <BookmarkIcon className="text-muted-foreground" />, 'Reading list', reading, route.name === 'reading')}
         {row('tasks', tasksHash, <SquareCheckIcon className="text-muted-foreground" />, 'Task list', tasks, route.name === 'tasks')}
         {row('lessons', lessonsHash, <BookIcon className="text-muted-foreground" />, 'Lessons', lessons, route.name === 'lessons')}
+        {apps.map((a) => row(`app:${a.url}`, appHash(a.url), <AppWindowIcon className="text-muted-foreground" />, a.title, null, false))}
         {unlinked
           ? row('un', '#/unlinked', <span className="mx-1 size-[7px] shrink-0 rounded-full border-[1.5px] border-dashed border-faint" />, 'Not linked yet', unlinked, route.name === 'unlinked')
           : null}
@@ -310,7 +317,7 @@ function TabBar({ route }: { route: Route }) {
 
 export function AppShell({ route, children }: { route: Route; children: ReactNode }) {
   const refresh = useRefresh()
-  if (route.name === 'lesson' || route.name === 'page') return <>{children}</>
+  if (route.name === 'lesson' || route.name === 'page' || route.name === 'app') return <>{children}</>
   return (
     <div className="min-h-dvh">
       <Sidebar route={route} refresh={refresh} />

@@ -7,6 +7,7 @@
      #/lessons          the lessons: the pages with the tag lesson, the tutor's included
      #/reports[?area=a]  the list of one area (first folders under a root); without an area, the whole list
      #/l/<slug>         a lesson by its slug (a tutor lesson, or a page with the lesson tag: page-<hash>); goes on to #/r/<url>
+     #/app/<url>        a page that is an app of its own (tidemark-kind app), under a bar with only its title
      #/r/<url>          read one page in the app, a lesson included (url: its server path, encoded)
    Any other route shows the one list, #/new, #/links, #/jobs and #/add of the old screens too. */
 import { useSyncExternalStore } from 'react'
@@ -22,6 +23,7 @@ export type Route =
   | { name: 'lessons' }
   | { name: 'area'; area: string }
   | { name: 'page'; url: string }
+  | { name: 'app'; url: string }
 
 export function parse(hash: string): Route {
   const h = hash.replace(/^#\/?/, '')
@@ -37,6 +39,7 @@ export function parse(hash: string): Route {
   if (parts[0] === 'l' && parts[1]) return { name: 'lesson', slug: dec(parts[1]) }
   if (parts[0] === 'p' && parts[1]) return { name: 'project', id: dec(parts[1]) }
   if (parts[0] === 'r' && parts[1]) return { name: 'page', url: '/' + dec(parts[1]) }
+  if (parts[0] === 'app' && parts[1]) return { name: 'app', url: '/' + dec(parts[1]) }
   if (parts[0] === 'unlinked') return { name: 'unlinked' }
   if (parts[0] === 'reading') return { name: 'reading' }
   if (parts[0] === 'tasks') return { name: 'tasks' }
@@ -74,6 +77,7 @@ export function navigate(hash: string, opts: { replace?: boolean } = {}) {
 
 export const projectHash = (id: string) => `#/p/${encodeURIComponent(id)}`
 export const pageHash = (url: string) => `#/r/${encodeURIComponent(url.replace(/^\//, ''))}`
+export const appHash = (url: string) => `#/app/${encodeURIComponent(url.replace(/^\//, ''))}`
 export const readingHash = '#/reading'
 export const tasksHash = '#/tasks'
 export const lessonsHash = '#/lessons'

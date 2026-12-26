@@ -495,3 +495,11 @@ Rule: an agent sets either tag only when Sylvain asks for it, with `tidemark tag
 Rejected: a separate field in items.json with its own store (a second mechanism for what a tag already does, no ordering need beyond `changed`); agents tagging their own pages by default.
 Source: Sylvain's request in Amp thread T-01a26c35-b028-7441-9259-e6a584f2be49, 2026-12-12; Sylvain's request in the pi session of 2026-12-17.
 Status: accepted
+
+## 2026-12-26 - A page can be an app of its own, outside every list
+Why: Sylvain's reading stories for his son are a small web app he opens again and again; in the list they sat among the reports, under a bar with the file's path, and he asked for a dedicated entry as the reading list has.
+Rule: a page with `<meta name="tidemark-kind" content="app">` is in no list and in the `apps` of `GET /api/items`; the library app gives it an entry below Lessons, named by its title, and opens it at `#/app/<url>` under a bar with only Back and the title.
+Rule: it keeps its URL, permanent link and review record (where it may store its state), and the installed app saves it for offline as it does the Open pages.
+Rejected: a stories feature inside Tidemark (one family's content in a general tool; the marker serves any such page); a tag as for the reading list (a tagged page still shows in All pages).
+Source: Sylvain's request in the pi session of 2026-12-26.
+Status: accepted

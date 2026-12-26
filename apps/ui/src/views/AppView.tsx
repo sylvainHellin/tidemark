@@ -1,0 +1,44 @@
+/* #/app/<url>: a page that is an app of its own (tidemark-kind app, "apps" in GET api/items). It fills the screen under a
+   slim bar with the way back and its title; status, tags, path and the reader's menu belong to pages in the lists. */
+import { useEffect, useState } from 'react'
+import { HouseIcon } from 'lucide-react'
+import { pageUrl } from '@/lib/api'
+import { useStore } from '@/lib/store'
+import { IconTip } from '@/components/bits'
+import { Button } from '@/components/ui/button'
+
+export function AppView({ url, backHash }: { url: string; backHash: string }) {
+  const listed = useStore((s) => s.apps.find((a) => a.url === url)?.title)
+  const [own, setOwn] = useState('') // the page's own title, for an app the list does not have (yet)
+  const title = listed || own
+  useEffect(() => {
+    document.title = title ? `${title} · Tidemark` : 'Tidemark'
+  }, [title])
+  return (
+    <div className="fixed inset-0 flex flex-col bg-background pt-[var(--safe-top)]">
+      <header className="flex h-11 shrink-0 items-center gap-1 border-b bg-card px-1.5 desk:h-10 desk:px-2">
+        <IconTip label="Back to the list" side="bottom">
+          <Button variant="ghost" size="icon" asChild className="shrink-0 desk:size-7">
+            <a href={backHash} aria-label="Back to the list">
+              <HouseIcon className="size-5 desk:size-4" />
+            </a>
+          </Button>
+        </IconTip>
+        <span className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.01em] desk:text-[13.5px]">{title}</span>
+      </header>
+      <iframe
+        src={pageUrl({ url })}
+        title={title || 'App'}
+        allow="clipboard-write"
+        className="min-h-0 w-full flex-1 border-0"
+        onLoad={(e) => {
+          try {
+            setOwn(e.currentTarget.contentDocument?.title || '')
+          } catch {
+            /* another origin */
+          }
+        }}
+      />
+    </div>
+  )
+}

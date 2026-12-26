@@ -316,6 +316,7 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual([(a["url"], a["title"]) for a in listing["apps"]], [(url, "Stories & more")])
         self.assertNotIn(url, [p["url"] for p in self.pages()])
         self.assertEqual(self.get(url)[0], 200)
+        self.assertEqual(self.index.permalink("stories"), [url])  # its permanent link /p/stories
         rid = reports.review_id("stories")
         self.assertEqual(self.post(f"/api/reviews/{rid}", {"data": {"answers": {"a": 1}}, "at": 0})[0], 200)
         self.assertEqual(json.loads(self.get(f"/api/reviews/{rid}")[1])["data"], {"answers": {"a": 1}})

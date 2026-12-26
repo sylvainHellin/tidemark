@@ -2,7 +2,7 @@
    the list's filters (status, tags, search) and view (list or month). Lists are refreshed in place. */
 import { create } from 'zustand'
 import { toast } from 'sonner'
-import { api, type Item, type Project, type Status } from './api'
+import { api, type AppPage, type Item, type Project, type Status } from './api'
 import { setProjectOrder } from './format'
 import { serialByKey } from './serial'
 import { TAG_LISTS, type TagList } from './tags'
@@ -27,6 +27,8 @@ function readView(): ViewMode {
 
 interface State {
   pages: Item[]
+  /** the pages marked as apps, by title */
+  apps: AppPage[]
   projects: Project[]
   pagesLoaded: boolean
   loadError: string | null
@@ -115,6 +117,7 @@ export const useStore = create<State>()((set, get) => {
 
   return {
     pages: [],
+    apps: [],
     projects: [],
     pagesLoaded: false,
     loadError: null,
@@ -141,9 +144,9 @@ export const useStore = create<State>()((set, get) => {
     async loadPages() {
       const asked = changes
       try {
-        const [l, p] = await Promise.all([api<{ items: Item[] }>('items'), api<{ projects: Project[] }>('projects')])
+        const [l, p] = await Promise.all([api<{ items: Item[]; apps?: AppPage[] }>('items'), api<{ projects: Project[] }>('projects')])
         setProjectOrder(p.projects.map((x) => x.id))
-        set({ pages: newestFirst(since(asked, l.items)), projects: p.projects, pagesLoaded: true, loadError: null })
+        set({ pages: newestFirst(since(asked, l.items)), apps: l.apps || [], projects: p.projects, pagesLoaded: true, loadError: null })
       } catch (e) {
         set({ pagesLoaded: true, loadError: (e as Error).message })
         throw e
@@ -224,6 +227,9 @@ export const useStore = create<State>()((set, get) => {
     },
   }
 })
+
+/** What the installed app keeps for offline: the pages, of which it saves the Open ones, and every app. */
+export const savable = (s: Pick<State, 'pages' | 'apps'>) => [...s.pages, ...s.apps.map((a) => ({ ...a, status: 'open' as const }))]
 
 /** Whether a page matches every word of a search in its title, topic, summary, path, projects or tags. */
 export function matchesSearch(i: Item, q: string): boolean {
