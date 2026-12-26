@@ -12,6 +12,9 @@ under the slug inplace_slug(url), whose comments sync by that slug; `entries` ho
 storage key, which the library (library.py) turns into the one list of GET /api/items. set_kind() adds or removes
 the marker line in a page's text and write_kind() writes it to the file (the lesson tag in PATCH /api/items).
 
+A page marked <meta name="tidemark-kind" content="app"> is an app of its own (`apps`, the "apps" of GET /api/items): in
+neither list, with a sidebar entry in the library app; its review record stays, so it can store its state there.
+
 What a reader types into a report (comments, answers, notes) is stored on the server under the page's review id,
 review_id(key) with the key its data-doc-id (its URL when it has none), so the record follows the page through a
 move. Pages that share a data-doc-id are not synced; each scan warns about them once.
@@ -82,11 +85,12 @@ def _is_kind_meta(tag: str) -> bool:
 
 
 def page_kind(text: str) -> str:
-    """'lesson' when the start of the page carries the marker with content lesson, else 'report'."""
+    """'lesson' or 'app' when the start of the page carries the marker with that content, else 'report'."""
     for m in META_RE.finditer(text[:KIND_HEAD]):
         a = _attrs(m.group(0))
         if a.get("name", "").strip().lower() in KIND_NAMES:
-            return "lesson" if a.get("content", "").strip().lower() == "lesson" else "report"
+            kind = a.get("content", "").strip().lower()
+            return kind if kind in ("lesson", "app") else "report"
     return "report"
 
 
@@ -327,6 +331,7 @@ class Index:
         self.site = site
         self.lock = threading.Lock()
         self.pages: list[dict] = []  # listed report pages, newest first
+        self.apps: list[dict] = []  # the pages marked as apps, by title: {url, title, path, changed}
         self.lessons: dict[str, dict] = {}  # in-place lessons (marked pages) by slug, with their file
         self.entries: list[dict] = []  # every listed page, marked or not, with its key, doc_id, sessions and file
         self.allowed: set[Path] = set()  # resolved paths that may be served
@@ -351,7 +356,7 @@ class Index:
         known: dict[Path, bool] = {}  # folder -> whether it lies in the data folder (servable())
         started = time.time_ns()
         stamps: dict[str, int] = {}
-        pages, lessons, allowed, entries = [], {}, set(), []
+        pages, apps, lessons, allowed, entries = [], [], {}, set(), []
         keys: dict[str, list[str]] = {}
         reviews: dict[str, str] = {}
         page_keys: dict[Path, tuple[str, str]] = {}
@@ -440,10 +445,14 @@ class Index:
                 slug = full["slug"] = inplace_slug(entry["url"])
                 lessons[slug] = {**entry, "slug": slug, "file": real, "doc_id": doc_id}
             else:
-                pages.append(entry)
                 reviews[review_id(key)] = key
                 page_keys[real] = (key, entry["url"])
+                if entry["kind"] == "app":
+                    apps.append({k: entry[k] for k in ("url", "title", "path")} | {"changed": entry["mtime"]})
+                    continue
+                pages.append(entry)
             entries.append(full)
+        apps.sort(key=lambda a: (a["title"].casefold(), a["url"]))
         pages.sort(key=lambda d: d["mtime"], reverse=True)
         shared = {k: sorted(u) for k, u in keys.items() if len(u) > 1}
         for k in sorted(set(shared) - self.warned):
@@ -451,6 +460,7 @@ class Index:
                   f"synced: {', '.join(shared[k])}", file=sys.stderr, flush=True)
         with self.lock:
             self.pages, self.lessons, self.allowed, self.built = pages, lessons, allowed, time.time()
+            self.apps = apps
             self.entries, self.stamps, self.scan_started = entries, stamps, started
             self.keys, self.reviews, self.page_keys, self.warned = keys, reviews, page_keys, set(shared)
             self.ids = ids
@@ -574,6 +584,11 @@ class Index:
         """The unmarked pages (/index.json); GET /api/items lists every page."""
         with self.lock:
             return {"pages": list(self.pages), "built": self.built}
+
+    def app_pages(self) -> list[dict]:
+        """The pages marked as apps: url, title, path and changed, by title."""
+        with self.lock:
+            return list(self.apps)
 
     def all_entries(self) -> list[dict]:
         """Every listed page, marked or not: the index fields plus key, doc_id, sessions, file and slug."""

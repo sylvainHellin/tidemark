@@ -19,6 +19,8 @@
                                  lessons, each with id (its review id), key, url, title, path, mtime, root, area, status
                                  (open, sent, done, archived), tags ("lesson" for marked pages and tutor lessons),
                                  projects, topic, summary, sessions, origin ("report" or "tutor"), slug (lessons)
+                                 "apps" beside "items": the pages marked as apps (tidemark-kind app), which are in no
+                                 list, each with url, title, path and changed
   PATCH /api/items/<id>          {status?, tags?, projects?, topic?, summary?, title?}: stored in _data/items.json; the
                                  lesson tag of a page under a root adds or removes the lesson marker in its file.
                                  {add_tags?, remove_tags?} instead of tags: only the tags named, on the tags stored
@@ -714,7 +716,7 @@ class Handler(BaseHTTPRequestHandler):
             proj = parse_qs(url.query).get("project", [None])[0]
             if proj:
                 items = [m for m in items if proj in m["projects"]]
-            return self._json({"items": items})
+            return self._json({"items": items, "apps": self.index.app_pages()})
         if p == "/api/projects":
             return self._json({"projects": library.registry_projects()})
         if p == "/api/agents/listen":
