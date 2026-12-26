@@ -304,6 +304,22 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(json.loads(self.get(f"/api/lessons/{slug}/review")[1])["data"], {"notes": "n"})
         self.assertEqual(self.get("/api/lessons/page-000000000000/review")[0], 404)
 
+    def test_an_app_page_stands_apart_from_the_list_and_keeps_its_record(self):
+        page = self.home / "docs" / "area" / "stories.html"
+        page.write_text(PLAIN_PAGE.replace('<html lang="en">', '<html lang="en" data-doc-id="stories">')
+                        .replace("Plain report", "Stories &amp; more")
+                        .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n' + MARKER.replace("lesson", "app")))
+        self.index.scan()
+        url = "/documents/area/stories.html"
+        listing = json.loads(self.get("/api/items")[1])
+        self.assertNotIn(url, [i["url"] for i in listing["items"]])
+        self.assertEqual([(a["url"], a["title"]) for a in listing["apps"]], [(url, "Stories & more")])
+        self.assertNotIn(url, [p["url"] for p in self.pages()])
+        self.assertEqual(self.get(url)[0], 200)
+        rid = reports.review_id("stories")
+        self.assertEqual(self.post(f"/api/reviews/{rid}", {"data": {"answers": {"a": 1}}, "at": 0})[0], 200)
+        self.assertEqual(json.loads(self.get(f"/api/reviews/{rid}")[1])["data"], {"answers": {"a": 1}})
+
     def test_inplace_revision_targets_the_page(self):
         slug = reports.inplace_slug(INPLACE_URL)
         job = jobs.create_revision(slug, "## Notes\nmore on parts")
