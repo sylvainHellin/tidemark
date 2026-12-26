@@ -542,11 +542,9 @@ def _tutor_bases() -> list[tuple[dict, dict]]:
     return out
 
 
-def _page_bases(apps: bool) -> list[tuple[dict, str | None, Path]]:
+def _page_bases(entries: list[dict]) -> list[tuple[dict, str | None, Path]]:
     out = []
-    for e in _pages.all_entries() if _pages is not None else []:
-        if e["kind"] == "app" and not apps:
-            continue
+    for e in entries:
         base = {k: e[k] for k in ("key", "url", "title", "path", "mtime", "root", "area", "slug", "doc_id", "sessions")}
         base.update(origin="report", created=_created(Path(e["file"]).name, e["mtime"]),
                     shared=[u for u in _pages.urls_of(e["key"]) if u != e["url"]])
@@ -558,12 +556,27 @@ def _page_bases(apps: bool) -> list[tuple[dict, str | None, Path]]:
 
 def list_items(apps: bool = False) -> list[dict]:
     """Every page, newest change first; reads the stores and writes nothing. The pages marked as apps are in no list
-    (reports.Index.app_pages has them); apps=True adds them, to find one by its id or key."""
+    (listing has them apart); apps=True adds them, to find one by its id or key."""
+    entries = _pages.all_entries() if _pages is not None else []
+    return _items_of([e for e in entries if apps or e["kind"] != "app"])
+
+
+def listing() -> tuple[list[dict], list[dict]]:
+    """GET /api/items: the pages of list_items, and the pages marked as apps by title ({url, title, path, changed}),
+    both from one scan, so a page whose marker changes is always in exactly one of them."""
+    entries = _pages.all_entries() if _pages is not None else []
+    apps = [{"url": e["url"], "title": e["title"], "path": e["path"], "changed": e["mtime"]}
+            for e in entries if e["kind"] == "app"]
+    apps.sort(key=lambda a: (a["title"].casefold(), a["url"]))
+    return _items_of([e for e in entries if e["kind"] != "app"]), apps
+
+
+def _items_of(entries: list[dict]) -> list[dict]:
     known = project_ids()
     with _lock:
         items = _items()
         out = [_item(b, items.get(b["key"]) or {}, b["slug"] is not None, known, folder, file)
-               for b, folder, file in _page_bases(apps)]
+               for b, folder, file in _page_bases(entries)]
         for base, meta in _tutor_bases():
             entry = _tutor_entry(base["slug"], items, meta, _lesson_mtime(base["slug"]))
             out.append(_item(base, entry, True, known))

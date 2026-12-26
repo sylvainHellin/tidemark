@@ -4182,6 +4182,10 @@ class AppApps(InApp):
         self.page.goto(self.base + "/#/r/documents%2Fstories.html")
         self.opened()
 
+    def test_a_link_to_an_app_that_is_a_page_again_opens_the_page_reader(self):
+        self.page.goto(self.base + "/#/app/documents%2Fnear.html")
+        self.page.wait_for_url(re.compile(re.escape("#/r/documents%2Fnear.html")))
+
     def test_a_link_between_an_app_and_a_page_changes_the_reader(self):
         self.page.goto(self.base + "/#/r/documents%2Fnear.html")
         self.page.frame_locator("iframe").get_by_role("link", name="To the stories").click()

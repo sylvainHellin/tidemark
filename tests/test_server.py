@@ -89,6 +89,8 @@ class PageKind(unittest.TestCase):
         self.assertIn('<meta charset="utf-8">\n' + MARKER + "\n<title>", marked)
         self.assertEqual(reports.set_kind(marked, "lesson").count(MARKER), 1)
         self.assertEqual(reports.set_kind(marked, "report"), PLAIN_PAGE)
+        app_page = PLAIN_PAGE.replace("<title>", MARKER.replace("lesson", "app") + "\n<title>")
+        self.assertEqual(reports.set_kind(app_page, "report"), app_page)  # taking the lesson tag away leaves an app alone
         no_charset = "<html><head>\n<title>T</title></head></html>"
         self.assertEqual(reports.set_kind(no_charset, "lesson"), "<html><head>\n" + MARKER + "\n<title>T</title></head></html>")
         with self.assertRaises(ValueError):
@@ -330,6 +332,16 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(self.post(f"/api/items/{rid}/sent", {})[0], 200)
         self.assertEqual(library.get_item(rid)["status"], "sent")
         self.assertNotIn("board", [i["key"] for i in library.list_items()])
+
+    def test_an_app_a_page_above_links_stays_an_app_with_its_record(self):
+        folder = self.home / "docs" / "area" / "sub"
+        folder.mkdir()
+        (folder / "game.html").write_text(PLAIN_PAGE.replace('<html lang="en">', '<html lang="en" data-doc-id="game">')
+                                          .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n' + MARKER.replace("lesson", "app")))
+        (self.home / "docs" / "area" / "links.html").write_text(PLAIN_PAGE.replace("Answer.", '<a href="sub/game.html">Game</a>'))
+        self.index.scan()
+        self.assertEqual([a["url"] for a in json.loads(self.get("/api/items")[1])["apps"]], ["/documents/area/sub/game.html"])
+        self.assertEqual(self.get(f"/api/reviews/{reports.review_id('game')}")[0], 200)
 
     def test_inplace_revision_targets_the_page(self):
         slug = reports.inplace_slug(INPLACE_URL)

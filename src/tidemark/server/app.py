@@ -712,11 +712,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._permalink(url.path, url.query)
         p = unquote(url.path)
         if p == "/api/items":
-            items = library.list_items()
+            items, apps = library.listing()
             proj = parse_qs(url.query).get("project", [None])[0]
             if proj:
                 items = [m for m in items if proj in m["projects"]]
-            return self._json({"items": items, "apps": self.index.app_pages()})
+            return self._json({"items": items, "apps": apps})
         if p == "/api/projects":
             return self._json({"projects": library.registry_projects()})
         if p == "/api/agents/listen":
