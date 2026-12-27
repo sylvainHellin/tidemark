@@ -8,6 +8,7 @@
   tidemark rounds <path> [--json]                           list a page's rounds (each Send to agent), newest first
   tidemark rounds <path> --diff N[..M] | --grep WORD...     what changed between two rounds; the rounds holding words
   tidemark tags <path> [--add TAG]... [--remove TAG]...     print a page's tags after changing them through the server
+  tidemark shot <path> [--mode light|dark|both] [--full]    take PNG pictures of a rendered page, print their paths
   tidemark page outline <path> [--depth N] [--find TEXT]    list a page's sections, question cards and items
   tidemark page get <path> <address>                        print one part's hash and exact source
   tidemark page check <path>                                check ids, tags in <main> and question cards
@@ -27,7 +28,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config, figures, lessons, migrate, pagecli, report
+from . import config, figures, lessons, migrate, pagecli, report, shot
 from .server import app as server
 
 
@@ -85,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=report.cmd_tags)
     p = sub.add_parser("drain", help="Mac only: open the requests queued by another machine")
     p.set_defaults(fn=report.cmd_drain)
+    shot.add_parser(sub)
     pagecli.add_parser(sub)
     lessons.add_parser(sub)
     figures.add_parser(sub)

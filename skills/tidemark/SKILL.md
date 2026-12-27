@@ -78,4 +78,6 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
 - Every image path resolves and every tag is closed; `<main>` holds content only.
 - `tidemark page check <path>` lists a missing `<html>` or `<main>`, duplicate ids, a missing or misplaced `data-doc-id`, unclosed or stray tags inside `<main>` and incomplete question cards, one per line, and exits 1 when it finds any; tags outside `<main>` are yours to check.
 - A revision of a page the reader has open is written to the same file: the served tab updates in place, so the hand-over never asks the reader to reload.
-- Look at the result when a browser or screenshot tool is available, in light and dark mode for a page with figures.
+- Look at the result: `tidemark shot <path>` waits until the page has loaded and prints the paths of PNG pictures, the page in readable parts from top to bottom.
+  Add `--mode both` (light and dark) for a page with figures, `--width 390` for a phone, `--full` for one picture of the whole page.
+  stderr names every image or file that did not load and whatever is still cut off; a long table is shown to its last row, a closed `details` block stays closed.

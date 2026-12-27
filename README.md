@@ -66,6 +66,7 @@ tidemark rounds <path> [--json]                                # the page's earl
 tidemark rounds <path> --diff N[..M]                           # text diff of round N-1 to N, N to M, or N to the page now (N..)
 tidemark rounds <path> --grep WORDS [--json]                   # rounds whose page or export holds every word, with a snippet
 tidemark tags <path> [--add TAG]... [--remove TAG]... [--json]  # the page's tags, changed first through the running server
+tidemark shot <path> [--mode light|dark|both] [--width PX] [--full] [--out DIR] [--timeout S]   # PNG pictures of the loaded page, paths printed
 tidemark page outline <path> [--depth N] [--find TEXT|/RE/] [--json]   # sections, question cards and items with address, hash, size
 tidemark page get <path> <address>                             # a part's hash, then its exact source (sec:id, q:id, item:id)
 tidemark page check <path>                                     # data-doc-id, unique ids, tags in <main>, complete cards
@@ -100,7 +101,7 @@ It prints the path link with a note on stderr when the server is unreachable, do
 Tests: `uv run pytest` and `node --test tests/*.test.mjs`.
 The browser tests (`tests/test_browser.py`) open pages in headless Chromium and WebKit through Playwright and need two things first:
 
-- Both engines: `uv run playwright install chromium-headless-shell webkit`, once per machine and again when Playwright's version changes; the tests of a missing engine skip.
+- Both engines: `uv run playwright install chromium-headless-shell webkit`, once per machine and again when Playwright's version changes; the tests of a missing engine skip, and `tidemark shot` needs the Chromium.
   On a fresh Linux host add `--with-deps`, which also installs the system libraries the engines need (apt, with sudo).
 - The app build: `scripts/build-ui.sh`, once per checkout and again after a change in `apps/ui` or in an ignore file such as `.gitignore`; without a build of the current sources, pytest stops at collection and names the script.
 
