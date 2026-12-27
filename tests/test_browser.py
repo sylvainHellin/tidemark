@@ -3563,7 +3563,8 @@ class AppReaderCss(InApp):
         parsed, before the page's own stylesheet links."""
         held = []
         self.page.route("**/hold.js", lambda route: held.append(route))
-        self.page.goto(self.base + "/#/r/documents%2Fpage.html")
+        # the held script can keep the app's own load event back, so goto must not wait for it
+        self.page.goto(self.base + "/#/r/documents%2Fpage.html", wait_until="commit")
         frame = None
         for _ in range(200):  # the parser waits on hold.js, above the page's stylesheet, until the app dresses the head
             frame = next((f for f in self.page.frames if f.url.endswith("/page.html")), None)
