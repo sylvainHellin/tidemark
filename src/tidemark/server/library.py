@@ -562,10 +562,10 @@ def list_items(apps: bool = False) -> list[dict]:
 
 
 def listing() -> tuple[list[dict], list[dict]]:
-    """GET /api/items: the pages of list_items, and the pages marked as apps by title ({url, title, path, changed}),
+    """GET /api/items: the pages of list_items, and the pages marked as apps by title ({url, title, path, changed, icon}),
     both from one scan, so a page whose marker changes is always in exactly one of them."""
     entries = _pages.all_entries() if _pages is not None else []
-    apps = [{"url": e["url"], "title": e["title"], "path": e["path"], "changed": e["mtime"]}
+    apps = [{"url": e["url"], "title": e["title"], "path": e["path"], "changed": e["mtime"], "icon": e["icon"]}
             for e in entries if e["kind"] == "app"]
     apps.sort(key=lambda a: (a["title"].casefold(), a["url"]))
     return _items_of([e for e in entries if e["kind"] != "app"]), apps

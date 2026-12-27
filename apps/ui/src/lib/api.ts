@@ -43,6 +43,8 @@ export interface AppPage {
   title: string
   path: string
   changed: number
+  /** the name in its tidemark-icon marker, '' without one */
+  icon?: string
 }
 
 export interface Project {

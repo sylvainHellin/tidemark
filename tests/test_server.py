@@ -315,7 +315,10 @@ class ServerRoutes(unittest.TestCase):
         url = "/documents/area/stories.html"
         listing = json.loads(self.get("/api/items")[1])
         self.assertNotIn(url, [i["url"] for i in listing["items"]])
-        self.assertEqual([(a["url"], a["title"]) for a in listing["apps"]], [(url, "Stories & more")])
+        self.assertEqual([(a["url"], a["title"], a["icon"]) for a in listing["apps"]], [(url, "Stories & more", "")])
+        page.write_text(page.read_text().replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="tidemark-icon" content="Book-Open">'))
+        self.index.scan()
+        self.assertEqual([a["icon"] for a in json.loads(self.get("/api/items")[1])["apps"]], ["book-open"])
         self.assertNotIn(url, [p["url"] for p in self.pages()])
         self.assertEqual(self.get(url)[0], 200)
         self.assertEqual(self.index.permalink("stories"), [url])  # its permanent link /p/stories

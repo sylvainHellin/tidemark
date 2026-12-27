@@ -4,9 +4,9 @@
    sub-areas once the group is picked), counted for the status picked in the list; on a phone the header title is the
    same picker. */
 import { useState, type ReactNode } from 'react'
-import { AppWindowIcon, ArrowUpRightIcon, BookIcon, BookmarkIcon, CheckIcon, ChevronDownIcon, FilesIcon, RefreshCwIcon, SquareCheckIcon } from 'lucide-react'
+import { AppWindowIcon, ArrowUpRightIcon, BookIcon, BookOpenIcon, BookmarkIcon, CheckIcon, ChevronDownIcon, FilesIcon, RefreshCwIcon, SquareCheckIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { VAULT } from '@/lib/api'
+import { VAULT, type AppPage } from '@/lib/api'
 import { areaGroups, groupOf } from '@/lib/areas'
 import { useCommands, type Cmd } from '@/lib/commands'
 import type { Route } from '@/lib/router'
@@ -113,6 +113,14 @@ function AreaList({ route }: { route: Route }) {
 const sideItem =
   'flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-sidebar-foreground transition-colors duration-150 hover:bg-foreground/[0.04] hover:text-foreground aria-[current=page]:bg-foreground/[0.06] aria-[current=page]:font-medium aria-[current=page]:text-foreground'
 
+/** The icons an app page can ask for with its tidemark-icon marker; any other name shows the window. */
+const APP_ICONS = new Map([['book-open', BookOpenIcon]])
+
+function AppIcon({ app, className }: { app: AppPage; className?: string }) {
+  const Icon = APP_ICONS.get(app.icon ?? '') ?? AppWindowIcon
+  return <Icon className={className} />
+}
+
 function NavItem({ href, icon, label, active, count }: { href: string; icon: ReactNode; label: string; active: boolean; count?: number }) {
   return (
     <a href={href} aria-current={active ? 'page' : undefined} className={cn(sideItem, '[&_svg]:size-[15px] [&_svg]:text-muted-foreground aria-[current=page]:[&_svg]:text-foreground')}>
@@ -174,7 +182,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
         <NavItem href={tasksHash} icon={<SquareCheckIcon />} label="Task list" active={route.name === 'tasks'} count={tasks} />
         <NavItem href={lessonsHash} icon={<BookIcon />} label="Lessons" active={route.name === 'lessons'} count={lessons} />
         {apps.map((a) => (
-          <NavItem key={a.url} href={appHash(a.url)} icon={<AppWindowIcon />} label={a.title} active={false} />
+          <NavItem key={a.url} href={appHash(a.url)} icon={<AppIcon app={a} />} label={a.title} active={false} />
         ))}
       </nav>
       <div className="mt-6 flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-3">
@@ -248,7 +256,7 @@ function FilterMenu({ route }: { route: Route }) {
         {row('reading', readingHash, <BookmarkIcon className="text-muted-foreground" />, 'Reading list', reading, route.name === 'reading')}
         {row('tasks', tasksHash, <SquareCheckIcon className="text-muted-foreground" />, 'Task list', tasks, route.name === 'tasks')}
         {row('lessons', lessonsHash, <BookIcon className="text-muted-foreground" />, 'Lessons', lessons, route.name === 'lessons')}
-        {apps.map((a) => row(`app:${a.url}`, appHash(a.url), <AppWindowIcon className="text-muted-foreground" />, a.title, null, false))}
+        {apps.map((a) => row(`app:${a.url}`, appHash(a.url), <AppIcon app={a} className="text-muted-foreground" />, a.title, null, false))}
         {unlinked
           ? row('un', '#/unlinked', <span className="mx-1 size-[7px] shrink-0 rounded-full border-[1.5px] border-dashed border-faint" />, 'Not linked yet', unlinked, route.name === 'unlinked')
           : null}

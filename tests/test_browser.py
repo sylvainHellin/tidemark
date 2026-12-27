@@ -4060,6 +4060,27 @@ class AppRowStatus(InApp):
         self.target(393)
 
 
+class AppPageIcon(InApp):
+    """An app page's entry shows the icon the page names, in the sidebar and in the phone's menu; any name that is not
+    registered shows the window."""
+
+    DOC_ID = "page-icon"
+    EXTRA = {f"{name.lower()}.html": f'<!DOCTYPE html><html data-doc-id="icon-{name.lower()}"><head><meta charset="utf-8">'
+             f'<meta name="tidemark-kind" content="app"><meta name="tidemark-icon" content="{icon}"><title>{name}</title>'
+             '</head><body></body></html>' for name, icon in (("Stories", "book-open"), ("Other", "constructor"))}
+
+    def test_sidebar_and_phone_menu(self):
+        self.page.set_viewport_size({"width": 1180, "height": 820})
+        self.page.goto(self.base + "/")
+        nav = self.page.locator("aside")
+        expect(nav.get_by_role("link", name="Stories").locator("svg.lucide-book-open")).to_be_visible()
+        expect(nav.get_by_role("link", name="Other").locator("svg.lucide-app-window")).to_be_visible()
+        self.page.set_viewport_size({"width": 390, "height": 800})
+        self.page.get_by_role("button", name="All pages").click()
+        expect(self.page.get_by_role("menuitem", name="Stories").locator("svg.lucide-book-open")).to_be_visible()
+        expect(self.page.get_by_role("menuitem", name="Other").locator("svg.lucide-app-window")).to_be_visible()
+
+
 class AppReadingList(InApp):
     """The reading list: the pages with the tag reading-list, at #/reading below All pages; a page's More menu and a
     row's status menu put the page on it and take it off."""

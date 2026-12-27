@@ -94,6 +94,13 @@ def page_kind(text: str) -> str:
     return "report"
 
 
+def page_icon(text: str) -> str:
+    """The icon an app page asks for with <meta name="tidemark-icon" content="book-open">, else ''; the library app
+    knows which names it can draw."""
+    metas = (_attrs(m.group(0)) for m in META_RE.finditer(text[:KIND_HEAD]))
+    return next((a.get("content", "").strip().lower() for a in metas if a.get("name", "").strip().lower() == "tidemark-icon"), "")
+
+
 def set_kind(text: str, kind: str) -> str:
     """The page text with the marker line removed (report) or present once (lesson): right after
     <meta charset ...>, else right after <head>. ValueError when a lesson page has no head."""
@@ -424,6 +431,7 @@ class Index:
                         "root": home_root,
                         "area": area_of(home_root, rel),
                         "kind": page_kind(text),
+                        "icon": page_icon(text),
                     }
                     d = DOC_ID_RE.search(text[:KIND_HEAD])
                     doc_id = html.unescape(d.group(1)) if d else None
