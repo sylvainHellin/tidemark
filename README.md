@@ -1,4 +1,4 @@
-<img src="template/icon/icon.svg" width="64" alt="">
+<img src="template/icon/icon-small.svg" width="64" alt="">
 
 # Tidemark
 

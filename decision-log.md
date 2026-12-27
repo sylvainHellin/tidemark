@@ -345,11 +345,11 @@ Rejected: Funnel or any public port.
 Source: report comment export on 2026-11-10_tutor-library-review.html.
 Status: accepted
 
-## 2026-11-30 - The default icon is the Tidemark logo, a wavy tide line over two lines of text on a Basenord tile, one SVG rendered for tabs, iOS and the library app
-Why: the tide line names the tool and the text lines say it is about pages; at 16 px it still reads as a wave over text, and the sidebar mark is the same drawing.
-Rule: template/icon/icon.svg is the only source; template/icon/build.py renders every size.
-Rejected: a shore line with a tidemark across the tile (breaks the tile's shape), two stacked waves (reads as water, not pages), three plain text lines (the mark before the rename), a page with a comment in its margin (too busy at 16 px), a highlighted line, a proofreading caret, a round-trip arrow, a bookmark ribbon.
-Source: chat with Sylvain, 2026-11-11, 2026-11-12 and 2026-11-30.
+## 2026-12-27 - The icon is a message in a bottle on an even swell, on dark blue, with a bolder drawing for small sizes
+Why: a page goes out and comes back with the reader's marks, as a bottle does, and people who know nothing of the project recognise the picture; the wave over two text lines looked basic next to Sylvain's other apps.
+Rule: template/icon/icon.svg (from 180 px) and template/icon/icon-small.svg (browser tabs, the sidebar mark, the README) are the only sources; template/icon/build.py renders every size.
+Rejected: the wavy tide line over two lines of text (the icon until now), the Basenord gull, open books and page waves, a paper boat, a kite, a letter t as a moon, a buoy; for the water, a handwritten loop (nobody gets it without the explanation), a brush stroke and a curling wave.
+Source: chat with Sylvain and his comments on the icon contest page, 2026-12-27.
 Status: accepted
 
 ## 2026-11-11 - A page title names the subject in eight words at most; the finding goes in the lede

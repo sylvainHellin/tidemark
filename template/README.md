@@ -26,8 +26,8 @@ This README is the reference for the template itself; how an agent writes a good
 - `rounds.js`: the Earlier rounds item of the More menu, which the server adds to a page that keeps rounds; it shows once the page has a round and lists each one with links to its read-only view (`?round=N`), its changes from the round before (`?round=N&compare=N-1`) and its export; it links to the changes since the latest round on the live page (`?compare=N`), compares two rounds picked in its From and To lists, and searches every round of the page for words, listing each hit with a snippet (main README, "Round history").
   In a compare view the server adds round N's page as the JSON block `#bn-compare-base`, and `report.js` marks the changes against it instead of the stored copy, without storing anything; there the marks start on and Mark as read is in neither the bar, the More menu nor the palette.
 - `bundle.py`: inlines report.css, the theme and report.js into one page for sharing, with the favicon, fonts and local images as data URIs, and optionally prints it to PDF.
-- `favicon.png`, `favicon.ico`, `apple-touch-icon.png`: the tab icon, the app's logo mark (three lines of text on a Basenord tile); `report.html` links `favicon.png`, and the server serves the other two at the site root.
-  `icon/icon.svg` is the one source of every icon, the library app's included; `uv run template/icon/build.py [other.svg]` renders them all (needs the `resvg` CLI).
+- `favicon.png`, `favicon.ico`, `apple-touch-icon.png`: the tab icon, the message in a bottle; `report.html` links `favicon.png`, and the server serves the other two at the site root.
+  `icon/icon.svg` (home screen) and `icon/icon-small.svg` (browser tabs and the library app's logo mark, with bolder lines) are the sources of every icon; `uv run template/icon/build.py` renders them all with Playwright's Chromium.
 - `example.html`: the skeleton filled with real content and two question cards.
 - `docs/`: the change-tracking design page with its figure source, and `demo.html`, which shows the change marks on one file (`?v=1`, then `?v=2`).
 

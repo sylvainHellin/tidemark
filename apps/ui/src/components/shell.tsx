@@ -24,18 +24,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import logo from '../logo.svg'
 import { IconTip, ProjectDot } from './bits'
 import { AutoSaveMenuItem, AutoSaveRow, ResetOfflineMenuItem, ResetOfflineRow } from './offline'
 import { ThemeButton } from './theme-toggle'
 
 export function LogoMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 64 64" className={className} aria-hidden>
-      {/* the same geometry as template/icon/icon.svg, in the theme's colours */}
-      <rect width="64" height="64" rx="17.6" fill="var(--primary)" />
-      <path d="M15.5 24.5q5.5-6.5 11 0t11 0t11 0M15.5 37h33M15.5 46.5h20" fill="none" stroke="var(--primary-foreground)" strokeWidth="5.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
+  return <img src={logo} alt="" className={className} />
 }
 
 /** Refresh, one for the frame: the sidebar, the phone header and the palette run it and show it busy together. */
@@ -165,7 +160,7 @@ function Sidebar({ route, refresh }: { route: Route; refresh: Refresh }) {
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-[220px] flex-col border-r bg-sidebar desk:flex">
       <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-4">
-        <LogoMark className="size-[18px]" />
+        <LogoMark className="size-5" />
         <a href="#/" className="flex-1 text-[13.5px] font-semibold tracking-[-0.01em]">
           Tidemark
         </a>
