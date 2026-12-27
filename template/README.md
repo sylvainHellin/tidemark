@@ -217,7 +217,8 @@ Ways to comment:
 - Highlight: press Highlight in the top bar (Space i with Vim keys), then drag over text with a pen or the mouse; both ends widen to whole words, the passage shows in the comment colour as it is drawn, and the release opens the comment box on it.
   A finger still scrolls and its long press still selects, and a pen's touch neither scrolls the page nor calls up the system's text menu.
   A tap acts as a click (it opens the highlight, the figure or the link under it), a drag never also follows the link or opens the highlight it lies in, and controls in question cards keep their own behaviour.
-  The mode stays on for the next passage until Highlight is pressed again, Space i, or Esc once nothing else is open (a dialog, a comment box, the panel, the outline, a figure or a change note closes first); Pick and Highlight turn each other off.
+  The mode ends when the comment box opens, as Pick does, so the pen scrolls the page again whether the comment is saved or cancelled; press Highlight again for the next passage.
+  A tap or a drag that selects no text leaves the mode on; Highlight, Space i, or Esc once nothing else is open (a dialog, a comment box, the panel, the outline, a figure or a change note closes first) turns it off without a highlight, and Pick and Highlight turn each other off.
 - Element: press Pick in the top bar or Cmd+Shift+E, then click a paragraph, list item, table cell or row, table, heading, figure, image, code block, callout, card or key figure.
   The element under the cursor is outlined while hovering; the arrow keys widen to the enclosing element (a cell to its row, a row to its table) and back, Enter or a click opens the comment box, and Esc leaves pick mode.
   A commented element keeps a dashed outline and a numbered badge.

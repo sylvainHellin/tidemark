@@ -681,7 +681,7 @@
      the outline, a comment box being typed (on its text, else with a note that the text is gone), the focus and caret
      (a box in Vim NORMAL stays in NORMAL),
      and last the scroll position, kept on the blocks that were in view. Answers and notes come back from storage.
-     Highlight mode stays on. It waits while the reader is in the middle of something (a dialog, the palette, the
+     Highlight mode, when on, stays on. It waits while the reader is in the middle of something (a dialog, the palette, the
      figure viewer, a menu, a leader key, an input method composing, a mouse button held or a highlight drag, the
      element picker, a text selection, an image uploading into a box), runs one update at a time and resolves once
      the new version shows; scripts that add to the page (rounds.js) hear tidemark:live-update on window. */
@@ -3997,7 +3997,7 @@
               help: 'Pick an element; <kbd>\u2191</kbd> <kbd>\u2193</kbd> widen or narrow, <kbd>Enter</kbd> comments',
               when: function () { return reviewable() && !notesDlg; }, run: function () { setPick(!picking); } });
     command({ id: 'highlight', leader: 'i', name: 'Highlight mode', repeat: true, order: 65,
-              help: 'Drag over text with the pen or the mouse to comment on it; Esc leaves the mode',
+              help: 'Drag over text with the pen or the mouse to comment on it; the mode ends with that highlight, or with Esc',
               when: reviewable, run: function () { setHighlight(!highlighting); } });
     command({ id: 'export', leader: 'e', name: 'Export Markdown', keys: ['Mod+Shift+X'], order: 70, when: reviewable,
               help: 'Export comments, answers and notes as Markdown to the clipboard', run: function () { exportMd(); } });
@@ -4793,7 +4793,9 @@
        through the same path as a text selection. A finger still scrolls, and its long press still selects; a pen's
        touch has its default prevented, so iOS neither scrolls nor starts its own selection or callout. A pen's tap
        opens the highlight or follows the link under it, as a click does. Controls (question cards, buttons, boxes)
-       keep their own behaviour. The mode stays on for the next passage until the button, the command or Esc. */
+       keep their own behaviour. The mode ends as the comment box opens, as pick mode does, so the pen scrolls again
+       whether the comment is saved or cancelled; a tap or a drag that selects nothing leaves it on, and the button,
+       the command and Esc turn it off. */
     var highlighting = false, hlDrag = null, hlBtn = $('bn-hl');
     var hlLive = ui(el('div', 'bn-hl-live'));
     hlLive.hidden = true; /* hidden between drags, or a triple click's selection runs on into it */
@@ -4905,7 +4907,7 @@
       }
       if (d.kind === 'mouse') hlNoClick = Date.now();
       var r = hlRange(d.a, d.b);
-      if (r && norm(plain(r)).length >= 2) startText(r);
+      if (r && norm(plain(r)).length >= 2) { setHighlight(false); startText(r); }
     }, true);
     listen(document, 'pointercancel', function (e) { if (hlDrag && e.pointerId === hlDrag.id) hlEnd(); }, true);
     /* A pen: the drag its pointerdown just started (browsers send it before touchstart), or Safari's stylus touch. */

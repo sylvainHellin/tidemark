@@ -104,11 +104,12 @@ Status: accepted
 ## 2026-12-09 - Highlight in the page bar: a pen or mouse drag over text opens the comment box, and the panel button drops the comment count
 Why: on the iPad, commenting on text with the Pencil meant timing a long press, then hitting Add comment under the system's Copy and Find menu, and a missed press scrolled the page.
 Rule: Highlight sits after Pick; while it is on, a drag with a pen or a mouse selects whole words and its release opens the comment box through the same path as a text selection; a finger still scrolls and long-presses as before.
-Rule: the mode stays on until Highlight, Space i or Esc (once nothing else Esc closes is open); Pick and Highlight turn each other off.
+Rule: the mode ends with one highlight, as its comment box opens, the way pick mode ends with its pick, so the pen scrolls again whether the comment is saved or cancelled.
+Rule: a tap or a drag that selects no text leaves the mode on; Highlight, Space i or Esc (once nothing else Esc closes is open) turn it off without a highlight; Pick and Highlight turn each other off.
 Rule: text selection is turned off only during a drag, never for the whole mode, so a finger's long press still selects.
 Rule: the panel button shows the comment symbol, or on a page with question cards the question symbol and the answered count, never the number of comments.
-Rejected: a finger drag that highlights (the iPad would lose its one-finger scroll).
-Source: Sylvain, "a highlight mode, that would then automatically open the comment component, would be useful", 2026-12-09.
+Rejected: a finger drag that highlights (the iPad would lose its one-finger scroll); a mode that stays on for the next passage (after a comment the pen drew new highlights where Sylvain wanted to scroll).
+Source: Sylvain, "a highlight mode, that would then automatically open the comment component, would be useful", 2026-12-09; the end after one highlight: Sylvain, page comment export, 2026-12-27.
 Status: accepted
 
 ## 2026-12-09 - All pages is a command on every served page, Space h with Vim keys, and the app's palette finds it by "home"

@@ -1000,7 +1000,7 @@ class QuestionCards(Browser):
 
 class HighlightMode(Browser):
     """Highlight in the bar: a drag with a pen or a mouse selects whole words and opens the comment box at once; a
-    finger still scrolls, and the mode stays on until it is pressed again or Esc."""
+    finger still scrolls, and the mode ends with the highlight, as pick mode ends with its pick."""
 
     BODY = "<p id='a'>Alpha bravo charlie delta echo foxtrot.</p><p id='b'>Golf hotel india.</p>"
 
@@ -1058,13 +1058,16 @@ class HighlightMode(Browser):
         self.page.keyboard.press("Control+Enter")
         self.assertEqual(self.page.evaluate("bn.review.comments().map(c => [c.quote, c.body])"),
                          [["bravo charlie delta", "note one"]])
-        self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "true", "the mode stays on for the next passage")
+        self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "false", "one highlight ends the mode")
 
+        self.page.click("#bn-hl")
         self.mouse_drag(self.point("india", 3), self.point("Golf", 1))
         self.page.wait_for_selector(".anno-pop textarea")
         self.assertEqual(self.quote(), "Golf hotel india", "a drag backwards gives the same words in reading order")
         self.page.keyboard.press("Escape")
         self.assertFalse(self.page.locator(".anno-pop").count())
+        self.page.click("#bn-hl")
+        self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "true")
         self.page.keyboard.press("Escape")
         self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "false", "Esc with nothing open leaves the mode")
         self.mouse_drag(self.point("echo", 1), self.point("foxtrot", 2))
@@ -1082,6 +1085,49 @@ class HighlightMode(Browser):
         self.assertTrue(pen["touchstart"] and pen["touchmove"], "a pen's touch does not scroll the page")
         self.page.wait_for_selector(".anno-pop textarea")
         self.assertEqual(self.quote(), "Alpha bravo charlie")
+
+    def test_a_pen_highlight_ends_the_mode_and_the_pen_scrolls_again(self):
+        self.open(self.write(sections(self.BODY), "hl-once"))
+        a, b = self.point("Alpha", 1), self.point("charlie", 1)
+        pressed = "document.getElementById('bn-hl').getAttribute('aria-pressed')"
+        for close in ("save", "cancel"):
+            with self.subTest(close=close):
+                self.page.click("#bn-hl")
+                self.assertEqual(self.page.evaluate(pressed), "true")
+                self.pointer_drag("pen", a, b)
+                self.page.wait_for_selector(".anno-pop textarea")
+                self.assertEqual(self.quote(), "Alpha bravo charlie")
+                self.assertEqual(self.page.evaluate(pressed), "false", "off as soon as the comment box opens, as with Pick")
+                if close == "save":
+                    self.page.fill(".anno-pop textarea", "note")
+                    self.page.get_by_role("button", name="Save", exact=True).click()
+                else:
+                    self.page.get_by_role("button", name="Cancel", exact=True).click()
+                self.assertEqual(self.page.evaluate(pressed), "false")
+                pen = self.pointer_drag("pen", a, b)
+                self.assertFalse(any(pen.values()), "the browser gets every event of the next pen drag, so it scrolls")
+                self.assertFalse(self.page.locator(".anno-pop").count(), "and it starts no comment")
+        self.assertEqual(self.page.evaluate("bn.review.comments().map(c => c.quote)"), ["Alpha bravo charlie"])
+
+    def test_a_pen_drag_that_highlights_nothing_leaves_the_mode_on(self):
+        self.open(self.write(sections(self.BODY + "<p id='c'>\u00a7</p>"), "hl-nothing"))
+        self.page.click("#bn-hl")
+        x, y = self.point("\u00a7", 0)
+        self.pointer_drag("pen", (x - 2, y - 4), (x - 2, y + 4))
+        self.assertFalse(self.page.locator(".anno-pop").count(), "no text between the two ends")
+        self.assertTrue(self.page.evaluate("bn.review.highlighting()"), "a drag that selects nothing")
+        self.pointer_drag("pen", self.point("echo", 1), self.point("echo", 1))
+        self.assertTrue(self.page.evaluate("bn.review.highlighting()"), "a tap")
+        self.page.evaluate("""([a, b]) => { const ptr = (type, p) => document.getElementById('a').dispatchEvent(
+            new PointerEvent(type, { pointerType: 'pen', pointerId: 7, isPrimary: true, button: type === 'pointermove' ? -1 : 0,
+              buttons: 1, clientX: p[0], clientY: p[1], bubbles: true, cancelable: true }));
+          ptr('pointerdown', a); ptr('pointermove', b); ptr('pointercancel', b); }""",
+                           [self.point("Alpha", 1), self.point("charlie", 1)])
+        self.assertFalse(self.page.locator(".anno-pop").count())
+        self.assertTrue(self.page.evaluate("bn.review.highlighting()"), "a drag the system cancelled")
+        self.pointer_drag("pen", self.point("Alpha", 1), self.point("charlie", 1))
+        self.page.wait_for_selector(".anno-pop textarea")
+        self.assertEqual(self.quote(), "Alpha bravo charlie", "the mode still highlights")
 
     def test_a_tap_opens_a_comment_instead_of_starting_one(self):
         self.open(self.write(sections(self.BODY), "hl-tap"))
@@ -1110,11 +1156,13 @@ class HighlightMode(Browser):
         self.assertEqual(self.page.evaluate("location.hash"), "", "the drag's click does not follow the link")
         self.assertEqual(self.quote(), "lima mike")
         self.page.keyboard.press("Escape")
+        self.page.evaluate("bn.review.highlight(true)")
         self.mouse_drag(self.point("charlie", 1), self.point("delta", 2))
         self.page.wait_for_timeout(100)
         self.assertEqual(self.quote(), "charlie delta", "the drag's click does not open the highlight under it")
         self.assertEqual(self.page.input_value(".anno-pop textarea"), "")
         self.page.keyboard.press("Escape")
+        self.page.evaluate("bn.review.highlight(true)")
         p = self.point("kilo", 1)
         self.pointer_drag("pen", p, p)
         self.assertEqual(self.page.evaluate("location.hash"), "#zz", "a pen's tap follows the link")
@@ -5558,6 +5606,20 @@ class LiveMorph(Browser):
         self.page.click("#bn-hl")
         self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "false")
         self.assertFalse(self.page.evaluate("document.body.classList.contains('bn-highlighting')"))
+
+    def test_highlight_mode_stays_off_once_its_comment_box_is_open(self):
+        self.serve(live_body())
+        self.page.click("#bn-hl")
+        b = self.page.locator("#s1p1").bounding_box()
+        self.page.mouse.move(b["x"] + 5, b["y"] + 8)
+        self.page.mouse.down()
+        self.page.mouse.move(b["x"] + 90, b["y"] + 8, steps=4)
+        self.page.mouse.up()
+        self.page.fill(".anno-pop textarea", "draft")
+        self.edit(("Section 1 paragraph 3.", "Box edit."))
+        self.shows("Box edit.")
+        self.assertEqual(self.page.input_value(".anno-pop textarea"), "draft", "the box comes back with its text")
+        self.assertEqual(self.page.get_attribute("#bn-hl", "aria-pressed"), "false", "and the mode stays off")
 
     def test_an_update_waits_for_a_pen_highlight_drag(self):
         self.serve(live_body())
