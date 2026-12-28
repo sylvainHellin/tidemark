@@ -113,15 +113,17 @@ HTML_RE = re.compile(r"<html\b", re.I)
 BODY_RE = re.compile(r"<body(?:\s[^>]*)?>", re.I)
 DOCTYPE_RE = re.compile(r"\s*<!doctype[^>]*>", re.I)
 # An earlier round is inert: none of its scripts run (its own, report.js, nor those of frames in it), so nothing it
-# does reaches local storage, Send to agent or the page APIs, and it submits no form. Its links still open.
-ROUND_CSP = ("sandbox allow-popups allow-popups-to-escape-sandbox; script-src 'none'; object-src 'none'; "
-             "form-action 'none'")
+# does reaches local storage, Send to agent or the page APIs, and it submits no form. Its links still open, and a
+# file one leads to downloads.
+ROUND_CSP = ("sandbox allow-popups allow-popups-to-escape-sandbox allow-downloads; script-src 'none'; "
+             "object-src 'none'; form-action 'none'")
 # The compare view (?round=M&compare=N, ?compare=N) runs one script, the template's report.js under a fresh nonce,
 # to mark the changes; none of the page's own. Its sandbox has no same origin (no storage, cookies or page APIs)
-# and connect-src 'none', so it writes and sends nothing.
-COMPARE_CSP = ("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; script-src 'nonce-{nonce}'; "
-               "connect-src 'none'; object-src 'none'; form-action 'none'")
+# and connect-src 'none', so it writes and sends nothing; its links work as in the round view.
+COMPARE_CSP = ("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; "
+               "script-src 'nonce-{nonce}'; connect-src 'none'; object-src 'none'; form-action 'none'")
 FONT_EXT = {".woff", ".woff2", ".ttf", ".otf"}
+DOWNLOAD_EXT = {".xlsx", ".docx", ".pptx", ".csv"}  # sent as an attachment
 ROUND_BAR_STYLE = (".tm-round-bar{position:sticky;top:0;z-index:2147483000;display:flex;flex-wrap:wrap;"
                    "gap:.4rem 1rem;align-items:baseline;padding:.45rem 1rem;font:14px/1.4 system-ui,sans-serif;"
                    "background:#fff4c2;color:#3b3000;border-bottom:1px solid #d9c46a}.tm-round-bar a{color:inherit}")
@@ -256,6 +258,9 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("video/mp4", ".mp4")
 mimetypes.add_type("video/webm", ".webm")
 mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx")
+mimetypes.add_type("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx")
+mimetypes.add_type("application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx")
 
 
 def _lesson_file(url: str) -> Path | None:
@@ -405,8 +410,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(HTTPStatus.NOT_FOUND)
         if ext in PAGE_EXT:
             return self._page(real, rewrite=True)
-        # a font of the page's own, like the template's, is a cross-origin load for the sandboxed round view
-        return self._file(real, real.parent, headers={"Access-Control-Allow-Origin": "*"} if ext in FONT_EXT else None)
+        headers = None
+        if ext in FONT_EXT:  # like the template's, a cross-origin load for the sandboxed round view
+            headers = {"Access-Control-Allow-Origin": "*"}
+        elif ext in DOWNLOAD_EXT:
+            # in the reader's iframe, WebKit drops an Office file and shows a CSV as raw text unless it is an attachment,
+            # and behind the service worker it loses the file's name unless the header gives it
+            headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(rel.name, safe='')}"}
+        return self._file(real, real.parent, headers=headers)
 
     def _page(self, real: Path, rewrite: bool):
         """An HTML page with its review boot (and, under a root, its file:// links rewritten). Its file's revision

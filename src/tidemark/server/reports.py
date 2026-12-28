@@ -1,7 +1,7 @@
 """Report pages: the index of every .html page under the configured roots, and the links between them.
 
-Only indexed pages and the files they reference (stylesheets, scripts, images, fonts, linked PDFs) are
-served from a root; the rest of the folder stays unreachable. Pages written on one machine link the
+Only indexed pages and the files they reference (stylesheets, scripts, images, fonts, linked PDF, Office and
+CSV files) are served from a root; the rest of the folder stays unreachable. Pages written on one machine link the
 template and their neighbours by file:///Users/<name>/... or file:///home/<name>/... URLs; those are read
 as paths under the local home, so a page written on either machine resolves on the other, and the server
 rewrites them to its own URLs on the way out.
@@ -39,6 +39,7 @@ PAGE_EXT = {".html", ".htm"}
 ASSET_EXT = {
     ".css", ".js", ".mjs", ".json", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp",
     ".avif", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".mp4", ".webm", ".pdf",
+    ".xlsx", ".docx", ".pptx", ".csv",
 }
 # Images a reader pastes into a comment box, by their first bytes; a page's pasted images live in <stem>.assets/
 # beside it and are served with it (Index.is_allowed), though the page does not reference them.

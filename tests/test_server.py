@@ -206,6 +206,26 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(self.get("/nosuchroot/x.html")[0], 404)
         self.assertEqual(self.get("/code/org/repo/sync/plan.html")[0], 200)
 
+    def test_office_files_a_page_links_are_served_like_a_pdf(self):
+        area = self.home / "docs" / "area"
+        office = (".xlsx", ".docx", ".pptx", ".csv")
+        for ext in (".pdf", *office):
+            (area / f"linked{ext}").write_bytes(b"linked " + ext.encode())
+            (area / f"unlinked{ext}").write_bytes(b"not referenced")
+            (area / ".." / ".hidden" / f"private{ext}").write_bytes(b"hidden")
+            (area / f"leak{ext}").symlink_to(f"../.hidden/private{ext}")
+        (area / "files.html").write_text("<title>Files</title>" + "".join(
+            f'<a href="linked{ext}">file</a><a href="leak{ext}">leak</a><a href="../.hidden/private{ext}">hidden</a>'
+            for ext in (".pdf", *office)))
+        self.index.scan()
+        self.assertEqual(self.get("/documents/area/linked.pdf")[:2], (200, b"linked .pdf"))
+        for ext in (".pdf", *office):
+            for path in ("area/unlinked", "area/leak", ".hidden/private"):
+                self.assertEqual(self.get(f"/documents/{path}{ext}")[0], 404, path + ext)
+        self.assertEqual({ext: self.get(f"/documents/area/linked{ext}")[0] for ext in office}, dict.fromkeys(office, 200))
+        for ext in office:
+            self.assertEqual(self.get(f"/documents/area/linked{ext}")[1], b"linked " + ext.encode())
+
     def test_template_routes(self):
         status, body, ctype = self.get("/_template/report.css")
         self.assertEqual(status, 200)
