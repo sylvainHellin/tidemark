@@ -5,9 +5,12 @@
        native page zoom stopped, so a pinch never pushes lines off the screen,
      - a tap on the text with a finger or pen (not a mouse click, not on a control, not a scroll, a selection or a
        pinch) and Esc: focus mode, which hides the page's bar,
+     - on an iPhone or iPad, a tap on a link to a PDF opens it outside the iframe, which shows only its first page there,
      - the app's light or dark mode, and the page's own toggle followed by the app (theme.ts).
    Every listener is attached once per document; dressPage() may run many times while a page loads. */
 import { create } from 'zustand'
+import { isInstalled } from './auto-save'
+import { onIos } from './device'
 import { bindPageTheme } from './theme'
 
 const READER_CSS = new URL('reader.css', document.baseURI).href
@@ -196,7 +199,32 @@ const CONTROLS = [
   '.bn-pick-hint', '.anno-add', '.anno-pop', '.anno-drawer', '.anno-foot', '.q-meta',
 ].join(',')
 
+/** A click on a link to a PDF, on an iPhone or iPad: a tab of its own, by a target the link has for this click only (a
+    click the page cancels opens nothing). The Home Screen app has no tabs, and a new window of it on its own site has no
+    Done button, so there Safari takes the PDF by its own scheme (iOS 17 and later; https only, so an app on an http
+    address keeps the PDF in the iframe) and the app stays as it was. */
+function openPdf(e: MouseEvent) {
+  const a = (e.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href]')
+  if (e.defaultPrevented || !a || !/\.pdf$/i.test(a.pathname) || a.hasAttribute('target') || a.hasAttribute('download')) return
+  if (!isInstalled(window) || a.origin !== location.origin) {
+    const rel = a.getAttribute('rel')
+    a.target = '_blank'
+    a.relList.add('noopener')
+    setTimeout(() => {
+      a.removeAttribute('target')
+      if (rel === null) a.removeAttribute('rel')
+      else a.setAttribute('rel', rel)
+    })
+  } else if (a.protocol === 'https:') {
+    e.preventDefault()
+    location.href = `x-safari-${a.href}`
+  }
+}
+
 function wire(d: Document, w: Window, hooks: PageHooks) {
+  // in a browser before the page's own handlers, which may stop the click; in the Home Screen app after them, which may cancel it
+  if (onIos) w.addEventListener('click', openPdf, !isInstalled(window))
+
   /* ----- pinch: text size ----- */
   let pinch: { f0: number; anchor: Anchor; d0: number; gesture: boolean } | null = null
   let lastPinch = 0

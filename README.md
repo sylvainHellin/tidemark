@@ -135,6 +135,7 @@ A symlink is judged by the file it resolves to, so a link into a hidden folder o
 With a query string (`?round=N`, `?theme=`) it goes to the page itself, the query kept.
 A permanent link clicked in a page open in the app's reader opens its page in that same reader, online and offline: the app the redirect loads into the reader's frame hands its route to the reader around it and does not start.
 An ordinary link in such a page to another page of the library (a relative link) moves the reader's route to that page once the frame has loaded it, without loading it again or adding a history entry, so the app's title, the status in the page's bar and Copy link follow it, and Back and Forward move the route with the frame.
+On an iPhone or iPad, a link to a PDF in such a page opens in a new tab, or in Safari from the Home Screen app, since the reader's frame would show only its first page there; a link with a `target` or `download` attribute keeps its behaviour, and the views of earlier rounds and their changes still show the PDF in the frame.
 Before it answers, the server compares the modification times of every folder and page under the roots with those of its last scan, and rescans when one changed, so a page just written, moved, renamed or given another id resolves at once.
 It also rereads the id in each page it found, and rescans when a page no longer carries it.
 An unknown id gets a 404 page; an id that two pages share gets a 409 page listing both, since the server cannot choose between them.

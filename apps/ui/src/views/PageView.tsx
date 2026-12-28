@@ -21,6 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowUpRightIcon, BookmarkMinusIcon, BookmarkPlusIcon, CloudDownloadIcon, HouseIcon, LinkIcon, ListMinusIcon, ListPlusIcon, MoreHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { rootUrl, SETTABLE, STATUSES, type Item, type Status } from '@/lib/api'
+import { onMac } from '@/lib/device'
 import { copyText, useIsDesktop } from '@/lib/hooks'
 import { prefetchPages } from '@/lib/offline'
 import { barCommands } from '@/lib/page-commands'
@@ -450,8 +451,6 @@ const typingIn = (t: EventTarget | null) => {
 const scrollKey = (e: KeyboardEvent) =>
   !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === ' ' || (!e.shiftKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End)$/.test(e.key)))
 
-/* An iPad calls itself a Mac too, but has touch points and scrolls by a fraction of the window. */
-const onMac = navigator.platform.startsWith('Mac') && !navigator.maxTouchPoints
 /* Safari, and every browser on an iPhone or iPad */
 const inWebKit = navigator.vendor.startsWith('Apple')
 
@@ -460,7 +459,7 @@ const inWebKit = navigator.vendor.startsWith('Apple')
     four fifths of the whole window (it drops the scroll-padding for a page with a box placed on the window, such as the
     skip link report.js adds), and on macOS, in both, all of that height but 40 px where that is more. A line is 40 px,
     in WebKit on Linux the window's size less its scroll-padding to the power of two thirds. The page's scroll-behavior
-    decides whether it glides. */
+    decides whether it glides. An iPad scrolls by the fraction only. */
 function scrollAsKey(w: Window, e: KeyboardEvent) {
   const s = w.document.scrollingElement || w.document.documentElement
   const cs = w.getComputedStyle(s)
