@@ -546,12 +546,15 @@ class Handler(BaseHTTPRequestHandler):
     # /api/lessons/<slug>/review. These two answer them from the page's own address and record; nothing links them now.
     def _old_lesson(self, rest: str):
         """The answer to an old /lessons/<rest> link: a template file, or a redirect to the page or the file beside it.
-        None for what no page answers to and for what lies under a root named lessons, whose addresses are current."""
+        None for what no page answers to and for what lies under a root named lessons, whose addresses are current; a
+        folder there without its index.html is one a lesson may have moved away from."""
         slug, _, file = rest.partition("/")
         if slug == "_assets":
             return lambda: self._template(file)
-        if "lessons" in self.site.roots and os.path.exists(self.site.roots["lessons"] / rest):
-            return None
+        if "lessons" in self.site.roots:
+            here = self.site.roots["lessons"] / rest
+            if os.path.exists(here / "index.html" if file == "" else here):
+                return None
         e = self.index.lesson(slug)
         if e is None:
             return None

@@ -234,6 +234,21 @@ class OldAddresses(Folders):
         self.assertEqual(self.ask(f"/lessons/{SLUG}/index.html")[0], 200)
         self.assertEqual(self.follow(f"/lessons/{SLUG}/"), f"/lessons/{SLUG}/index.html")
 
+    def test_a_moved_lesson_is_reached_from_its_old_folder_when_the_folder_is_still_there(self):
+        """With the root lessons, for a lessons folder no other root serves; its other folders and files stay its own."""
+        self.cfg.roots = {"documents": self.docs / "area", "lessons": self.lessons}
+        self.write("area/empty.html", "<title>Empty</title>")
+        self.write("lessons/other/notes.txt", "x")
+        (self.docs / "area" / "moved").mkdir()
+        self.page.rename(self.docs / "area" / "moved" / "index.html")
+        self.serve()
+        moved = "/documents/moved/index.html"
+        for old in ("", "/", "/index.html"):
+            self.assertEqual(self.follow(f"/lessons/{SLUG}{old}"), moved, old)
+        status, headers, _ = self.ask(f"/lessons/{SLUG}/?round=2")
+        self.assertEqual((status, headers["Location"]), (302, "../../documents/moved/index.html?round=2"))
+        self.assertEqual(self.ask("/lessons/other/")[0], 404)
+
     def test_the_old_review_address_is_the_pages_one_record(self):
         self.serve()
         record, old = f"/api/reviews/{reports.review_id(SLUG)}", f"/api/lessons/{SLUG}/review"
