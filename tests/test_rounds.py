@@ -434,7 +434,7 @@ class RoundHistory(unittest.TestCase):
         self.own_font_round()
         status, _, headers = self.raw("/documents/area/fonts/own.woff2")
         self.assertEqual(status, 200)
-        # the round view's sandbox gives it an opaque origin, for which a font is a cross-origin (CORS) load
+        # the compare view's sandbox gives it an opaque origin, for which a font is a cross-origin (CORS) load
         self.assertEqual(headers.get("Access-Control-Allow-Origin"), "*")
         status, _, headers = self.raw("/documents/area/own.css")
         self.assertEqual(status, 200)

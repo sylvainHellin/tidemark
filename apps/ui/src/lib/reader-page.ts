@@ -145,6 +145,8 @@ export interface PageHooks {
   esc(): void
   /** Cmd+P (Ctrl+P): print the page, not the app around it */
   print(): void
+  /** a click on a link that the app opens by its own route: true when it does */
+  open(href: string, from: string): boolean
 }
 
 /** The browser's print shortcut, not Ctrl+P on a Mac, which moves up in a list or a text box. */
@@ -230,6 +232,14 @@ function openPdf(e: MouseEvent) {
 function wire(d: Document, w: Window, hooks: PageHooks) {
   // in a browser before the page's own handlers, which may stop the click; in the Home Screen app after them, which may cancel it
   if (onIos) w.addEventListener('click', openPdf, !isInstalled(window))
+
+  /* ----- links the app opens itself ----- */
+  w.addEventListener('click', (e) => {
+    const a = (e.target as Element | null)?.closest?.<HTMLAnchorElement>('a[href]')
+    if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    if (a.target || a.hasAttribute('download')) return
+    if (hooks.open(a.href, d.URL)) e.preventDefault()
+  })
 
   /* ----- pinch: text size ----- */
   let pinch: { f0: number; anchor: Anchor; d0: number; gesture: boolean } | null = null

@@ -19,6 +19,8 @@
    to that page in place (history.replaceState: the frame's navigation has made the history entry), so the title, the
    bar and Copy link follow it; the frame is made again only for a route it does not show already (a link of the app,
    Back over a route the app set), so following, Back and Forward load each page once.
+   An earlier round and a compare view (?round=, ?compare=) have a route of their own: the app takes the click on a link
+   to one, or from one back to the page, and sets the route (viewLink in router.ts).
    #/l/<slug>, the old lesson reader's route, is read as #/r/lessons/<slug>/ (router.ts): the server redirects the frame.
    "Download for offline" saves the page with its template files and images in the service worker's cache. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -31,7 +33,7 @@ import { prefetchPages } from '@/lib/offline'
 import { barCommands } from '@/lib/page-commands'
 import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, printKey, setPageFocus, topAnchor, useTextScale, type PageHooks } from '@/lib/reader-page'
 import { bindPageTheme, borrowPageTokens } from '@/lib/theme'
-import { appHash, framePage, hereUrl, navigate, pageHash, samePage, showsPage } from '@/lib/router'
+import { appHash, framePage, hereUrl, navigate, pageHash, samePage, showsPage, viewLink } from '@/lib/router'
 import { useStore } from '@/lib/store'
 import { onList, type TagList } from '@/lib/tags'
 import { cn } from '@/lib/utils'
@@ -551,7 +553,21 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
         window.print() /* an earlier round or a compare view: sandboxed, its window is closed to the app */
       }
     },
+    open: (href, from) => {
+      const to = viewLink(href, from)
+      if (to) navigate(pageHash(to))
+      return !!to
+    },
   }).current
+
+  // A compare view, whose window is closed to the app, sends the address of such a link instead (report.js)
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.source && e.source === frameRef.current?.contentWindow && typeof e.data?.tidemarkOpen === 'string') pageHooks.open(e.data.tidemarkOpen, src)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [src, pageHooks])
 
   // Cmd+P (Ctrl+P) in the app: the page's own print, as the page asks for with the focus in it
   useEffect(() => {
@@ -829,6 +845,12 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
           allow="clipboard-write"
           className="absolute inset-0 size-full border-0"
           onLoad={() => {
+            /* a compare view or another site: Back from it is no return over a permanent link (below) */
+            const closed = () => {
+              left.current = { href: '', entries: 0 }
+              frameRef.current?.contentWindow?.postMessage('tidemark:reader', '*') // a compare view then sends its links
+              setMerged(false)
+            }
             try {
               const d = frameRef.current?.contentDocument
               /* an ordinary link took the frame to another page of the library: the route follows it in place */
@@ -858,9 +880,9 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
                   setMerged(mountBar(d, actionsRef.current))
                   if (d.title) setTitle(d.title)
                 })
-              } else setMerged(false)
+              } else closed()
             } catch {
-              setMerged(false) /* another origin */
+              closed() /* another origin */
             }
             setReady(true)
           }}

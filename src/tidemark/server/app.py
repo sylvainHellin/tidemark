@@ -126,9 +126,10 @@ BODY_RE = re.compile(r"<body(?:\s[^>]*)?>", re.I)
 DOCTYPE_RE = re.compile(r"\s*<!doctype[^>]*>", re.I)
 # An earlier round is inert: none of its scripts run (its own, report.js, nor those of frames in it), so nothing it
 # does reaches local storage, Send to agent or the page APIs, and it submits no form. Its links still open, and a
-# file one leads to downloads.
-ROUND_CSP = ("sandbox allow-popups allow-popups-to-escape-sandbox allow-downloads; script-src 'none'; "
-             "object-src 'none'; form-action 'none'")
+# file one leads to downloads. Its sandbox keeps the origin, so the app's reader can open its links by a route of their
+# own; that is safe only while no script runs in it, so it never gets allow-scripts as well.
+ROUND_CSP = ("sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads; "
+             "script-src 'none'; object-src 'none'; form-action 'none'")
 # The compare view (?round=M&compare=N, ?compare=N) runs one script, the template's report.js under a fresh nonce,
 # to mark the changes; none of the page's own. Its sandbox has no same origin (no storage, cookies or page APIs)
 # and connect-src 'none', so it writes and sends nothing; its links work as in the round view.
@@ -389,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = Path(rel).parts
         if not rel or ".." in parts or hidden(parts) or Path(rel).suffix.lower() not in ASSET_EXT:
             return self.send_error(HTTPStatus.NOT_FOUND)
-        # an earlier round is sandboxed to an opaque origin, for which a font is a cross-origin (CORS) load
+        # a compare view is sandboxed to an opaque origin, for which a font is a cross-origin (CORS) load
         cors = {"Access-Control-Allow-Origin": "*"} if Path(rel).suffix.lower() in FONT_EXT else None
         return self._file(TEMPLATE_DIR / rel, TEMPLATE_DIR, headers=cors)
 

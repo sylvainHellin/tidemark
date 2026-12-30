@@ -139,6 +139,16 @@ export function showsPage(w: Window | null | undefined, url: string): boolean {
   }
 }
 
+/** The url of a link that leads to an earlier round or a compare view of a page (?round=, ?compare=), or from one back
+    to its page; null for any other. from: the address of the document the link is in. The app opens these by a route of
+    their own, since a compare view is closed to it: it could not follow the frame there. */
+export function viewLink(href: string, from: string): string | null {
+  if (!href.startsWith(APP_ROOT.href) || href.split('#')[0] === from.split('#')[0]) return null // a section of the same document
+  const view = (u: string) => /[?&](round|compare)=/.test(u.split('#')[0])
+  if (!view(href) && !(view(from) && samePage(href, from))) return null
+  return '/' + href.slice(APP_ROOT.href.length)
+}
+
 /** The url the reader's route names (#/r/<url>) for the page its frame w shows, once an ordinary link in a page has
     taken the frame there: the list's url for a page it has, else the page's path for a page with report.js (one
     written after the list was loaded). Null for anything else, which leaves the route alone: a document of another
