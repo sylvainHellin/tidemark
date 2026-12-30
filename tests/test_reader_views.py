@@ -25,7 +25,8 @@ from tidemark.server import rounds
 PARAS = "".join(f"<p>Paragraph {i} of the page.</p>" for i in range(300)) + "<h2>The very end</h2>"
 LINKS = """<p><a id="round" href="?round=1">Round</a> <a id="compare" href="?compare=1">Compare</a>
 <a id="out" href="OUT">Out</a> <a id="mockup" href="sub/mockup.html">Mockup</a> <a id="gone" href="nobody.html">Gone</a>
-<a id="unknown" href="/p/nobody">Unknown</a></p>"""
+<a id="unknown" href="/p/nobody">Unknown</a> <a id="other" href="plain.html">Other</a>
+<a id="by-id" href="/p/a-page?compare=1">Changes, by id</a></p>"""
 
 
 class _Outside(BaseHTTPRequestHandler):
@@ -121,6 +122,24 @@ class Views(_Views):
         self.back()
         self.shows("a.html%3Fround%3D1", "Before", "Round 1 of 1")
         self.back()
+        self.shows("a.html", "Now")
+
+    def test_back_into_a_compare_view_from_another_page(self):
+        self.opened()
+        self.frame.locator("#compare").click()
+        self.shows("a.html%3Fcompare%3D1", "Now", "Changes from round 1")
+        self.frame.locator("#other").click()
+        self.shows("plain.html", "Plain")
+        self.back()
+        self.shows("a.html%3Fcompare%3D1", "Now", "Changes from round 1")
+        self.back()
+        self.shows("a.html", "Now")
+
+    def test_the_live_page_from_a_compare_view_opened_by_id(self):
+        self.opened()
+        self.frame.locator("#by-id").click()
+        expect(self.frame.locator(".tm-round-bar strong")).to_contain_text("Changes from round 1")
+        self.frame.get_by_role("link", name="Live page").click()
         self.shows("a.html", "Now")
 
     def test_back_from_a_site_outside_returns_to_the_page(self):
