@@ -55,6 +55,7 @@ class _Views(_InApp):
             "mockup.html": PLAIN.replace("Plain", "Mockup"),
             "app.html": PLAIN.replace("Plain", "An app").replace("<title>", '<meta name="tidemark-kind" content="app"><title>')
                              .replace("</body>", PARAS + "</body>"),
+            "scripted.html": page_of("scripted", "Scripted app", links, '<meta name="tidemark-kind" content="app">'),
         }
         old = page_of("a-page", "Before", links + PARAS.replace("very", "old")).encode()
         kept = {"n": 1, "at": 1.7e9, "session": "", "title": "Before"}
@@ -141,6 +142,18 @@ class Views(_Views):
         self.page.get_by_role("menuitem", name="Reload the page").click()
         expect(self.page.locator("iframe[data-first]")).to_have_count(0)
         self.shows("a.html%3Fcompare%3D1", "Now", "Changes from round 1")
+
+
+    def test_an_app_page_with_report_js_opens_once(self):
+        self.page.goto(self.base + "/#/lessons")
+        self.page.evaluate("""() => { window.moves = 0;
+          for (const f of ['pushState', 'replaceState']) { const was = history[f].bind(history); history[f] = (...a) => { moves++; was(...a) } } }""")
+        self.page.evaluate("location.hash = '#/r/documents%2Fscripted.html'")
+        expect(self.page).to_have_url(self.base + "/#/app/documents%2Fscripted.html")
+        expect(self.page.frame_locator("iframe").locator("h1")).to_have_text("Scripted app")
+        self.page.wait_for_timeout(1000)
+        expect(self.page).to_have_url(self.base + "/#/app/documents%2Fscripted.html")
+        self.assertLessEqual(self.page.evaluate("moves"), 1)
 
 
 class ViewsWebKit(Views):

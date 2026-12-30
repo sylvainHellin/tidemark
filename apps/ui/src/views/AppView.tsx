@@ -52,9 +52,10 @@ export function AppView({ url, backHash }: { url: string; backHash: string }) {
         className="min-h-0 w-full flex-1 border-0"
         onLoad={(e) => {
           try {
-            /* an ordinary link to a page of the lists: the page reader shows it, with its own bar */
+            /* an ordinary link to a page of the lists: the page reader shows it, with its own bar; the app's own
+               page, which a report.js in it would make look like one, stays here */
             const at = e.currentTarget.contentWindow && framePage(e.currentTarget.contentWindow, useStore.getState().pages)
-            if (at) return navigate(pageHash(at), { replace: true })
+            if (at && !samePage(at, url)) return navigate(pageHash(at), { replace: true })
             setOwn(e.currentTarget.contentDocument?.title || '')
             onPrintKey(e.currentTarget.contentWindow!, print)
           } catch {
