@@ -258,7 +258,8 @@ class Site:
     """What the server publishes: roots, the repo template and the folders that alias it; never its data folder."""
 
     def __init__(self, roots: dict[str, Path], template: Path, aliases: list[Path], data_dir: Path,
-                 home: Path | None = None):
+                 home: Path | None = None, lessons_dir: Path | None = None):
+        self.lessons_dir = lessons_dir  # only for the old addresses of its pages (Index.lesson)
         self.roots = {name: Path(p) for name, p in roots.items()}
         self.data_dir = Path(data_dir)
         self.template = Path(template)
@@ -344,7 +345,7 @@ class Index:
         self.keys: dict[str, list[str]] = {}  # review key -> URLs of the listed pages carrying it
         self.reviews: dict[str, str] = {}  # review id of a page -> its key
         self.page_keys: dict[Path, tuple[str, str]] = {}  # resolved page file -> (its key, its URL)
-        self.ids: list[tuple[str, str, Path]] = []  # (key, URL, file) of every listed page and page part of one
+        self.served: list[dict] = []  # the entries and, in the same form, the pages that are part of another
         self.warned: set[str] = set()  # keys already reported as shared
         self.built = 0.0
         self.last_miss_scan = 0.0
@@ -369,7 +370,7 @@ class Index:
         listed: set[Path] = set()  # a page reached through a symlink as well is listed once, under its target
         found_pages: list[tuple[Path, dict, str | None, list]] = []  # listing candidates, in walk order
         below_of: dict[Path, set[Path]] = {}  # page file -> the page files it links in a folder below its own
-        ids: list[tuple[str, str, Path]] = []  # (key, URL, file) of every listing candidate, part of a page or not
+        served: list[dict] = []
         for name, root in site.roots.items():
             if not root.is_dir():
                 continue
@@ -442,12 +443,12 @@ class Index:
             if real not in part_of:
                 part_of |= below_of[real]
         for real, entry, doc_id, sessions in found_pages:
-            ids.append((review_key(doc_id, entry["url"]), entry["url"], real))
+            key = review_key(doc_id, entry["url"])
+            full = {**entry, "key": key, "doc_id": doc_id, "file": real, "slug": None, "sessions": sessions}
+            served.append(full)
             if real in part_of and entry["kind"] != "app":  # an app stays one whichever page links it
                 continue
-            key = review_key(doc_id, entry["url"])
             keys.setdefault(key, []).append(entry["url"])
-            full = {**entry, "key": key, "doc_id": doc_id, "file": real, "slug": None, "sessions": sessions}
             if entry["kind"] == "lesson":
                 full["slug"] = inplace_slug(entry["url"])
             elif entry["kind"] != "app":
@@ -464,7 +465,7 @@ class Index:
             self.pages, self.allowed, self.built = pages, allowed, time.time()
             self.entries, self.stamps, self.scan_started = entries, stamps, started
             self.keys, self.reviews, self.page_keys, self.warned = keys, reviews, page_keys, set(shared)
-            self.ids = ids
+            self.served = served
 
     def changed(self) -> bool:
         """Whether a folder or page under the roots changed since the last scan, judged by their mtimes. A stamp
@@ -559,6 +560,12 @@ class Index:
                 return None
         return None
 
+    def _catch_up(self) -> None:
+        """Scan when anything under the roots changed since the last scan."""
+        asked = time.time_ns()
+        if self.changed():
+            self.refresh(asked)
+
     def permalink(self, doc_id: str) -> list[str]:
         """The URLs of the pages whose data-doc-id is doc_id, for /p/<id>: listed pages, marked or not, and pages
         part of another.
@@ -570,11 +577,9 @@ class Index:
 
         def look() -> list[tuple[str, Path]]:
             with self.lock:
-                return [(url, file) for key, url, file in self.ids if key == doc_id]
+                return [(e["url"], e["file"]) for e in self.served if e["key"] == doc_id]
 
-        asked = time.time_ns()
-        if self.changed():
-            self.refresh(asked)
+        self._catch_up()
         found = look()
         if not all(file_doc_id(f) == doc_id for _, f in found):  # changed after that check
             self.refresh(time.time_ns())
@@ -596,11 +601,23 @@ class Index:
             return list(self.keys.get(key, []))
 
     def lesson(self, slug: str) -> dict | None:
-        """The page an old lesson link or a lesson job names: by the folder a tutor lesson lies in (<slug>/index.html),
-        its data-doc-id, or inplace_slug(url)."""
-        entries = self.all_entries()
-        return next((e for e in entries if e["file"].name == "index.html" and e["file"].parent.name == slug), None) \
-            or next((e for e in entries if slug in (e["doc_id"], inplace_slug(e["url"]))), None)
+        """The served page a former lesson address names, as an entry (all_entries()), listed or part of another page:
+        <lessons_dir>/<slug>/index.html unless it has an id of its own that is not the slug, else the one page whose
+        data-doc-id is the slug, else the page whose inplace_slug(url) it is. None when there is no such page or
+        several, since a wrong one would get the lesson's comments. Old links, the old review address, lesson jobs and
+        the migration all ask here."""
+        if slug in ("", ".", "..") or "/" in slug:
+            return None
+        self._catch_up()
+        with self.lock:
+            served = self.served
+        if self.site.lessons_dir is not None:
+            own = _resolve(self.site.lessons_dir / slug / "index.html")
+            page = next((e for e in served if e["file"] == own), None)
+            if page is not None and page["key"] in (slug, page["url"]):
+                return page
+        found = [e for e in served if e["key"] == slug] or [e for e in served if inplace_slug(e["url"]) == slug]
+        return found[0] if len(found) == 1 else None
 
     def page_file(self, url: str) -> tuple[Path, str] | None:
         """The file behind a page's server URL and its root name, when the URL names a page that may be served

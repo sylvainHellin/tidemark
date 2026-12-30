@@ -106,7 +106,7 @@ class LessonsArePages(Folders):
         for path, to in ((folder + "/", "index.html"), (folder, f"{SLUG}/index.html"),
                          (folder + "/?round=2", "index.html?round=2")):
             status, headers, _ = self.ask(path)
-            self.assertEqual((status, headers["Location"]), (301, to), path)
+            self.assertEqual((status, headers["Location"]), (302, to), path)
         self.assertEqual(self.ask("/documents/lessons/")[0], 404, "a folder without a page has no address")
         self.assertEqual(self.ask("/documents/lessons/_data/")[0], 404)
 
@@ -125,7 +125,7 @@ class LessonsArePages(Folders):
         self.assertEqual(list(self.items()), [f"/lessons/{SLUG}/index.html"])
         self.assertEqual(self.ask(f"/lessons/{SLUG}/index.html")[0], 200)
         status, headers, _ = self.ask(f"/lessons/{SLUG}/")
-        self.assertEqual((status, headers["Location"]), (301, "index.html"))
+        self.assertEqual((status, headers["Location"]), (302, "index.html"))
         self.assertEqual(self.ask("/lessons/_assets/report.css")[0], 200)
 
 
@@ -135,7 +135,7 @@ class OldAddresses(Folders):
     def follow(self, path: str) -> str:
         """Where a browser at `path` lands: the redirect resolved against it."""
         status, headers, _ = self.ask(path)
-        self.assertEqual(status, 301, path)
+        self.assertEqual(status, 302, path + ": a browser may not keep the answer, since the page can move")
         return urljoin(path, headers["Location"])
 
     def test_every_old_address_goes_to_the_page_with_its_query(self):
@@ -148,6 +148,76 @@ class OldAddresses(Folders):
             self.assertEqual(self.follow(old), new, old)
         self.assertEqual(self.ask("/lessons/2026-01-02_no-such/")[0], 404)
         self.assertEqual(self.ask("/lessons/_assets/report.css")[0], 200)
+
+    def other(self, rel: str, doc_id: str | None, text: str = LESSON) -> str:
+        """Another page, with an id of its own or none; its URL."""
+        self.write(rel, text.replace(f' data-doc-id="{SLUG}"', f' data-doc-id="{doc_id}"' if doc_id else ""))
+        return "/documents/" + rel
+
+    def both(self, url: str | None):
+        """The old address and the old review address name the page at url, or none."""
+        old, alias = f"/lessons/{SLUG}/", f"/api/lessons/{SLUG}/review"
+        if url is None:
+            self.assertEqual((self.ask(old)[0], self.ask(alias)[0]), (404, 404))
+            return
+        self.assertEqual(self.follow(old), url)
+        entry = next(e for e in self.index.all_entries() if e["url"] == url)
+        note = {"notes": f"of {url}"}
+        self.json(alias, "POST", {"data": note})
+        self.assertEqual(self.json(f"/api/reviews/{reports.review_id(entry['key'])}")["data"], note)
+
+    def test_a_folder_of_the_same_name_elsewhere_is_another_page(self):
+        for rel in (f"aaa/{SLUG}/index.html", f"zzz/{SLUG}/index.html"):  # before and after lessons/ in any walk
+            self.other(rel, rel[:3])
+        self.serve()
+        self.both(URL)
+        self.assertEqual(self.json(f"/api/reviews/{reports.review_id('aaa')}")["updated"], 0)
+
+    def test_a_moved_lesson_is_found_by_its_id_and_never_by_a_folder_name(self):
+        self.page.rename(self.docs / "moved.html")
+        self.other(f"aaa/{SLUG}/index.html", "aaa")
+        self.serve()
+        self.both("/documents/moved.html")
+        (self.docs / "moved.html").unlink()
+        self.both(None)
+
+    def test_a_page_with_another_id_in_the_lessons_folder_is_not_the_lesson(self):
+        self.other(f"lessons/{SLUG}/index.html", "something-else")
+        self.serve()
+        self.both(None)
+        self.other("area/moved.html", SLUG)
+        self.both("/documents/area/moved.html")
+
+    def test_the_lessons_folder_is_enough_for_a_page_without_an_id(self):
+        self.other(f"lessons/{SLUG}/index.html", None)
+        self.serve()
+        self.both(URL)
+
+    def test_several_pages_with_the_id_give_no_answer_unless_one_is_the_lessons_folder(self):
+        self.other("a.html", SLUG)
+        self.serve()
+        self.assertEqual(self.follow(f"/lessons/{SLUG}/"), URL)
+        self.assertEqual(self.ask(f"/api/lessons/{SLUG}/review")[0], 409, "their comments are not synced")
+        self.page.rename(self.docs / "b.html")
+        self.assertEqual(self.ask(f"/lessons/{SLUG}/")[0], 404)
+
+    def test_a_lesson_that_another_page_holds_or_that_lost_its_tag_keeps_its_old_addresses(self):
+        self.write("lessons/index.html", f'<html data-doc-id="all"><body><a href="{SLUG}/index.html">one</a></body></html>')
+        self.serve()
+        self.assertNotIn(URL, self.items())
+        self.assertEqual(self.follow(f"/lessons/{SLUG}/"), URL)
+        self.page.write_text(LESSON.replace('content="lesson"', 'content="report"'))
+        for slug in (SLUG, reports.inplace_slug(URL)):
+            self.assertEqual(self.follow(f"/lessons/{slug}/"), URL)
+
+    def test_a_page_under_a_root_named_lessons_keeps_its_address(self):
+        own = self.home / "own" / SLUG / "index.html"
+        own.parent.mkdir(parents=True)
+        own.write_text(LESSON.replace(SLUG, "own"))
+        self.cfg.roots["lessons"] = self.home / "own"
+        self.serve()
+        self.assertEqual(self.ask(f"/lessons/{SLUG}/index.html")[0], 200)
+        self.assertEqual(self.follow(f"/lessons/{SLUG}/"), f"/lessons/{SLUG}/index.html")
 
     def test_the_old_review_address_is_the_pages_one_record(self):
         self.serve()

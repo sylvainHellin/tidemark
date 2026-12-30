@@ -43,7 +43,7 @@
                                  <stem>.assets/<YYYYmmdd-HHMMSS>-<sha8>.<ext>, a name the server makes;
                                  {"path": absolute file path, "url": where the page loads it}; 403 other origin,
                                  404 page not served, 400 empty, 413 too large (unread), 415 not an image
-  GET  /lessons/<slug>/...       old links: a 301 to the page or file under its root, the query kept (_old_lesson);
+  GET  /lessons/<slug>/...       old links: a redirect to the page or file under its root, the query kept (_old_lesson);
                                  /lessons/_assets/... still answers with the template's files
   GET  /api/projects             open projects and areas of the vault
   GET  /api/theme.css            the app theme's tokens, renamed --pg-*, for the app's own colours and fonts (theme.py)
@@ -83,6 +83,7 @@ import hashlib
 import html
 import json
 import mimetypes
+import os
 import re
 import secrets
 import sys
@@ -517,9 +518,10 @@ class Handler(BaseHTTPRequestHandler):
         return boot
 
     def _moved(self, location: str):
-        """A 301 to a location relative to the address asked for (it also works behind a path prefix), the query kept."""
+        """A 302 to a location relative to the address asked for (it also works behind a path prefix), the query kept;
+        temporary, since a browser would keep the answer after the page has moved."""
         query = urlsplit(self.path).query
-        self.send_response(HTTPStatus.MOVED_PERMANENTLY)
+        self.send_response(HTTPStatus.FOUND)
         self.send_header("Location", location + (f"?{query}" if query else ""))
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -527,13 +529,15 @@ class Handler(BaseHTTPRequestHandler):
     # Lessons had addresses of their own once: /lessons/<slug>/<file>, /lessons/page-<hash> and
     # /api/lessons/<slug>/review. These two answer them from the page's own address and record; nothing links them now.
     def _old_lesson(self, rest: str):
-        """The answer to an old /lessons/<rest> link: a template file, or a 301 to the page or its file. None for any
-        other, which the root `lessons` may serve."""
+        """The answer to an old /lessons/<rest> link: a template file, or a redirect to the page or the file beside it.
+        None for what no page answers to and for what lies under a root named lessons, whose addresses are current."""
         slug, _, file = rest.partition("/")
         if slug == "_assets":
             return lambda: self._template(file)
+        if "lessons" in self.site.roots and os.path.exists(self.site.roots["lessons"] / rest):
+            return None
         e = self.index.lesson(slug)
-        if e is None or e["url"].startswith(f"/lessons/{slug}/"):
+        if e is None:
             return None
         url = e["url"] if file in ("", "index.html") else e["url"].rsplit("/", 1)[0] + "/" + quote(file)
         return lambda: self._moved("../" * (urlsplit(self.path).path.count("/") - 1) + url.lstrip("/"))
@@ -959,7 +963,8 @@ def serve(cfg: Config, args) -> None:
 
 def scanned_index(cfg: Config) -> Index:
     """The page index of the config's roots, scanned once."""
-    index = Index(Site(cfg.roots, TEMPLATE_DIR, [*cfg.template_aliases, cfg.lessons_dir / "_assets"], cfg.data_dir))
+    index = Index(Site(cfg.roots, TEMPLATE_DIR, [*cfg.template_aliases, cfg.lessons_dir / "_assets"], cfg.data_dir,
+                       lessons_dir=cfg.lessons_dir))
     index.scan()
     return index
 
