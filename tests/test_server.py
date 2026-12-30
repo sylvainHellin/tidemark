@@ -604,20 +604,22 @@ class ServerRoutes(unittest.TestCase):
         self.index.scan()
         self.assertIn("/documents/area/loopy/page.html", {p["url"] for p in self.pages()})
 
-    def test_a_page_part_of_another_keeps_its_permalink(self):
-        """A page part of another, with its own data-doc-id, is not listed and has no review key of its own, but
-        /p/<id> still opens it."""
+    def test_a_linked_page_with_its_own_id_is_a_page_of_its_own(self):
+        """A page below another that links it is listed and keeps its comments in sync when it has a data-doc-id; the
+        template's placeholder is none. What it links below itself is part of it, not of the page above."""
         topic = self.home / "docs" / "area" / "permtopic"
-        (topic / "designs").mkdir(parents=True)
-        (topic / "page.html").write_text('<title>Owner</title><a href="designs/a.html">A</a>')
-        (topic / "designs" / "a.html").write_text(REVIEW_PAGE.format(id="part-own-id"))
+        (topic / "designs" / "deep").mkdir(parents=True)
+        (topic / "page.html").write_text('<title>Owner</title><a href="designs/a.html">A</a><a href="designs/b.html">B</a>')
+        (topic / "designs" / "a.html").write_text(REVIEW_PAGE.format(id="part-own-id").replace(
+            "</body>", '<a href="deep/c.html">C</a></body>'))
+        (topic / "designs" / "b.html").write_text(REVIEW_PAGE.format(id="report-slug"))
+        (topic / "designs" / "deep" / "c.html").write_text("<title>C</title>")
         self.index.scan()
-        url = "/documents/area/permtopic/designs/a.html"
-        self.assertNotIn(url, {p["url"] for p in self.pages()})
-        self.assertNotIn(url, self.items())
-        self.assertNotIn(reports.review_id("part-own-id"), self.index.reviews)
-        self.assertNotIn("part-own-id", self.index.keys)
-        self.assertEqual(self.landing("/p/part-own-id"), url)
+        base = "/documents/area/permtopic/"
+        self.assertEqual({u for u in self.items() if u.startswith(base)}, {base + "page.html", base + "designs/a.html"})
+        self.assertEqual(self.boot(base + "designs/a.html")["path"], f"reviews/{reports.review_id('part-own-id')}")
+        self.assertEqual(self.get(f"/api/reviews/{reports.review_id('part-own-id')}")[0], 200)
+        self.assertEqual(self.landing("/p/part-own-id"), base + "designs/a.html")
 
     def test_a_link_inside_an_html_comment_does_not_make_a_page_part_of_another(self):
         topic = self.home / "docs" / "area" / "commented"

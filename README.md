@@ -137,7 +137,8 @@ Links from when lessons had addresses of their own still work: `/lessons/<slug>/
 The page is `<lessons_dir>/<slug>/index.html` (unless it has another `data-doc-id`), else the one page whose `data-doc-id` is the slug, else the one of that hash; with none or several the answer is 404, never a guess by a folder's name.
 A file below it is served as any file of a page is, only when the page links or loads it.
 Under a root it serves pages and the files they link, never hidden folders (`.git`, `.agents`, dotfiles) or build folders (`node_modules`, `dist`, ...), with one exception: a repo's `.sync/`, where agents save the pages a person reads.
-An HTML file that a listed page links, in a folder below that page's folder at any depth, is part of the page: served but not listed; a file linked only from such a file stays listed.
+A page with a `data-doc-id` of its own (the template's `report-slug` is none) is always listed, with its comments synced, whichever page links it.
+An HTML file without one that a listed page links, in a folder below that page's folder at any depth, is part of the page: served but not listed; a file linked only from such a file stays listed.
 A symlink is judged by the file it resolves to, so a link into a hidden folder or out of every root is refused, and a link to a servable page is listed once, under the target's own URL.
 
 `/p/<id>` is a page's permanent link: a 302, never cached, to the address of the page whose `data-doc-id` is `<id>`, the query and the section kept, so a tab opens it in the app's reader as a link from the list does.

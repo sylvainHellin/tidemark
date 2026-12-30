@@ -216,10 +216,10 @@ class OldAddresses(Folders):
         self.page.rename(self.docs / "b.html")
         self.assertEqual(self.ask(f"/lessons/{SLUG}/")[0], 404)
 
-    def test_a_lesson_that_another_page_holds_or_that_lost_its_tag_keeps_its_old_addresses(self):
+    def test_a_lesson_an_overview_links_or_that_lost_its_tag_is_listed_and_keeps_its_old_addresses(self):
         self.write("lessons/index.html", f'<html data-doc-id="all"><body><a href="{SLUG}/index.html">one</a></body></html>')
         self.serve()
-        self.assertNotIn(URL, self.items())
+        self.assertIn(URL, self.items())
         self.assertEqual(self.follow(f"/lessons/{SLUG}/"), URL)
         self.page.write_text(LESSON.replace('content="lesson"', 'content="report"'))
         for slug in (SLUG, reports.inplace_slug(URL)):

@@ -406,7 +406,7 @@ class Index:
                     allowed.add(real)
                     for ref in REF_RE.findall(text):
                         self._allow_asset(site.target(ref, p.parent), allowed, known)
-                    # Pages it links in a folder below its own are part of it, not listed. Its links are read
+                    # Pages without an id it links in a folder below its own are part of it. Its links are read
                     # from the page's own folder, as the browser reads them at its URL, whichever path (the file
                     # or a symlink to it) the walk meets first; a link inside an HTML comment does not count.
                     below = below_of.setdefault(real, set())
@@ -439,13 +439,14 @@ class Index:
                     d = DOC_ID_RE.search(text[:KIND_HEAD])
                     doc_id = html.unescape(d.group(1)) if d else None
                     found_pages.append((real, entry, doc_id, page_sessions(text[:KIND_HEAD])))
-        # Listing is decided after the walk. A page linked from a listed page, in a folder below that page's, is
-        # part of it: served but not listed, though /p/<id> still opens it. A link always goes deeper, so the
-        # shallower pages settle first; a page hidden this way hides nothing.
+        # Listing is decided after the walk. A page without an id of its own that a listed page links, in a folder
+        # below that page's, is part of it: served but not listed. A link always goes deeper, so the shallower pages
+        # settle first; a page hidden this way hides nothing.
+        own_id = {real for real, entry, doc_id, _ in found_pages if review_key(doc_id, entry["url"]) != entry["url"]}
         part_of: set[Path] = set()
         for real, *_ in sorted(found_pages, key=lambda f: len(f[0].parts)):
             if real not in part_of:
-                part_of |= below_of[real]
+                part_of |= below_of[real] - own_id
         for real, entry, doc_id, sessions in found_pages:
             key = review_key(doc_id, entry["url"])
             full = {**entry, "key": key, "doc_id": doc_id, "file": real, "slug": None, "sessions": sessions}
@@ -571,8 +572,7 @@ class Index:
             self.refresh(asked)
 
     def permalink(self, doc_id: str) -> list[str]:
-        """The URLs of the pages whose data-doc-id is doc_id, for /p/<id>: listed pages, marked or not, and pages
-        part of another.
+        """The URLs of the pages whose data-doc-id is doc_id, for /p/<id>, marked or not.
         Any change under the roots since the last scan (a page written, moved, renamed or edited) rescans first,
         with no rate limit, since a stale answer would send the reader to the wrong page or hide a duplicate; and
         each page found must still carry the id when read now, else the index rescans again."""
@@ -581,7 +581,7 @@ class Index:
 
         def look() -> list[tuple[str, Path]]:
             with self.lock:
-                return [(e["url"], e["file"]) for e in self.served if e["key"] == doc_id]
+                return [(e["url"], e["file"]) for e in self.entries if e["key"] == doc_id]
 
         self._catch_up()
         found = look()
