@@ -589,7 +589,13 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       if (s.kind === 'network-first') {
         return networkFirst(e, s).then(function (res) {
           return s.key === ITEMS ? overlay(res, s.began) : res
-        }).catch(function () { return fail(req) })
+        }).catch(function () {
+          if (s.key !== scope || req.mode !== 'navigate') return fail(req)
+          return savedShells(s).then(function (saved) { // the root, where a page's house leads: the phone entry point's app
+            var app = scope + 'app/'
+            return saved.indexOf(app) >= 0 ? Response.redirect(app, 302) : fail(req)
+          }, function () { return fail(req) })
+        })
       }
       return lookup(s).then(function (hit) {
         if (hit) {

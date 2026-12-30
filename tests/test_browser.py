@@ -6893,8 +6893,40 @@ class HomeByName(InApp):
                 self.page.keyboard.press("Escape")
 
 
+class HomeButton(InApp):
+    """The house at the left end of the bar: the page draws it when it is opened alone from the server; in the app the
+    bar carries the app's own (Back to the list), so there is one house in either view."""
+
+    DOC_ID = "home-button"
+
+    def test_a_page_opened_alone_has_a_house_that_opens_the_library(self):
+        self.page.goto(self.base + "/documents/page.html")
+        home = self.page.locator(".bn-bar").get_by_role("link", name="All pages")
+        expect(home).to_be_visible()
+        self.assertTrue(home.evaluate("a => a === document.querySelector('.bn-bar-in').firstElementChild"))
+        home.click()
+        self.page.wait_for_url(re.compile(re.escape(self.base) + r"/(#/)?$"))
+        self.page.get_by_role("link", name="Page").first.wait_for()
+
+    def test_the_house_fits_a_phone_with_the_more_button_on_screen(self):
+        self.page.set_viewport_size({"width": 375, "height": 700})
+        self.page.goto(self.base + "/documents/page.html")
+        expect(self.page.locator(".bn-bar").get_by_role("link", name="All pages")).to_be_visible()
+        self.assertLessEqual(self.page.evaluate("document.getElementById('bn-more').getBoundingClientRect().right"), 375)
+
+    def test_in_the_app_the_bar_has_only_the_apps_house(self):
+        self.open_app()
+        expect(self.frame.locator(".bn-app-back")).to_be_visible()
+        expect(self.frame.locator(".bn-bar").get_by_role("link", name="All pages")).to_have_count(0)
+
+
 class HomeFromDisk(Browser):
     """A page opened from disk has no server, so no home to go to."""
+
+    def test_a_page_from_disk_has_no_house_in_its_bar(self):
+        self.open(self.write("<p>Alpha.</p>", "home-disk-bar"))
+        expect(self.page.locator(".bn-bar")).to_be_visible()
+        expect(self.page.locator(".bn-bar").get_by_role("link", name="All pages")).to_have_count(0)
 
     def test_a_page_from_disk_offers_no_home(self):
         self.open(self.write("<p>Alpha.</p>", "home-disk"))

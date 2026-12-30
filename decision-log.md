@@ -1,5 +1,13 @@
 # Decision log
 
+## 2026-12-30 - A page opened alone from the server has a house in its bar
+Why: Sylvain opened a lesson by its bare address and found no home button, because the house belonged to the app's reader alone and the page offered All pages only as a command.
+Rule: `report.js` puts a house (a link named All pages, to the server's root) at the left end of the bar of a page the server serves when no app window is around it; in the app the bar carries the app's own house, and a page opened from disk has none.
+Rule: the house stays in place, as the outline button and the title do, and is not in the Customize bar dialog.
+Rejected: sending every bare address to the app's reader, because Open alone in the reader needs the bare page.
+Source: Sylvain's question in the pi session of 2026-12-30.
+Status: accepted
+
 ## 2026-12-30 - Code blocks are coloured by a small tokenizer of our own and CSS highlights
 Why: Sylvain asked for syntax colours in code blocks; comments, copies, search hits and change marks read a block's text and split its text nodes, which elements added for colours would disturb.
 Rule: `report.js` cuts a block into six classes (comment, string, keyword, number, name, reference) for the languages `template/README.md` lists, and paints them with the CSS Custom Highlight API: no element is added, and a browser without the API shows plain code.

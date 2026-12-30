@@ -1273,3 +1273,21 @@ test('offline, two saved copies of one id with no date to tell them apart show t
   w.down = true
   assert.equal((await offlineAt(w, 'p/shared')).status, 503)
 })
+
+// The house and the command All pages of a page opened alone go to the root.
+test('offline, the root goes to the phone entry point when only that shell is saved', async () => {
+  const w = worker({})
+  await w.put(SW.CACHES.pages, SCOPE + 'app/', 'phone shell')
+  w.down = true
+  const got = await w.request(SCOPE, { mode: 'navigate' })
+  assert.deepEqual([got.status, got.headers.get('Location')], [302, SCOPE + 'app/'])
+  assert.equal((await w.request(SCOPE + PAGE, { mode: 'navigate' })).status, 503) // a page not saved stays an error
+  await w.put(SW.CACHES.pages, SCOPE, 'root shell')
+  assert.equal((await w.request(SCOPE, { mode: 'navigate' })).body, 'root shell')
+})
+
+test('offline, the root stays an error when no shell is saved', async () => {
+  const w = worker({})
+  w.down = true
+  assert.equal((await w.request(SCOPE, { mode: 'navigate' })).status, 503)
+})

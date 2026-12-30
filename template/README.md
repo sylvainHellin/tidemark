@@ -249,7 +249,7 @@ Below it come two sections, Questions (only on a page with question cards, its h
 Each section header is a button that folds and unfolds its list; both start open, and the browser remembers which are folded for every page (localStorage `bn-panel-sections`).
 The whole panel scrolls as one, with its head staying at the top, and a scroll or swipe over it never scrolls the page behind it, even when its lists are short; the page still scrolls under a gesture outside it.
 The panel button in the top bar ("Questions and comments", `c`) carries only symbols: the comment symbol, or on a page with question cards the question symbol and the answered count in its place ("0/2").
-The top bar holds the outline button and the title at its left, the More menu (three dots) at its right end at every width, and between them the actions this browser puts on the bar (see The top bar below); every other action sits in the More menu.
+The top bar holds the house (All pages, on a page opened alone from the server; in the app the app's own house takes its place), the outline button and the title at its left, the More menu (three dots) at its right end at every width, and between them the actions this browser puts on the bar (see The top bar below); every other action sits in the More menu.
 The arrow keys, Home and End move through the menu, and Esc, Tab or a click outside close it.
 The result of an item ("Copied to clipboard as Markdown.", "Nothing to export yet.") shows for three seconds in a small toast under the bar (under the send status line when one shows), beside the panel when the panel is open.
 Cards and export headings name the section only when it is a heading other than the h1, so a comment near the page title carries no section label.
@@ -333,7 +333,7 @@ The keys above run through that list and the `?` dialog is built from it in the 
 `when()` is true exactly when the page offers the action, its button shown, enabled and not behind a dialog or the figure viewer, and `run()` does what that button or key does, nothing while `when()` is false; Close and Save send Esc and Cmd+Enter to the focused element, so they take the same path as the keys.
 Commands without a key: `toc` (contents), `top`, `search.next`, `search.prev`, `search.filter`, `theme`, `home`, `changes.read`, `send`, `send.again` (start a new agent), `download`, `clear`, `restore` (the cleared round), `vim` and `bar.customize`.
 The palette and the `?` dialog list every command wherever its action sits, on the bar or in the More menu.
-`home`, named All pages as the app's list of every page is, goes to the library's home on a page the server serves: in the app it moves the app to its list (`#/`), on a page opened alone it opens the server's root; a page opened from disk does not offer it, and its `?` dialog leaves out Space `h`.
+`home`, named All pages as the app's list of every page is, goes to the library's home on a page the server serves: in the app it moves the app to its list (`#/`), on a page opened alone it opens the server's root, as the house at the left end of the bar does; a page opened from disk does not offer it, and its `?` dialog leaves out Space `h`.
 The command comes with the page template (`report.js`), so a served HTML page that does not load it has no `home` command; in the app the reader's Back link still leads back.
 
 Cmd+K (Ctrl+K outside macOS) opens the command palette on every page, also from a text box; with Vim keys on, `:` opens it too while no text box has focus.

@@ -616,6 +616,7 @@
   }
 
   var ICON = {
+    home: '<svg class="i" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
     toc: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></svg>',
     search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
     up: '<svg class="i" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>',
@@ -1243,6 +1244,15 @@
     scrollRestore(s.scroll);
   }
 
+  /* The library's home. A page the server serves has one (it put review-sync.js in), a page from disk does not. Shown
+     in the app's reader (a frame of the same origin) the page has the app around it, which puts its own house in the
+     bar; opened alone it draws one itself. */
+  function served() { return /^https?:$/.test(location.protocol) && !!window.TutorSync; }
+  function appWindow() {
+    try { return window.parent !== window && window.parent.location.href ? window.parent : null; } catch (err) { return null; }
+  }
+  function libraryUrl() { return new URL('/', location.href).href; }
+
   /* ================= Chrome: skip link, top bar, layout, outline, lightbox ================= */
   function buildChrome(main) {
     var body = document.body;
@@ -1254,6 +1264,7 @@
     bar.id = 'top';
     bar.innerHTML =
       '<div class="bn-bar-in">' +
+      (served() && !appWindow() ? '<a class="bn-btn bn-home" aria-label="All pages" title="All pages">' + ICON.home + '</a>' : '') +
       '<button class="bn-btn bn-toc-btn" id="bn-toc-btn" type="button" aria-label="Contents" aria-expanded="false" title="Contents">' + ICON.toc + '</button>' +
       '<div class="bn-doc"><a class="bn-doc-title" id="bn-doc-title" href="#top" title="Back to top"></a></div>' +
       /* The actions: setupBar shows each one here or in the More menu, as the Customize bar dialog sets it. */
@@ -1302,6 +1313,8 @@
     main.parentNode.insertBefore(layout, main);
     layout.appendChild(toc);
     layout.appendChild(main);
+    var home = bar.querySelector('.bn-home');
+    if (home) home.href = libraryUrl();
     body.insertBefore(bar, body.firstChild);
     body.insertBefore(skip, bar);
     var lb = ui(el('div', 'bn-lightbox'));
@@ -2765,17 +2778,14 @@
     command({ id: 'search.filter', leader: 'f', name: 'Filter to matches', help: 'Show only the rows and entries that match the search',
               when: function () { return shown(filterBtn); }, run: toggleFilter });
     command({ id: 'theme', leader: 't', name: 'Light or dark mode', run: toggleTheme });
-    /* All pages: the library's home, the app's name for its list of every page. A page the server serves (it put
-       review-sync.js in) goes there; shown in the app's reader (a frame of the same origin) it moves the app to its
-       list (#/), opened alone it opens the server's root. A page from disk has no server and does not offer it. */
-    function served() { return /^https?:$/.test(location.protocol) && !!window.TutorSync; }
+    /* All pages: the library's home, the app's name for its list of every page. In the app's reader it moves the app
+       to its list (#/), on a page opened alone it opens the server's root, as the house in the bar does. */
     command({ id: 'home', leader: 'h', name: 'All pages', help: 'Go home: back to the homepage, the list of all pages',
               when: served, offered: served,
               run: function () {
-                var app = null;
-                try { if (window.parent !== window && window.parent.location.href) app = window.parent; } catch (err) { app = null; }
+                var app = appWindow();
                 if (app) app.location.hash = '#/';
-                else location.href = new URL('/', location.href).href;
+                else location.href = libraryUrl();
               } });
     listen(document, 'keydown', function (e) {
       if (e.key === 'Escape') {

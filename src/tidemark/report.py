@@ -448,6 +448,14 @@ def page_url(cfg: Config, path: Path) -> str:
     raise ValueError(f"{real} is outside the served roots ({roots}), so it has no link")
 
 
+def lesson_url(cfg: Config, real: Path) -> str | None:
+    """The server link /lessons/<slug>/ of a lesson's page in the lessons folder, else None."""
+    lessons = cfg.lessons_dir.expanduser().resolve() if cfg.lessons_dir else None
+    if lessons is None or real.name != "index.html" or real.parent.parent != lessons:
+        return None
+    return f"{cfg.base_url}/lessons/{quote(real.parent.name)}/"
+
+
 def page_id(real: Path) -> str | None:
     """The page's own data-doc-id as written (entities decoded), or None."""
     from .server.reports import DOC_ID_RE
@@ -498,7 +506,7 @@ def permalink(cfg: Config, real: Path, fetch=None) -> tuple[str | None, list[str
         if parts.fragment.startswith("/r/"):  # the app's reader, #/r/<the page's server path, encoded once more>
             parts = parts._replace(path=parts.path.rstrip("/") + "/" + unquote(parts.fragment[len("/r/"):]))
         target = parts._replace(query="", fragment="").geturl()
-        if target == direct:
+        if target in (direct, lesson_url(cfg, real)):
             return link, []
         return None, [f"the server sends {link} to {urlsplit(target).path}, not to this page, so this is the path "
                       "link; give the page its own data-doc-id"]
@@ -580,9 +588,9 @@ def cmd_items(cfg: Config, args) -> None:
 def _rounds_page(cfg: Config, real: Path) -> tuple[str, str]:
     """A page's server link and the id its rounds are kept under. ValueError: a page the server does not serve."""
     from .server.reports import review_id, review_key
-    lessons = cfg.lessons_dir.expanduser().resolve() if cfg.lessons_dir else None
-    if lessons is not None and real.name == "index.html" and real.parent.parent == lessons:
-        key, url = f"tutor:{real.parent.name}", f"{cfg.base_url}/lessons/{quote(real.parent.name)}/"
+    url = lesson_url(cfg, real)
+    if url is not None:
+        key = f"tutor:{real.parent.name}"
     else:
         url = page_url(cfg, real)
         key = review_key(page_id(real), url[len(cfg.base_url):])

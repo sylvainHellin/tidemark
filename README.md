@@ -199,6 +199,7 @@ Installed on the Home Screen or as a desktop app, and not in a browser tab, it a
 A page that leaves the Open list or no longer fits the 150 MB is removed again, unless it was opened or saved with Download for offline.
 Offline, a permanent link `/p/<id>` still opens: the worker redirects it, as the server would, to the app's reader on the saved page whose `data-doc-id` is `<id>`, or on the saved tutor lesson with that slug, and with a query string to that page itself.
 That reader is the one at `/app/` when the worker saved only the phone entry point's app, as on a Web Clip, and the root's otherwise.
+In that case the root itself, where the house of a page opened alone leads, goes to `/app/` too.
 A page that moved and was saved under both addresses opens at the one the server sent last, and so does an id two live pages share, where the server would answer 409; the worker shows its offline notice when no saved page has the id, when the saved copies' dates cannot tell them apart, and for the template's placeholder id `report-slug`.
 Reset offline data (sidebar, or the phone's header menu) deletes everything saved on the device, Download for offline included, with the worker, and loads the app again from the server.
 When the worker does not confirm it, as an older version of it does not, the app deletes what is saved and asks the reader to close every other Tidemark tab and the app and open it again; what that version saves meanwhile is deleted then, since each version keeps its caches under its own names.
