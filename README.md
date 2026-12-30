@@ -130,7 +130,9 @@ The browser tests (`tests/test_browser.py`) open pages in headless Chromium and 
 
 The server publishes the configured roots and the library app (the one list of pages); it has no login.
 Every page, a lesson included, has one address, its path under its root: `/<root>/<path>`.
-Links from when lessons had addresses of their own still work: `/lessons/<slug>/`, a file below it and `/lessons/page-<hash>` answer with a permanent redirect to the page or file, the query kept, and the app's `#/l/<slug>` goes on to the page.
+Links from when lessons had addresses of their own still work: `/lessons/<slug>/`, a file below it and `/lessons/page-<hash>` answer with a temporary redirect, the query kept, and the app's `#/l/<slug>` opens the first of them.
+The page is `<lessons_dir>/<slug>/index.html` (unless it has another `data-doc-id`), else the one page whose `data-doc-id` is the slug, else the one of that hash; with none or several the answer is 404, never a guess by a folder's name.
+A file below it is served as any file of a page is, only when the page links or loads it.
 Under a root it serves pages and the files they link, never hidden folders (`.git`, `.agents`, dotfiles) or build folders (`node_modules`, `dist`, ...), with one exception: a repo's `.sync/`, where agents save the pages a person reads.
 An HTML file that a listed page links, in a folder below that page's folder at any depth, is part of the page: served but not listed; a file linked only from such a file stays listed.
 A symlink is judged by the file it resolves to, so a link into a hidden folder or out of every root is refused, and a link to a servable page is listed once, under the target's own URL.
@@ -170,7 +172,8 @@ On an iPhone, open the `base_url` address in Safari and use Share, Add to Home S
 
 `scripts/deploy.sh`, run on the server (`ssh homeserver code/side-projects/tidemark/scripts/deploy.sh`), brings the running service to the upstream main.
 It builds the new version in a temporary worktree while the old service runs, since the service reads `template/` and `apps/ui/dist` from its checkout on every request, then backs up `dist` and `items.json` to `~/.local/state/tidemark/backups/<timestamp>/`, stops the service, switches the checkout and `dist`, starts it again and waits up to 20 s for a 200 from `/api/items`.
-When `tidemark migrate --list` names pending steps, it also pauses the Syncthing folders that hold the served roots, `_data` or a file to write, backs up all of `_data` and every listed file, runs the steps, and names any new `*.sync-conflict-*` file once Syncthing has resumed.
+`tidemark migrate --list` also checks that each pending step can finish; when one cannot, it says why and the deploy ends with the service still running.
+When it names pending steps, the deploy also pauses the Syncthing folders that hold the served roots, `_data` or a file to write, backs up all of `_data` and every listed file, runs the steps, and names any new `*.sync-conflict-*` file once Syncthing has resumed.
 It refuses to start when the backups would lie in a Syncthing folder or Syncthing does not answer, and before the stop when a step names a path with a newline.
 A failed build leaves the old service untouched.
 Without pending steps, a failure or signal after the stop puts back the commit and `dist` and starts the service again; if that fails too, the old `dist` stays in the backup.
