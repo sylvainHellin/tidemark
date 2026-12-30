@@ -149,6 +149,14 @@ export function viewLink(href: string, from: string): string | null {
   return '/' + href.slice(APP_ROOT.href.length)
 }
 
+/** The route for a link that a compare view hands to the app: the reader on that address, or the route the link names
+    when it leads to the app itself; null for an address outside the app's root. */
+export function linkHash(href: string): string | null {
+  if (!href.startsWith(APP_ROOT.href)) return null
+  const rel = href.slice(APP_ROOT.href.length)
+  return SHELL.has(rel.split(/[?#]/)[0]) ? new URL(href).hash || '#/' : pageHash('/' + rel)
+}
+
 /** The url the reader's route names (#/r/<url>) for the page its frame w shows, once an ordinary link in a page has
     taken the frame there: the list's url for a page it has, else the page's path for a page with report.js (one
     written after the list was loaded) and, with any, for every HTML file the server has (a mockup, part of the page that

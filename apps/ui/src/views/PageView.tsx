@@ -33,7 +33,7 @@ import { prefetchPages } from '@/lib/offline'
 import { barCommands } from '@/lib/page-commands'
 import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, onPrintKey, printFrame, setPageFocus, topAnchor, useTextScale, type PageHooks } from '@/lib/reader-page'
 import { bindPageTheme, borrowPageTokens } from '@/lib/theme'
-import { appHash, framePage, hereUrl, navigate, pageHash, samePage, showsPage, viewLink } from '@/lib/router'
+import { appHash, framePage, hereUrl, linkHash, navigate, pageHash, samePage, showsPage, viewLink } from '@/lib/router'
 import { useStore } from '@/lib/store'
 import { onList, type TagList } from '@/lib/tags'
 import { cn } from '@/lib/utils'
@@ -557,11 +557,13 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
   // A compare view, whose window is closed to the app, sends the address of such a link instead (report.js)
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      if (e.source && e.source === frameRef.current?.contentWindow && typeof e.data?.tidemarkOpen === 'string') pageHooks.open(e.data.tidemarkOpen, src)
+      if (!e.source || e.source !== frameRef.current?.contentWindow || typeof e.data?.tidemarkOpen !== 'string') return
+      const to = linkHash(e.data.tidemarkOpen)
+      if (to) navigate(to)
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [src, pageHooks])
+  }, [])
 
   // Cmd+P (Ctrl+P) in the app: the page's own print, as the page asks for with the focus in it
   useEffect(() => onPrintKey(window, pageHooks.print, true), [pageHooks])
