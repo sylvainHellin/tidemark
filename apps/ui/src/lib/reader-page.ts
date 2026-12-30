@@ -150,8 +150,33 @@ export interface PageHooks {
 }
 
 /** The browser's print shortcut, not Ctrl+P on a Mac, which moves up in a list or a text box. */
-export const printKey = (e: KeyboardEvent) =>
+const printKey = (e: KeyboardEvent) =>
   e.key?.toLowerCase() === 'p' && !e.altKey && !e.shiftKey && !e.defaultPrevented && (onMac || onIos ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
+
+/** Print what a frame shows, in full with its print styles. A compare view, whose window is closed to the app, is asked
+    to print itself (report.js); what gives no answer (another site) prints as the browser does, within the app. */
+export function printFrame(w: Window) {
+  try {
+    w.print()
+  } catch {
+    const { port1, port2 } = new MessageChannel()
+    const none = setTimeout(() => window.print(), 500)
+    port1.onmessage = () => clearTimeout(none)
+    w.postMessage('tidemark:print', '*', [port2])
+  }
+}
+
+/** Cmd+P (Ctrl+P) in a window, the app's or the page's: print() instead of the browser's own; capture: before the
+    window's other keys. */
+export function onPrintKey(w: Window, print: () => void, capture = false): () => void {
+  const onKey = (e: KeyboardEvent) => {
+    if (!printKey(e)) return
+    e.preventDefault()
+    print()
+  }
+  w.addEventListener('keydown', onKey, capture)
+  return () => w.removeEventListener('keydown', onKey, capture)
+}
 
 const wired = new WeakSet<Document>()
 
@@ -414,11 +439,7 @@ function wire(d: Document, w: Window, hooks: PageHooks) {
   )
 
   /* ----- print ----- */
-  w.addEventListener('keydown', (e) => {
-    if (!printKey(e)) return
-    e.preventDefault()
-    hooks.print()
-  })
+  onPrintKey(w, hooks.print)
 
   /* ----- Esc ----- */
   w.addEventListener(

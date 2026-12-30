@@ -5,7 +5,7 @@ Why: Sylvain opened a lesson by its bare address and got it without the app's ba
 Rule: a browser tab that asks for a page's address (`Sec-Fetch-Dest: document`) gets a small document that calls `location.replace` with the app's reader route on that address, query and section kept; the reader's frame, fetches and clients without the header get the page itself, and so does every tab while the app is not built.
 Rule: `/p/<id>` and the old lesson addresses only redirect to the page's address, and the page's address does the rest.
 Rule: the service worker answers a tab at a page's address with the same document, online and offline, and never saves it; the server sends it `no-store`, and every answer at a page's address with `Vary: Sec-Fetch-Dest`.
-Rule: nothing offers the page outside the app: Open the page alone and the house `report.js` drew are gone, and Cmd+P, the More menu and the palette print the reader's frame.
+Rule: nothing offers the page outside the app: Open the page alone and the house `report.js` drew are gone, and Cmd+P, the More menu and the palette print the reader's frame, a round, a compare view and a page of kind app included: the first keeps the page's origin without scripts, the second prints itself when the app asks (`report.js`).
 Rejected: a 302 to the reader route, because a redirect whose Location has a fragment drops the section the browser was asked for; giving every page the app's bar without the app, because that is a second app to keep.
 Known limit: a browser sends the header only to an https or localhost address, so a tab at a plain `http://` tailnet address gets the page itself.
 Source: Sylvain, "I just want one single way of serving pages, which is the same for everyone", 2026-12-30.

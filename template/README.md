@@ -399,7 +399,7 @@ Space `m` opens the group Mark: `m r` marks a revised page as read, and in the a
   `bnFold.collapseAll()` and `bnFold.expandAll()` in the console set every section at once.
 - Changes since the last read are marked; see the next section.
 - Focus shows as a ring in the primary colour drawn with `box-shadow`, so it follows each element's corner radius: the search bar carries it as a whole, never the input inside it.
-- Cmd+P (Ctrl+P) in the app, Print in the More menu and the palette's Print print the page itself in full, never the app around it.
+- Cmd+P (Ctrl+P) in the app, Print in the More menu and the palette's Print print the page itself in full, never the app around it, an earlier round and a compare view included.
 - Printing drops the top bar, outline, search, dialogs, every comment mark and control and every change mark, prints collapsed sections expanded, keeps the question cards with their answers, and prints in the light palette.
 
 ### Changes since the last read

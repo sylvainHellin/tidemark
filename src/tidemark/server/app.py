@@ -126,14 +126,15 @@ BODY_RE = re.compile(r"<body(?:\s[^>]*)?>", re.I)
 DOCTYPE_RE = re.compile(r"\s*<!doctype[^>]*>", re.I)
 # An earlier round is inert: none of its scripts run (its own, report.js, nor those of frames in it), so nothing it
 # does reaches local storage, Send to agent or the page APIs, and it submits no form. Its links still open, and a
-# file one leads to downloads. Its sandbox keeps the origin, so the app's reader can open its links by a route of their
-# own; that is safe only while no script runs in it, so it never gets allow-scripts as well.
-ROUND_CSP = ("sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads; "
+# file one leads to downloads. Its sandbox keeps the origin, so the app's reader can print it (allow-modals) and open
+# its links by a route of their own; that is safe only while no script runs in it, so it never gets allow-scripts too.
+ROUND_CSP = ("sandbox allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; "
              "script-src 'none'; object-src 'none'; form-action 'none'")
 # The compare view (?round=M&compare=N, ?compare=N) runs one script, the template's report.js under a fresh nonce,
 # to mark the changes; none of the page's own. Its sandbox has no same origin (no storage, cookies or page APIs)
-# and connect-src 'none', so it writes and sends nothing; its links work as in the round view.
-COMPARE_CSP = ("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; "
+# and connect-src 'none', so it writes and sends nothing; its links work as in the round view, and
+# it prints itself (allow-modals) when the app around it asks.
+COMPARE_CSP = ("sandbox allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; "
                "script-src 'nonce-{nonce}'; connect-src 'none'; object-src 'none'; form-action 'none'")
 FONT_EXT = {".woff", ".woff2", ".ttf", ".otf"}
 DOWNLOAD_EXT = {".xlsx", ".docx", ".pptx", ".csv"}  # sent as an attachment

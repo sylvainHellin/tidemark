@@ -49,7 +49,7 @@ iOS `gesture*` events and Safari's own zoom cannot be produced headless.
 | 24 | Project chips with unlink, picker (search, keyboard, toggle) **R** | ✓ | ✓ | D: × and picker typed "process2" + Enter; P: sheet, tap toggles; 2026-11-06: picker opened at both sizes |
 | 25 | Edit topic / title / summary / tags **R** | ✓ | ✓ | D dialog (topic), P sheet (tags); 2026-11-06: dialog and sheet opened from ⋯ |
 | 26 | Earlier / later | ✓ | ✓ | both in the ⋯ menu since the redesign |
-| 27 | Copy link, Print | ✓ | ✓ | "Link copied"; Print prints the page's frame (`Printing` in `tests/test_open_in_app.py`) |
+| 27 | Copy link, Print | ✓ | ✓ | "Link copied"; Print prints the page's frame (`Printing` in `tests/test_open_in_app.py`), of a round, a compare view and an app page too (real PDFs: `PrintedPdf` in `tests/test_reader_views.py`) |
 | 28 | Cross-lesson links switch the reader | ✓ | ✓ | link inside the MuJoCo lesson → URDF lesson |
 | 29 | Lesson written after the list loaded | ✓ | ✓ | new folder → opens; unknown slug → "Not found" |
 | 30 | Review bar counts / hint **R** | ✓ | ✓ | "2 answers · 1 comment ready to send"; 2026-11-06 D: hint, then "notes ready to send" |

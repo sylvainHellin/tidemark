@@ -6,6 +6,10 @@ outside, a file no list has and a page that is an app; and what Print prints of 
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import subprocess
 import sys
 import threading
 import unittest
@@ -14,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_browser import InApp as _InApp, expect
+from test_browser import InApp as _InApp, PlaywrightError, expect
 from test_open_in_app import PLAIN, page_of
 from tidemark.server import rounds
 
@@ -49,7 +53,8 @@ class _Views(_InApp):
             "a.html": page_of("a-page", "Now", links + PARAS),
             "plain.html": PLAIN.replace("</body>", links + "</body>"),
             "mockup.html": PLAIN.replace("Plain", "Mockup"),
-            "app.html": page_of("an-app", "An app", PARAS, '<meta name="tidemark-kind" content="app">'),
+            "app.html": PLAIN.replace("Plain", "An app").replace("<title>", '<meta name="tidemark-kind" content="app"><title>')
+                             .replace("</body>", PARAS + "</body>"),
         }
         old = page_of("a-page", "Before", links + PARAS.replace("very", "old")).encode()
         kept = {"n": 1, "at": 1.7e9, "session": "", "title": "Before"}
@@ -140,6 +145,86 @@ class Views(_Views):
 
 class ViewsWebKit(Views):
     ENGINE = INSTALL = "webkit"
+
+
+@unittest.skipUnless(shutil.which("Xvfb") and shutil.which("pdftotext"), "needs Xvfb and pdftotext: headless Chromium prints no frame")
+class PrintedPdf(_Views):
+    """The PDF that Print really saves: Chromium with a window on a display of its own, printing without its dialog."""
+
+    def setUp(self):
+        super().setUp()
+        r = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(r.stdout.close)
+        self.addCleanup(r.wait)
+        self.addCleanup(r.kill)
+        display = ":" + r.stdout.readline().strip()
+        self.out = self.dir / "printed"
+        self.out.mkdir()
+        profile = self.dir / "profile" / "Default"
+        profile.mkdir(parents=True)
+        to_pdf = {"version": 2, "selectedDestinationId": "Save as PDF",
+                  "recentDestinations": [{"id": "Save as PDF", "origin": "local", "account": ""}]}
+        (profile / "Preferences").write_text(json.dumps({
+            "printing": {"print_preview_sticky_settings": {"appState": json.dumps(to_pdf)}},
+            "savefile": {"default_directory": str(self.out)}}))
+        exe = Path(self._pw.chromium.executable_path)  # the full browser, else one an earlier Playwright left
+        if not exe.is_file():
+            exe = max(exe.parents[2].glob(f"chromium-*/{exe.parent.name}/{exe.name}"), default=exe)
+        try:
+            self.window = self._pw.chromium.launch_persistent_context(
+                str(profile.parent), executable_path=exe, headless=False, args=["--kiosk-printing"],
+                env={**os.environ, "DISPLAY": display})
+        except PlaywrightError as e:
+            super().tearDown()
+            self.skipTest(f"no Playwright chromium; run `uv run playwright install chromium` ({e})")
+        self.page = self.window.new_page()
+
+    def tearDown(self):
+        self.window.close()
+        super().tearDown()
+
+    def printed(self) -> tuple[int, str]:
+        """The pages and the text of the one PDF saved by now."""
+        for _ in range(100):
+            files = list(self.out.glob("*.pdf"))
+            if files and files[0].read_bytes().rstrip().endswith(b"%%EOF"):
+                break
+            self.page.wait_for_timeout(100)
+        self.assertEqual(len(files), 1, "one print")
+        text = subprocess.run(["pdftotext", "-layout", files[0], "-"], check=True, capture_output=True, text=True).stdout
+        files[0].unlink()
+        return text.count("\f"), text
+
+    def whole(self, title: str, end: str):
+        pages, text = self.printed()
+        self.assertGreater(pages, 4, text[:300])
+        self.assertRegex(text, rf"(?m)^\s*{title}")
+        self.assertIn("Paragraph 299 of the page.", text)
+        self.assertRegex(text, f"The.*{end}", "the last line")
+
+    def test_every_kind_of_page_prints_whole(self):
+        for path, title, end in (("a.html", "Now", "very end"), ("a.html%3Fround%3D1", "Before", "old end"),
+                                 ("a.html%3Fcompare%3D1", "Now", "very end"), ("app.html", "An app", "very end")):
+            for focus in ("app", "page"):
+                with self.subTest(path, focus=focus):
+                    self.page.goto("about:blank")
+                    self.page.goto(self.route(path))
+                    self.page.frame_locator("iframe").locator("h1").wait_for()
+                    self.page.wait_for_timeout(800)
+                    if focus == "page":
+                        self.page.frame_locator("iframe").locator("p", has_text="Paragraph 3 of").click()
+                    self.page.keyboard.press("Control+p")
+                    self.whole(title, end)
+
+    def test_print_in_the_apps_menu_on_a_view(self):
+        for path, title, end in (("a.html%3Fround%3D1", "Before", "old end"), ("a.html%3Fcompare%3D1", "Now", "very end")):
+            with self.subTest(path):
+                self.page.goto("about:blank")
+                self.page.goto(self.route(path))
+                self.page.get_by_role("button", name="More").click()
+                self.page.get_by_role("menuitem", name="Print").click()
+                self.whole(title, end)
 
 
 del _InApp

@@ -31,7 +31,7 @@ import { onMac } from '@/lib/device'
 import { copyText, useIsDesktop } from '@/lib/hooks'
 import { prefetchPages } from '@/lib/offline'
 import { barCommands } from '@/lib/page-commands'
-import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, printKey, setPageFocus, topAnchor, useTextScale, type PageHooks } from '@/lib/reader-page'
+import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, onPrintKey, printFrame, setPageFocus, topAnchor, useTextScale, type PageHooks } from '@/lib/reader-page'
 import { bindPageTheme, borrowPageTokens } from '@/lib/theme'
 import { appHash, framePage, hereUrl, navigate, pageHash, samePage, showsPage, viewLink } from '@/lib/router'
 import { useStore } from '@/lib/store'
@@ -546,13 +546,7 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
     focus: () => focusRef.current,
     tap: () => setFocusRef.current(!focusRef.current),
     esc: () => setFocusRef.current(!focusRef.current),
-    print: () => {
-      try {
-        frameRef.current!.contentWindow!.print()
-      } catch {
-        window.print() /* an earlier round or a compare view: sandboxed, its window is closed to the app */
-      }
-    },
+    print: () => printFrame(frameRef.current!.contentWindow!),
     open: (href, from) => {
       const to = viewLink(href, from)
       if (to) navigate(pageHash(to))
@@ -570,15 +564,7 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
   }, [src, pageHooks])
 
   // Cmd+P (Ctrl+P) in the app: the page's own print, as the page asks for with the focus in it
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!printKey(e)) return
-      e.preventDefault()
-      pageHooks.print()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [pageHooks])
+  useEffect(() => onPrintKey(window, pageHooks.print, true), [pageHooks])
 
   // Esc in the app (the page sends its own): hide or show the bar, unless a menu or dialog takes it
   useEffect(() => {

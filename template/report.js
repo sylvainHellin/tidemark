@@ -20,11 +20,24 @@
   function reviewable() { return !root.hasAttribute('data-tm-compare'); }
 
   /* The compare view is sandboxed, so the app that shows it in its frame cannot reach into it: once the app has said
-     that it is there, a link to a round, a compare view or the page goes to the app, which opens it. */
+     that it is there, a link to a round, a compare view or the page goes to the app, which opens it. The view prints
+     itself when the app asks, after an answer, without which the app prints its own window. */
   if (!reviewable() && window.parent !== window) (function () {
     var app = false;
     window.addEventListener('message', function (e) {
-      if (e.source === window.parent && e.data === 'tidemark:reader') app = true;
+      if (e.source !== window.parent) return;
+      if (e.data === 'tidemark:reader') app = true;
+      if (e.data === 'tidemark:print' && e.ports[0]) {
+        e.ports[0].postMessage('printing');
+        setTimeout(function () { window.print(); }, 50);
+      }
+    });
+    window.addEventListener('keydown', function (e) {
+      var mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+      if (!app || e.defaultPrevented || e.key.toLowerCase() !== 'p' || e.altKey || e.shiftKey) return;
+      if (mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      window.print();
     });
     window.addEventListener('click', function (e) {
       var a = e.target.closest && e.target.closest('a[href]');
