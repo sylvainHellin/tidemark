@@ -26,7 +26,6 @@ from tidemark import cli, config
 
 PLAIN = "/documents/area/plain.html"
 LESSON = tsv.INPLACE_URL
-TUTOR = f"/lessons/{tsv.SLUG}/"
 
 
 class TagsCommand(unittest.TestCase):
@@ -36,8 +35,6 @@ class TagsCommand(unittest.TestCase):
     write_page = tsv.ServerRoutes.write_page
 
     def path(self, url: str) -> Path:
-        if url.startswith("/lessons/"):
-            return self.cfg.lessons_dir / url.split("/")[2] / "index.html"
         return self.home / "docs" / url[len("/documents/"):]
 
     def cli(self, *argv: str, cfg: config.Config | None = None) -> str:
@@ -92,12 +89,11 @@ class TagsCommand(unittest.TestCase):
         self.assertEqual(out, "reading-list, task-list\n")
         self.assertEqual(self.items()[PLAIN]["tags"], ["reading-list", "task-list"])
 
-    def test_a_tutor_lesson_is_found_by_its_folder_and_keeps_the_lesson_tag(self):
-        lesson_json = self.cfg.lessons_dir / tsv.SLUG / "lesson.json"
-        before = lesson_json.read_text()
-        self.assertEqual(self.cli(str(self.path(TUTOR)), "--add", "task-list", "--remove", "lesson"), "task-list, lesson\n")
-        self.assertEqual(self.items()[TUTOR]["tags"], ["task-list", "lesson"])
-        self.assertEqual(lesson_json.read_text(), before)
+    def test_a_page_of_the_lessons_folder_is_no_exception(self):
+        page = self.path(tsv.LESSON_URL)
+        self.assertEqual(self.cli(str(page), "--add", "task-list", "--remove", "lesson"), "task-list\n")
+        self.assertEqual(self.items()[tsv.LESSON_URL]["tags"], ["task-list"])
+        self.assertNotIn(tsv.MARKER, page.read_text())
 
     def test_the_lesson_tag_writes_the_marker_as_in_the_app(self):
         page = self.path(PLAIN)

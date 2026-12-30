@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
+import io
 import json
 import os
 import tempfile
@@ -13,8 +15,9 @@ import threading
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urljoin
 
-from tidemark import config
+from tidemark import cli, config, migrate
 from tidemark.server import app, reports
 
 SLUG = "2026-01-02_test-lesson"
@@ -96,6 +99,225 @@ class LessonsArePages(Folders):
         item = items[URL]
         self.assertEqual((item["key"], item["id"], item["root"], item["title"], item["tags"], item["created"]),
                          (SLUG, reports.review_id(SLUG), "documents", "A lesson", ["lesson"], "2026-01-02"))
+
+    def test_a_folder_address_goes_to_its_page_so_links_between_lessons_work(self):
+        self.serve()
+        folder = f"/documents/lessons/{SLUG}"
+        for path, to in ((folder + "/", "index.html"), (folder, f"{SLUG}/index.html"),
+                         (folder + "/?round=2", "index.html?round=2")):
+            status, headers, _ = self.ask(path)
+            self.assertEqual((status, headers["Location"]), (301, to), path)
+        self.assertEqual(self.ask("/documents/lessons/")[0], 404, "a folder without a page has no address")
+        self.assertEqual(self.ask("/documents/lessons/_data/")[0], 404)
+
+    def test_the_page_finds_its_assets_beside_the_lesson_folders(self):
+        self.serve()
+        for path in ("/documents/lessons/_assets/report.css", f"/documents/lessons/{SLUG}/figures/a.png"):
+            self.assertEqual(self.ask(path)[0], 200, path)
+        self.assertEqual(self.ask("/documents/lessons/_assets/report.html")[0], 404, "the template's pages stay private")
+
+    def test_lessons_outside_every_root_get_a_root_of_their_own(self):
+        conf = self.home / "own.toml"
+        (self.home / "other").mkdir()
+        conf.write_text(f'lessons_dir = "{self.lessons}"\n[roots]\ndocuments = "{self.home / "other"}"\n')
+        self.cfg = config.load(conf)
+        self.serve()
+        self.assertEqual(list(self.items()), [f"/lessons/{SLUG}/index.html"])
+        self.assertEqual(self.ask(f"/lessons/{SLUG}/index.html")[0], 200)
+        status, headers, _ = self.ask(f"/lessons/{SLUG}/")
+        self.assertEqual((status, headers["Location"]), (301, "index.html"))
+        self.assertEqual(self.ask("/lessons/_assets/report.css")[0], 200)
+
+
+class OldAddresses(Folders):
+    """Links to lessons from before they were ordinary pages."""
+
+    def follow(self, path: str) -> str:
+        """Where a browser at `path` lands: the redirect resolved against it."""
+        status, headers, _ = self.ask(path)
+        self.assertEqual(status, 301, path)
+        return urljoin(path, headers["Location"])
+
+    def test_every_old_address_goes_to_the_page_with_its_query(self):
+        self.serve()
+        hashed = reports.inplace_slug(URL)
+        for old, new in ((f"/lessons/{SLUG}/", URL), (f"/lessons/{SLUG}", URL), (f"/lessons/{SLUG}/index.html", URL),
+                         (f"/lessons/{SLUG}/?round=2&compare=1", URL + "?round=2&compare=1"),
+                         (f"/lessons/{hashed}", URL), (f"/lessons/{hashed}/", URL),
+                         (f"/lessons/{SLUG}/figures/a.png", f"/documents/lessons/{SLUG}/figures/a.png")):
+            self.assertEqual(self.follow(old), new, old)
+        self.assertEqual(self.ask("/lessons/2026-01-02_no-such/")[0], 404)
+        self.assertEqual(self.ask("/lessons/_assets/report.css")[0], 200)
+
+    def test_the_old_review_address_is_the_pages_one_record(self):
+        self.serve()
+        record, old = f"/api/reviews/{reports.review_id(SLUG)}", f"/api/lessons/{SLUG}/review"
+        at = self.json(old, "POST", {"data": {"notes": "from an open tab"}})["updated"]
+        self.assertEqual(self.json(record), {"updated": at, "data": {"notes": "from an open tab"}})
+        self.json(record, "POST", {"data": {"notes": "from the new page"}, "at": at})
+        self.assertEqual(self.json(old)["data"], {"notes": "from the new page"})
+        self.assertEqual(self.ask(old, "POST", {"data": {}, "at": at})[0], 409, "a stale tab must merge first")
+        self.assertEqual(self.ask("/api/lessons/2026-01-02_no-such/review")[0], 404)
+
+
+class Migration(Folders):
+    """`tidemark migrate` on a data folder from before."""
+
+    def setUp(self):
+        super().setUp()
+        self.data = self.lessons / "_data"
+        self.former = f"tutor:{SLUG}"
+        self.rid, self.former_rid = reports.review_id(SLUG), reports.review_id(self.former)
+
+    def put(self, rel: str, data: dict) -> Path:
+        path = self.data / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+        return path
+
+    def read(self, rel: str) -> dict:
+        return json.loads((self.data / rel).read_text())
+
+    def lesson_json(self, **meta):
+        path = self.page.parent / "lesson.json"
+        path.write_text(json.dumps(meta))
+        os.utime(path, (1000, 1000))
+
+    def migrate(self) -> str:
+        out = io.StringIO()
+        with mock.patch.object(config, "load", return_value=self.cfg), contextlib.redirect_stdout(out):
+            cli.main(["migrate"])
+        return out.getvalue()
+
+    def test_a_lesson_keeps_what_lesson_json_and_the_app_said(self):
+        self.lesson_json(title="Shown title", topic="Databases", summary="One line", projects=["learning"], tags=["db"],
+                         status="learning", created="2026-01-02")
+        self.put("items.json", {self.former: {"status": "done", "tags": ["reading-list"], "updated": 2000,
+                                              "lesson": {"status": "open", "tags": ["db"]}}, "other": {"tags": ["x"]}})
+        self.migrate()
+        self.assertEqual(self.read("items.json"), {"other": {"tags": ["x"]}, SLUG: {
+            "title": "Shown title", "topic": "Databases", "summary": "One line", "projects": ["learning"],
+            "tags": ["reading-list"], "status": "done", "updated": 2000}})
+
+    def test_a_lesson_json_revised_after_the_app_wins_only_for_what_it_changed(self):
+        self.lesson_json(topic="New topic", status="open")
+        os.utime(self.page.parent / "lesson.json", (3000, 3000))
+        self.put("items.json", {self.former: {"status": "done", "topic": "Old topic", "updated": 2000,
+                                              "lesson": {"status": "open", "topic": "First topic"}}})
+        self.migrate()
+        entry = self.read("items.json")[SLUG]
+        self.assertEqual((entry["status"], entry["topic"]), ("done", "New topic"))
+
+    def test_the_title_of_the_file_is_not_frozen_and_no_project_stays_no_project(self):
+        self.lesson_json(title="A lesson", topic="T")
+        self.migrate()
+        self.assertEqual(self.read("items.json")[SLUG], {"topic": "T", "projects": []})
+
+    def test_comments_rounds_and_sends_move_with_the_lesson(self):
+        review = self.put(f"review/{SLUG}.json", {"updated": 5, "data": {"notes": "n"}}).read_bytes()
+        old_url = f"/lessons/{SLUG}/"
+        self.put(f"rounds/{self.former_rid}/rounds.json", {
+            "page": self.former_rid, "key": self.former, "doc_id": None,
+            "rounds": [{"n": 1, "at": 1, "sends": ["s1"], "sha256": "ab", "size": 1, "url": old_url, "path": "p"}]})
+        self.put("sends/s1.json", {"id": "s1", "page": self.former_rid, "key": self.former, "url": old_url, "state": "done"})
+        other = self.put("sends/s2.json", {"id": "s2", "page": "r0", "key": "k", "url": "/documents/x.html"}).read_bytes()
+        self.migrate()
+        self.assertEqual((self.data / "review" / "pages" / f"{self.rid}.json").read_bytes(), review)
+        self.assertFalse((self.data / "review" / f"{SLUG}.json").exists())
+        self.assertEqual(self.read("sends/s1.json"), {"id": "s1", "page": self.rid, "key": SLUG, "url": URL, "state": "done"})
+        self.assertEqual((self.data / "sends" / "s2.json").read_bytes(), other)
+        self.serve()
+        found = self.json(f"/api/rounds?page={self.rid}")["rounds"]
+        self.assertEqual([(r["n"], r["url"]) for r in found], [(1, URL)])
+        self.assertEqual(self.read(f"rounds/{self.rid}/rounds.json")["doc_id"], SLUG)
+
+    def test_two_comment_records_are_both_kept_and_named(self):
+        shown = self.put(f"review/{SLUG}.json", {"updated": 5, "data": {"notes": "shown"}}).read_bytes()
+        beside = self.put(f"review/pages/{self.rid}.json", {"updated": 9, "data": {"notes": "other"}}).read_bytes()
+        out = self.migrate()
+        pages = self.data / "review" / "pages"
+        self.assertEqual((pages / f"{self.rid}.json").read_bytes(), shown)
+        self.assertEqual((pages / f"{self.rid}.json.before-lessons-are-pages").read_bytes(), beside)
+        self.assertIn("two records of one page", out)
+
+    def test_a_marked_page_elsewhere_keeps_its_comments_under_its_own_id(self):
+        self.write("area/marked.html", LESSON.replace(SLUG, "marked"))
+        self.write("area/plain.html", LESSON.replace(SLUG, "plain").replace('content="lesson"', 'content="report"'))
+        marked, plain, gone = (reports.inplace_slug(f"/documents/area/{n}.html") for n in ("marked", "plain", "gone"))
+        for slug in (marked, plain, gone):
+            self.put(f"review/{slug}.json", {"updated": 1, "data": {"notes": slug}})
+        newer = self.put(f"review/pages/{reports.review_id('plain')}.json", {"updated": 2, "data": {}}).read_bytes()
+        out = self.migrate()
+        self.assertEqual(self.read(f"review/pages/{reports.review_id('marked')}.json")["data"], {"notes": marked})
+        self.assertEqual((self.data / "review" / "pages" / f"{reports.review_id('plain')}.json").read_bytes(), newer)
+        for slug in (plain, gone):
+            self.assertTrue((self.data / "review" / f"{slug}.json").exists())
+            self.assertIn(slug, out)
+
+    def test_an_unmarked_lesson_gets_the_marker_is_announced_and_keeps_its_date(self):
+        self.page.write_text(LESSON.replace('<meta name="tidemark-kind" content="lesson">\n', ""))
+        os.utime(self.page, (5000, 5000))
+        self.assertEqual([s.files(self.cfg) for s in migrate.STEPS if s.id == "lessons-are-pages"], [[self.page]])
+        self.migrate()
+        self.assertIn('content="lesson"', self.page.read_text())
+        self.assertEqual(self.page.stat().st_mtime, 5000)
+
+    def test_a_second_run_changes_nothing(self):
+        self.lesson_json(topic="T", status="open")
+        self.put("items.json", {self.former: {"status": "done", "topic": "Mine", "updated": 2000, "lesson": {"topic": "T"}}})
+        self.put(f"review/{SLUG}.json", {"updated": 5, "data": {}})
+        self.migrate()
+
+        def state():
+            return {p: p.read_bytes() for p in self.data.rglob("*") if p.is_file() and p.name != "migrations.json"}
+        before = state()
+        (self.data / "migrations.json").unlink()  # as after a run cut off before it was recorded
+        self.migrate()
+        self.assertEqual(state(), before)
+
+
+class Commands(Folders):
+    """The CLI on a lesson: what `tidemark lesson new` did is new, tags and meta."""
+
+    def cli(self, *argv: str) -> tuple[str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(config, "load", return_value=self.cfg), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            cli.main(list(argv))
+        return out.getvalue(), err.getvalue()
+
+    def test_a_new_page_in_the_lessons_folder(self):
+        self.cfg.lesson_theme = "tum"
+        for folder, theme in ((self.lessons, "tum"), (self.docs, "plain")):
+            page = folder / "2026-02-03_fresh" / "index.html"
+            self.cli("new", str(page), "--title", "Fresh")
+            text = page.read_text()
+            self.assertIn('data-doc-id="2026-02-03_fresh"', text)
+            self.assertIn(f"themes/{theme}.css", text)
+
+    def test_topic_summary_and_status_through_the_server(self):
+        self.serve()
+        self.cfg.base_url = f"http://127.0.0.1:{self.port}"
+        page = self.lessons / "2026-02-03_fresh" / "index.html"
+        self.cli("new", str(page), "--title", "Fresh")
+        with mock.patch("time.sleep"):
+            self.cli("tags", str(page), "--add", "lesson")
+        self.cli("meta", str(page), "--topic", "Old topic", "--summary", "One line")
+        out, _ = self.cli("meta", str(page), "--topic", "Databases", "--status", "done")
+        self.assertEqual(out, "title: Fresh\ntopic: Databases\nsummary: One line\nprojects:\nstatus: done\n")
+        item = self.items()["/documents/lessons/2026-02-03_fresh/index.html"]
+        self.assertEqual((item["topic"], item["summary"], item["status"], item["tags"], item["created"]),
+                         ("Databases", "One line", "done", ["lesson"], "2026-02-03"))
+
+    def test_the_lesson_tag_needs_no_server(self):
+        self.cfg.base_url = "http://127.0.0.1:9"
+        page = self.write("area/new.html", LESSON.replace(SLUG, "new").replace('<meta name="tidemark-kind" content="lesson">\n', ""))
+        out, err = self.cli("tags", str(page), "--add", "lesson")
+        self.assertEqual(out, "lesson\n")
+        self.assertIn("unreachable", err)
+        self.assertIn('content="lesson"', page.read_text())
+        with self.assertRaises(SystemExit):
+            self.cli("tags", str(page), "--add", "task-list")
 
 
 if __name__ == "__main__":

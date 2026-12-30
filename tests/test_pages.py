@@ -51,7 +51,7 @@ class ConfigDefaults(TempHome):
         self.assertEqual(cfg.host, "127.0.0.1")
         self.assertEqual(cfg.port, 8320)
         self.assertEqual(cfg.base_url, "http://127.0.0.1:8320")
-        self.assertEqual(cfg.roots, {})
+        self.assertEqual(cfg.roots, {"lessons": cfg.lessons_dir})  # in no other root, so it is one
         self.assertEqual(cfg.lessons_dir, self.tmp / "data" / "tidemark" / "lessons")
         self.assertEqual(cfg.data_dir, cfg.lessons_dir / "_data")
         self.assertEqual(cfg.theme, "plain")
@@ -345,17 +345,14 @@ class NewPage(TempHome):
             (xdg / "tidemark" / "config.toml").write_text("")
             self.assertEqual(config.config_path(), xdg / "tidemark" / "config.toml")
 
-    def test_lesson_new(self):
+    def test_new_in_the_lessons_folder(self):
         self.cfg_file.write_text(f'lessons_dir = "{self.tmp / "lessons"}"\nlesson_theme = "tum"\n')
-        self.run_cli("lesson", "new", "Row vs column", "--title", "Rows", "--date", "2026-11-11")
-        d = self.tmp / "lessons" / "2026-11-11_row-vs-column"
-        page = (d / "index.html").read_text()
-        self.assertIn('href="../_assets/report.css"', page)
-        self.assertIn('href="../_assets/themes/tum.css"', page)
-        self.assertTrue((d / "lesson.json").is_file())
-        self.assertEqual(json.loads((d / "lesson.json").read_text())["status"], "open")  # open, done or archived
-        self.assertEqual((self.tmp / "lessons" / "_assets").resolve(), TEMPLATE_DIR.resolve())
-
+        page = self.tmp / "lessons" / "2026-11-11_row-vs-column" / "index.html"
+        self.run_cli("new", str(page), "--title", "Rows")
+        text = page.read_text()
+        self.assertIn('data-doc-id="2026-11-11_row-vs-column"', text)  # its folder's name, not "index"
+        self.assertIn("/themes/tum.css", text)
+        self.assertEqual([p.name for p in page.parent.iterdir()], ["index.html"])
 
 class Migration(unittest.TestCase):
     def setUp(self):

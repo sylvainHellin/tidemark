@@ -1,28 +1,28 @@
-"""tidemark serve: one HTTP server (stdlib ThreadingHTTPServer) for the report pages, the lessons and the library app.
+"""tidemark serve: one HTTP server (stdlib ThreadingHTTPServer) for the pages and the library app.
 
-  GET  /                         the library app (apps/ui/dist, built with pnpm in apps/ui): lessons and report pages
-  GET  /<root>/<path>            a report page under a configured root, file:// links rewritten; only indexed
+  GET  /                         the library app (apps/ui/dist, built with pnpm in apps/ui)
+  GET  /<root>/<path>            a page under a configured root, a lesson like any other, file:// links rewritten; only indexed
                                  pages and the files they reference are served (reports.py). A page with the
                                  review layer (report.js) gets review-sync.js and its stored review state in
                                  its head, so comments follow the reader between devices (review_boot), and
                                  agent-send.js with its page id for the Send to agent button. A font file there or
-                                 under /_template/ gets Access-Control-Allow-Origin: * for the sandboxed ?round=N view
+                                 under /_template/ gets Access-Control-Allow-Origin: * for the sandboxed ?round=N view.
+                                 A folder with a page index.html redirects to it (/documents/x/ to /documents/x/index.html)
   GET  /p/<id>                   permanent link: a 302 (no-store) to the app's reader (/#/r/<url>) on the page whose
-                                 data-doc-id is <id>, or the tutor lesson whose slug it is, and with a query string to
+                                 data-doc-id is <id>, and with a query string to
                                  the page itself, the query kept; 404 page for an unknown
                                  or malformed id (read from the path as sent: no %, /, or leading dot), 409 page
                                  naming every page that shares it. A page whose file is gone forces a rescan first
   GET  /_template/<path>         the repo template (report.css, report.js, themes, fonts, favicons); folders the
-                                 config lists in template_aliases, and /lessons/_assets/, map to it too
+                                 config lists in template_aliases, and _assets in the lessons folder, map to it too
   GET  /favicon.ico, /favicon.png, /apple-touch-icon.png   the template's icons
-  GET  /api/items[?project=x]    every page in one list, newest change first: the pages under the roots and the tutor
-                                 lessons, each with id (its review id), key, url, title, path, mtime, root, area, status
-                                 (open, sent, done, archived), tags ("lesson" for marked pages and tutor lessons),
-                                 projects, topic, summary, sessions, origin ("report" or "tutor"), slug (lessons)
+  GET  /api/items[?project=x]    every page in one list, newest change first: each with id (its review id), key, url, title, path, mtime, root, area, status
+                                 (open, sent, done, archived), tags ("lesson" for a page with the lesson marker),
+                                 projects, topic, summary, sessions, slug (lessons, for their jobs)
                                  "apps" beside "items": the pages marked as apps (tidemark-kind app), which are in no
                                  list, each with url, title, path and changed
   PATCH /api/items/<id>          {status?, tags?, projects?, topic?, summary?, title?}: stored in _data/items.json; the
-                                 lesson tag of a page under a root adds or removes the lesson marker in its file.
+                                 lesson tag adds or removes the lesson marker in the page's file.
                                  {add_tags?, remove_tags?} instead of tags: only the tags named, on the tags stored
                                  when the server writes, so a tag set elsewhere meanwhile stays (400 beside tags, or
                                  for a tag in both)
@@ -36,14 +36,15 @@
   GET  /api/pages/events?url=u   SSE stream of the page file's revision (live.py): "hello" then "change" with
                                  {"rev": "<size>-<mtime_ns>-<ino>" hex}, "gone" {"rev": null} when the file goes;
                                  404 for a page the server does not serve. Served pages carry X-Tidemark-Revision
-  GET/POST /api/reviews/<id>     answers, comments, notes of a report page (409 when its data-doc-id is shared);
+  GET/POST /api/reviews/<id>     answers, comments, notes of a page (409 when its data-doc-id is shared);
                                  POST {"data", "at"}: 409 {"stale": true} when another device saved since "at"
   POST /api/assets?page=<url>    raw image body pasted into a comment or the notes of a page the server serves
                                  (PNG, JPEG, GIF, WebP by magic bytes; at most 10 MB): saved beside the page as
                                  <stem>.assets/<YYYYmmdd-HHMMSS>-<sha8>.<ext>, a name the server makes;
                                  {"path": absolute file path, "url": where the page loads it}; 403 other origin,
                                  404 page not served, 400 empty, 413 too large (unread), 415 not an image
-  GET  /lessons/<slug>/...       a lesson page and its figures; /lessons/_assets/... shared CSS/JS
+  GET  /lessons/<slug>/...       old links: a 301 to the page or file under its root, the query kept (_old_lesson);
+                                 /lessons/_assets/... still answers with the template's files
   GET  /api/projects             open projects and areas of the vault
   GET  /api/theme.css            the app theme's tokens, renamed --pg-*, for the app's own colours and fonts (theme.py)
   GET  /app/                     the same app for the phone Web Clip (same build, so old home-screen icons keep working)
@@ -57,8 +58,8 @@
   POST /api/jobs/<id>/cancel
   POST /api/jobs/<id>/report     {"slug", "status": "done|failed", "note"}: from tutor-job-done (agent)
   POST /api/lessons/<slug>/feedback  {"markdown": review export}: a revise job for the lesson's agent
-  GET/POST /api/lessons/<slug>/review  answers, comments, notes of a lesson, shared by the web library and the phone
-                                 (POST "at" as for /api/reviews)
+  GET/POST /api/lessons/<slug>/review  another name of the page's /api/reviews/<id>, for tabs loaded before lessons
+                                 were ordinary pages
   POST /api/send                 {"page": <id>, "id": <send id>, "markdown": <export>, "new"?: true}: Send to agent;
                                  answers at once with the route (live, pending, paseo, failed, confirm, new)
   GET  /api/sends?page=<id>      the page's sends, newest first; GET /api/sends/<id>/markdown: a send's export
@@ -96,12 +97,12 @@ from .. import REPO, TEMPLATE_DIR
 from ..config import Config, ConfigError
 from . import agents, jobs, library, live, rounds
 from .theme import app_theme_css
-from .reports import (ASSET_EXT, DOC_ID_RE, INPLACE_PREFIX, PAGE_EXT, PASTED_DIR, Index, Site, hidden, page_id_ok,
-                      page_kind, pasted_ext, review_id)
+from .reports import (ASSET_EXT, DOC_ID_RE, PAGE_EXT, PASTED_DIR, Index, Site, hidden, page_id_ok, page_kind,
+                      pasted_ext, review_id)
 
 UI = REPO / "apps" / "ui" / "dist"  # one Vite build (base './') served at / and at /app/
 ROOT_ICONS = {"/favicon.ico", "/favicon.png", "/apple-touch-icon.png"}  # from the template, for every page
-RESERVED = {"api", "app", "assets", "lessons", "p", "_template", "healthz", "index.json", "index.html", "sw.js"}
+RESERVED = {"api", "app", "assets", "p", "_template", "healthz", "index.json", "index.html", "sw.js"}
 SW = "sw.js"  # the service worker, served at the app root only (a copy under /app/ would get a narrower scope)
 IMMUTABLE = "public, max-age=31536000, immutable"  # Vite's content-hashed files under assets/
 REVIEW_JS = "/_template/review-sync.js"
@@ -263,17 +264,6 @@ mimetypes.add_type("application/vnd.openxmlformats-officedocument.wordprocessing
 mimetypes.add_type("application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx")
 
 
-def _lesson_file(url: str) -> Path | None:
-    """The tutor lesson page a /lessons/<slug>/ (or .../index.html) URL serves, judged as the lesson route judges it:
-    no . or .. or hidden segment requested, the file it resolves to inside the lessons folder, outside _data, and a
-    lesson's index.html. None for anything else, an in-place lesson's redirecting /lessons/page-... URL included."""
-    segs = [s for s in unquote(url)[len("/lessons/"):].split("/") if s]
-    if not segs or segs[1:] not in ([], ["index.html"]) or "." in segs or ".." in segs or hidden(segs) \
-            or segs[0].startswith("page-"):
-        return None
-    return library.served_lesson_file(segs[0])
-
-
 class Handler(BaseHTTPRequestHandler):
     server_version = "tidemark/1"
     site: Site
@@ -405,11 +395,14 @@ class Handler(BaseHTTPRequestHandler):
             real = target.resolve()
         except OSError:
             return self.send_error(HTTPStatus.NOT_FOUND)
+        if real.is_dir() and self.index.page_file(f"{name}/{rest.rstrip('/')}/index.html") is not None:
+            last = "" if self.path.split("?", 1)[0].endswith("/") else quote(rel.name) + "/"
+            return self._moved(f"{last}index.html")
         ext = real.suffix.lower()
         if ext not in PAGE_EXT | ASSET_EXT or not real.is_file() or not self.index.is_allowed(real):
             return self.send_error(HTTPStatus.NOT_FOUND)
         if ext in PAGE_EXT:
-            return self._page(real, rewrite=True)
+            return self._page(real)
         headers = None
         if ext in FONT_EXT:  # like the template's, a cross-origin load for the sandboxed round view
             headers = {"Access-Control-Allow-Origin": "*"}
@@ -419,22 +412,21 @@ class Handler(BaseHTTPRequestHandler):
             headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(rel.name, safe='')}"}
         return self._file(real, real.parent, headers=headers)
 
-    def _page(self, real: Path, rewrite: bool):
-        """An HTML page with its review boot (and, under a root, its file:// links rewritten). Its file's revision
+    def _page(self, real: Path):
+        """An HTML page with its review boot and its file:// links rewritten. Its file's revision
         (live.revision, taken before the read) goes into X-Tidemark-Revision and the boot's live part, which
         review-sync.js compares with the events of /api/pages/events."""
         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
         if "compare" in query:  # ?round=M&compare=N, ?compare=N: round M or the live page against round N
-            return self._compare_page(real, rewrite, query["compare"][0], query.get("round", [None])[0])
+            return self._compare_page(real, query["compare"][0], query.get("round", [None])[0])
         if "round" in query:  # <page url>?round=N: round N of the page, read-only
-            return self._round_page(real, rewrite, query["round"][0])
+            return self._round_page(real, query["round"][0])
         rev = live.revision(real) or ""
         try:
             text = real.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return self.send_error(HTTPStatus.NOT_FOUND)
-        if rewrite:
-            text = self.site.rewrite(text)
+        text = self.site.rewrite(text)
         boot = self.review_boot(real, text)
         if boot is not None:
             boot["live"] = {"url": urlsplit(self.path).path, "rev": rev}
@@ -444,12 +436,10 @@ class Handler(BaseHTTPRequestHandler):
     def _rounds_id(self, real: Path) -> str | None:
         """The id a page's rounds are kept under (rounds.py), as Send to agent names it (a page without a data-doc-id
         of its own is keyed by its URL); None for a page the server lists under no key."""
-        slug = self._lesson_slug(real)
-        key = library.tutor_key(slug) if slug else next(
-            (e["key"] for e in self.index.all_entries() if e["file"] == real), None)
-        return review_id(key) if key else None
+        r = self.index.review_of(real)
+        return r["id"] if r else None
 
-    def _round_page(self, real: Path, rewrite: bool, n: str):
+    def _round_page(self, real: Path, n: str):
         rid = self._rounds_id(real)
         found = rounds.get(rid, n) if rid else None
         if found is None:
@@ -458,13 +448,12 @@ class Handler(BaseHTTPRequestHandler):
                                  "Send to agent; the More menu of the live page lists them.</p>")
         rnd, count, data = found
         text = data.decode("utf-8", errors="replace")
-        if rewrite:
-            text = self.site.rewrite(text)
+        text = self.site.rewrite(text)
         text = round_view(text, rid, rnd, count, urlsplit(self.path).path)
         return self._send(text.encode("utf-8"), "text/html; charset=utf-8", "no-store",
                           headers={"Content-Security-Policy": ROUND_CSP})
 
-    def _compare_page(self, real: Path, rewrite: bool, n: str, m: str | None):
+    def _compare_page(self, real: Path, n: str, m: str | None):
         rid = self._rounds_id(real)
         base = rounds.get(rid, n) if rid else None
         found = rounds.get(rid, m) if base and m is not None else None
@@ -482,8 +471,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             data = found[2]
         text = data.decode("utf-8", errors="replace")
-        if rewrite:
-            text = self.site.rewrite(text)
+        text = self.site.rewrite(text)
         nonce = secrets.token_urlsafe(18)
         old = dict(base[0], html=base[2].decode("utf-8", errors="replace"))
         text = compare_view(text, rid, old, base[1], urlsplit(self.path).path, nonce, found[0] if found else None)
@@ -505,74 +493,61 @@ class Handler(BaseHTTPRequestHandler):
 
     def _live_locator(self, url: str):
         """What /api/pages/events polls for a page URL: a function giving the file the URL serves now, through the
-        page route's own checks (index.page_file under a root; the lesson route's resolved-path checks), or None;
-        None instead of a function when the URL serves no page now. An in-place lesson's /lessons/page-... URL only
-        redirects to its page under a root, which is the URL to watch, so it is refused here."""
+        page route's own checks (index.page_file), or None; None instead of a function when the URL serves no page
+        now."""
         index = self.index
 
         def locate():
-            if url.startswith("/lessons/"):
-                return _lesson_file(url)
             return (index.page_file(url) or (None,))[0]
 
         return locate if locate() is not None else None
-
-    def _lesson_slug(self, real: Path) -> str | None:
-        """The slug of a tutor lesson's page (<lessons>/<slug>/index.html), else None."""
-        try:
-            rel = real.relative_to(library.LESSONS.resolve())
-        except (OSError, ValueError):
-            return None
-        if len(rel.parts) == 2 and rel.name == "index.html" and library.page_file(rel.parts[0]) is not None:
-            return rel.parts[0]
-        return None
 
     def review_boot(self, real: Path, text: str) -> dict | None:
         """Where the page's review state lives and what it is now, for TutorSync.page(); None without report.js.
         Its key "send" is what AgentSend.page() gets: the page's id in /api/items and POST /api/send, and whether a
         new agent can start; absent when the page's data-doc-id is shared, since a send would be refused."""
-        if "report.js" not in text:
+        r = self.index.review_of(real) if "report.js" in text else None
+        if r is None:
             return None
-        tutor = slug = self._lesson_slug(real)
-        if slug is None and page_kind(text) == "lesson":
-            slug = next((s for s, e in self.index.inplace_lessons().items() if e["file"] == real), None)
-        r = None if slug else self.index.review_of(real)
-        if tutor:
-            key = library.tutor_key(tutor)
-            send_id = review_id(key)
-        else:  # a report page or a marked page under a root: the id of its key, as /api/items lists it
-            key = next((e["key"] for e in self.index.all_entries() if e["file"] == real), None)
-            send_id = review_id(key) if key is not None and len(self.index.urls_of(key)) == 1 else None
-        send = {"api": "/api/", "page": send_id, "new": agents.can_start_new()} if send_id else None
-        if slug is not None:
-            try:
-                state = jobs.get_review(slug)
-            except KeyError:
-                return None
-            boot = {"api": "/api/", "path": f"lessons/{quote(slug)}/review", "lesson": True, "shared": [], "state": state}
-        elif r is None:
-            return None
-        else:
-            state = None if r["shared"] else jobs.get_page_review(r["id"])
-            boot = {"api": "/api/", "path": f"reviews/{r['id']}", "lesson": False, "shared": r["shared"], "state": state}
-        if send is not None:
-            boot["send"] = send
-            boot["rounds"] = {"api": "/api/", "page": send_id}  # what Rounds.page() gets: where its rounds are listed
+        boot = {"api": "/api/", "path": f"reviews/{r['id']}", "lesson": page_kind(text) == "lesson",
+                "shared": r["shared"], "state": None if r["shared"] else jobs.get_page_review(r["id"])}
+        if not r["shared"]:
+            boot["send"] = {"api": "/api/", "page": r["id"], "new": agents.can_start_new()}
+            boot["rounds"] = {"api": "/api/", "page": r["id"]}  # what Rounds.page() gets: where its rounds are listed
         return boot
 
-    def _page_real(self, url: str) -> Path | None:
-        """The file behind a page's server URL: a page under a root or a lesson, else None."""
-        if url.startswith("/lessons/"):  # /lessons/<slug>/ or /lessons/<slug>/index.html
-            parts = url[len("/lessons/"):].strip("/").split("/")
-            return library.page_file(parts[0]) if parts[1:] in ([], ["index.html"]) else None
-        found = self.index.page_file(url)
-        return found[0] if found else None
+    def _moved(self, location: str):
+        """A 301 to a location relative to the address asked for (it also works behind a path prefix), the query kept."""
+        query = urlsplit(self.path).query
+        self.send_response(HTTPStatus.MOVED_PERMANENTLY)
+        self.send_header("Location", location + (f"?{query}" if query else ""))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # Lessons had addresses of their own once: /lessons/<slug>/<file>, /lessons/page-<hash> and
+    # /api/lessons/<slug>/review. These two answer them from the page's own address and record; nothing links them now.
+    def _old_lesson(self, rest: str):
+        """The answer to an old /lessons/<rest> link: a template file, or a 301 to the page or its file. None for any
+        other, which the root `lessons` may serve."""
+        slug, _, file = rest.partition("/")
+        if slug == "_assets":
+            return lambda: self._template(file)
+        e = self.index.lesson(slug)
+        if e is None or e["url"].startswith(f"/lessons/{slug}/"):
+            return None
+        url = e["url"] if file in ("", "index.html") else e["url"].rsplit("/", 1)[0] + "/" + quote(file)
+        return lambda: self._moved("../" * (urlsplit(self.path).path.count("/") - 1) + url.lstrip("/"))
+
+    def _old_review_id(self, path: str) -> str:
+        e = self.index.lesson(path[len("/api/lessons/"):-len("/review")].strip("/"))
+        return review_id(e["key"]) if e else ""
 
     def _page_status(self, url: str):
         """The version of a page the server would serve, for `tidemark open`."""
-        real = self._page_real(url)
-        if real is None:
+        found = self.index.page_file(url)
+        if found is None:
             return self._json({"error": "no such page"}, HTTPStatus.NOT_FOUND)
+        real = found[0]
         try:
             digest = hashlib.sha256(real.read_bytes()).hexdigest()
         except OSError:
@@ -584,9 +559,10 @@ class Handler(BaseHTTPRequestHandler):
         """An image pasted into a comment box of a page, saved beside it as <stem>.assets/<time>-<hash>.<ext>."""
         if not self._same_origin():
             return self._json({"error": "cross-origin request refused"}, HTTPStatus.FORBIDDEN)
-        real = self._page_real(page)
-        if real is None:
+        found = self.index.page_file(page)
+        if found is None:
             return self._json({"error": "no such page"}, HTTPStatus.NOT_FOUND)
+        real = found[0]
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -606,15 +582,13 @@ class Handler(BaseHTTPRequestHandler):
             (folder / name).write_bytes(data)
         except OSError as e:
             return self._json({"error": f"could not save the image: {e.strerror or e}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
-        slug = self._lesson_slug(real)
-        url = f"/lessons/{quote(slug)}/{quote(folder.name)}/{name}" if slug else self.site.url_for(folder / name)
-        return self._json({"path": str(folder / name), "url": url})
+        return self._json({"path": str(folder / name), "url": self.site.url_for(folder / name)})
 
     def _stale(self, e: "jobs.StaleReview"):
         return self._json({"error": str(e), "stale": True, "updated": e.updated}, HTTPStatus.CONFLICT)
 
     def _review(self, rid: str, data=None, at=None):
-        """GET (data None) or POST a report's review record (at: the state the device last synced)."""
+        """GET (data None) or POST a page's review record (at: the state the device last synced)."""
         t = self.index.review_target(rid)
         if t is None:
             return self._json({"error": "no such page"}, HTTPStatus.NOT_FOUND)
@@ -648,7 +622,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _permalink(self, raw: str, query: str):
-        """GET /p/<id>: a 302 to the page whose data-doc-id is id (or the tutor lesson whose slug it is), opened in the
+        """GET /p/<id>: a 302 to the page whose data-doc-id is id, opened in the
         app's reader (#/r/<url>) under the app's bar, as a link from the list opens it; with a query string (?round=N,
         ?theme=) to the page itself, which reads it. The id is read from the path as sent, so an encoded or dotted id
         is refused."""
@@ -658,8 +632,6 @@ class Handler(BaseHTTPRequestHandler):
                                  "<p>A permanent link is <code>/p/&lt;data-doc-id&gt;</code>, with letters, digits, "
                                  "<code>. _ ~ -</code> only.</p>")
         urls = self.index.permalink(pid)
-        if not pid.startswith(INPLACE_PREFIX) and library.page_file(pid) is not None:
-            urls.append(f"/lessons/{pid}/")  # a tutor lesson, by its slug
         if not urls:
             return self._message(HTTPStatus.NOT_FOUND, "No such page",
                                  f"<p>No page served here has the data-doc-id <code>{html.escape(pid)}</code>. "
@@ -772,38 +744,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._template(p[len("/_template/"):])
         if p in ROOT_ICONS:
             return self._template(p.lstrip("/"))
-        if p.startswith("/lessons/"):  # no . or .. segment, no dot file or folder (hidden()) in the request, and no
-            # _data: server state, read through the API only
-            segs = [s for s in p[len("/lessons/"):].split("/") if s]
-            if ".." in segs or hidden(segs) or library.names_data(segs):
-                return self.send_error(HTTPStatus.NOT_FOUND)
-        if p.startswith("/lessons/_assets/"):
-            return self._file(library.ASSETS / p[len("/lessons/_assets/"):], library.ASSETS)
-        if p.startswith("/lessons/page-"):  # an in-place lesson: its page lives where it was written
-            e = self.index.inplace_lessons().get(p[len("/lessons/"):].strip("/").split("/")[0])
-            if e is None:
-                return self.send_error(HTTPStatus.NOT_FOUND)
-            self.send_response(HTTPStatus.FOUND)
-            self.send_header("Location", e["url"])
-            return self.end_headers()
-        if p.startswith("/lessons/"):
-            target = library.LESSONS / p[len("/lessons/"):]
-            if p.endswith("/"):
-                target = target / "index.html"
-            try:
-                real = target.resolve()
-                rel = real.relative_to(library.LESSONS.resolve()).parts
-            except (OSError, ValueError):
-                return self.send_error(HTTPStatus.NOT_FOUND)
-            if hidden(rel) or library.is_data(real):  # judged on the file a symlink leads to, as servable() does
-                return self.send_error(HTTPStatus.NOT_FOUND)
-            if real.is_file() and self._lesson_slug(real) is not None:
-                return self._page(real, rewrite=False)
-            return self._file(library.LESSONS / p[len("/lessons/"):], library.LESSONS)
-        if p == "/lessons":
-            self.send_response(HTTPStatus.MOVED_PERMANENTLY)
-            self.send_header("Location", "lessons/")
-            return self.end_headers()
         if p in ("/", "/index.html"):
             return self._ui("")
         if p == "/app":
@@ -824,13 +764,12 @@ class Handler(BaseHTTPRequestHandler):
             except KeyError:
                 return self._json({"error": "no such job"}, HTTPStatus.NOT_FOUND)
         if p.startswith("/api/lessons/") and p.endswith("/review"):
-            try:
-                return self._json(jobs.get_review(p[len("/api/lessons/"):-len("/review")].strip("/")))
-            except KeyError:
-                return self._json({"error": "no such lesson"}, HTTPStatus.NOT_FOUND)
+            return self._review(self._old_review_id(p))
         if p == "/healthz":
             return self._json({"ok": True})
         name, _, rest = p.lstrip("/").partition("/")
+        if name == "lessons" and (moved := self._old_lesson(rest)) is not None:
+            return moved()
         if name in self.site.roots and name not in RESERVED:
             if not rest and not p.endswith("/"):
                 return self.send_error(HTTPStatus.NOT_FOUND)
@@ -916,7 +855,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": f"no lesson {slug}"}, HTTPStatus.NOT_FOUND)
             except (jobs.JobError, library.MetaError) as e:
                 return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
-        if p.startswith("/api/reviews/"):
+        if p.startswith("/api/reviews/") or (p.startswith("/api/lessons/") and p.endswith("/review")):
             if not self._same_origin():
                 return self._json({"error": "cross-origin request refused"}, HTTPStatus.FORBIDDEN)
             try:
@@ -924,19 +863,8 @@ class Handler(BaseHTTPRequestHandler):
             except library.MetaError as e:
                 return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
             data = body.get("data")
-            return self._review(p[len("/api/reviews/"):].strip("/"), data if data is not None else "", body.get("at"))
-        if p.startswith("/api/lessons/") and p.endswith("/review"):
-            if not self._same_origin():
-                return self._json({"error": "cross-origin request refused"}, HTTPStatus.FORBIDDEN)
-            try:
-                body = self._body(2_000_000)
-                return self._json(jobs.put_review(p[len("/api/lessons/"):-len("/review")].strip("/"), body.get("data"), body.get("at")))
-            except KeyError:
-                return self._json({"error": "no such lesson"}, HTTPStatus.NOT_FOUND)
-            except jobs.StaleReview as e:
-                return self._stale(e)
-            except (jobs.JobError, library.MetaError) as e:
-                return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
+            rid = p[len("/api/reviews/"):].strip("/") if p.startswith("/api/reviews/") else self._old_review_id(p)
+            return self._review(rid, data if data is not None else "", body.get("at"))
         if p.startswith("/api/jobs/") and p.endswith("/report"):
             # tutor-job-done, run by the agent on this machine
             if self.headers.get("Origin"):
@@ -1000,12 +928,12 @@ def build(cfg: Config, host: str | None = None, port: int | None = None) -> tupl
     """The server for a config, its page index scanned once; serve_forever() runs it."""
     host = host or cfg.host
     port = cfg.port if port is None else port
-    library.configure(cfg.lessons_dir, cfg.vault, cfg.data_dir)
+    library.configure(cfg.vault, cfg.data_dir)
     jobs.configure(library.DATA, f"http://{host}:{port}")
     agents.configure(library.DATA, cfg.paseo, cfg.amp, cfg.new_agent, cfg.pi)
-    index = _scanned_index(cfg)
+    index = scanned_index(cfg)
     site = index.site
-    library.attach_pages(index)  # items.json is written by a PATCH only; lesson.json is read as it is
+    library.attach_pages(index)
     try:
         theme = cfg.theme_css(cfg.app_theme)
     except ConfigError as e:  # the app keeps its own look
@@ -1017,30 +945,30 @@ def build(cfg: Config, host: str | None = None, port: int | None = None) -> tupl
 
 def serve(cfg: Config, args) -> None:
     srv, index = build(cfg, args.host, args.port)
-    library.LESSONS.mkdir(parents=True, exist_ok=True)
+    cfg.lessons_dir.mkdir(parents=True, exist_ok=True)
     library.DATA.mkdir(parents=True, exist_ok=True)
     jobs.start()
     agents.start()
     threading.Thread(target=index.loop, daemon=True, name="page-index").start()
     host, port = srv.server_address[:2]
     roots = ", ".join(f"{k}={v}" for k, v in cfg.roots.items()) or "none"
-    print(f"tidemark serve: http://{host}:{port}/  {len(index.pages)} report pages (roots: {roots})  "
-          f"lessons: {library.LESSONS}  vault: {library.VAULT}", flush=True)
+    print(f"tidemark serve: http://{host}:{port}/  {len(index.entries)} pages (roots: {roots})  "
+          f"vault: {library.VAULT}", flush=True)
     srv.serve_forever()
 
 
-def _scanned_index(cfg: Config) -> Index:
+def scanned_index(cfg: Config) -> Index:
     """The page index of the config's roots, scanned once."""
-    index = Index(Site(cfg.roots, TEMPLATE_DIR, cfg.template_aliases, cfg.data_dir, exclude=[cfg.lessons_dir]))
+    index = Index(Site(cfg.roots, TEMPLATE_DIR, [*cfg.template_aliases, cfg.lessons_dir / "_assets"], cfg.data_dir))
     index.scan()
     return index
 
 
 def migrate_items(cfg: Config, _args) -> None:
     """tidemark migrate-items: move <lessons_dir>/_data/pages.json into items.json once (library.migrate_items)."""
-    library.configure(cfg.lessons_dir, cfg.vault, cfg.data_dir)
+    library.configure(cfg.vault, cfg.data_dir)
     try:
-        lines = library.migrate_items(_scanned_index(cfg))
+        lines = library.migrate_items(scanned_index(cfg))
     except library.MigrationError as e:
         print(f"tidemark migrate-items: {e}", file=sys.stderr)
         sys.exit(1)
@@ -1049,7 +977,7 @@ def migrate_items(cfg: Config, _args) -> None:
 
 
 def add_parser(sub) -> None:
-    p = sub.add_parser("serve", help="run the server: report pages, lessons and the library app")
+    p = sub.add_parser("serve", help="run the server: the pages and the library app")
     p.add_argument("--host", help="listen address (default: the config's host)")
     p.add_argument("--port", type=int, help="port (default: the config's port)")
     p.set_defaults(fn=serve)

@@ -7,15 +7,15 @@ as paths under the local home, so a page written on either machine resolves on t
 rewrites them to its own URLs on the way out.
 
 A page carries the lesson tag when its head has <meta name="tidemark-kind" content="lesson"> (KIND_META).
-The index lists unmarked pages in `pages` (/index.json) and keeps marked pages apart as in-place lessons, each
-under the slug inplace_slug(url), whose comments sync by that slug; `entries` holds every listed page with its
-storage key, which the library (library.py) turns into the one list of GET /api/items. set_kind() adds or removes
+The index lists unmarked pages in `pages` (/index.json); `entries` holds every listed page with its storage key, which
+the library (library.py) turns into the one list of GET /api/items, a marked page with a `slug` (inplace_slug(url)) for
+the lesson jobs. set_kind() adds or removes
 the marker line in a page's text and write_kind() writes it to the file (the lesson tag in PATCH /api/items).
 
 A page marked <meta name="tidemark-kind" content="app"> is an app of its own (the "apps" of GET /api/items): in
 neither list, with a sidebar entry in the library app; its review record stays, so it can store its state there.
 
-What a reader types into a report (comments, answers, notes) is stored on the server under the page's review id,
+What a reader types into a page (comments, answers, notes) is stored on the server under the page's review id,
 review_id(key) with the key its data-doc-id (its URL when it has none), so the record follows the page through a
 move. Pages that share a data-doc-id are not synced; each scan warns about them once.
 """
@@ -142,8 +142,7 @@ def write_kind(real: Path, kind: str) -> bool:
 
 
 def inplace_slug(url: str) -> str:
-    """The lesson slug of a marked page: a fixed prefix and a short hash of its server URL. Tutor slugs
-    start with a date, so the two never clash, and the slug is safe in #/l/<slug> and /api/lessons/<slug>/review."""
+    """The slug of a lesson page in the lesson jobs and in old links: a fixed prefix and a short hash of its URL."""
     return INPLACE_PREFIX + hashlib.sha1(url.encode("utf-8")).hexdigest()[:12]
 
 
@@ -259,13 +258,12 @@ class Site:
     """What the server publishes: roots, the repo template and the folders that alias it; never its data folder."""
 
     def __init__(self, roots: dict[str, Path], template: Path, aliases: list[Path], data_dir: Path,
-                 home: Path | None = None, exclude: list[Path] | None = None):
+                 home: Path | None = None):
         self.roots = {name: Path(p) for name, p in roots.items()}
         self.data_dir = Path(data_dir)
         self.template = Path(template)
         self.aliases = [Path(a) for a in aliases]
         self.home = Path(home or Path.home())
-        self.exclude = [Path(e) for e in exclude or []]  # served but not listed (the lessons folder)
 
     def local_path(self, file_url_path: str) -> Path:
         """The local file for the path part of a file:// URL written on this or the other machine."""
@@ -321,7 +319,7 @@ class Site:
         return servable(path, self.roots, self.data_dir, known)
 
     def listed(self, path: Path) -> bool:
-        return not any(_under(path, f) is not None for f in (*self.exclude, *self.aliases))
+        return not any(_under(path, f) is not None for f in self.aliases)
 
 
 def area_of(root: str, rel: Path) -> str:
@@ -341,12 +339,11 @@ class Index:
         self.site = site
         self.lock = threading.Lock()
         self.pages: list[dict] = []  # listed report pages, newest first
-        self.lessons: dict[str, dict] = {}  # in-place lessons (marked pages) by slug, with their file
         self.entries: list[dict] = []  # every listed page, marked or not, with its key, doc_id, sessions and file
         self.allowed: set[Path] = set()  # resolved paths that may be served
         self.keys: dict[str, list[str]] = {}  # review key -> URLs of the listed pages carrying it
-        self.reviews: dict[str, str] = {}  # review id of a report -> its key
-        self.page_keys: dict[Path, tuple[str, str]] = {}  # resolved report file -> (its key, its URL)
+        self.reviews: dict[str, str] = {}  # review id of a page -> its key
+        self.page_keys: dict[Path, tuple[str, str]] = {}  # resolved page file -> (its key, its URL)
         self.ids: list[tuple[str, str, Path]] = []  # (key, URL, file) of every listed page and page part of one
         self.warned: set[str] = set()  # keys already reported as shared
         self.built = 0.0
@@ -365,7 +362,7 @@ class Index:
         known: dict[Path, bool] = {}  # folder -> whether it lies in the data folder (servable())
         started = time.time_ns()
         stamps: dict[str, int] = {}
-        pages, lessons, allowed, entries = [], {}, set(), []
+        pages, allowed, entries = [], set(), []
         keys: dict[str, list[str]] = {}
         reviews: dict[str, str] = {}
         page_keys: dict[Path, tuple[str, str]] = {}
@@ -452,13 +449,11 @@ class Index:
             keys.setdefault(key, []).append(entry["url"])
             full = {**entry, "key": key, "doc_id": doc_id, "file": real, "slug": None, "sessions": sessions}
             if entry["kind"] == "lesson":
-                slug = full["slug"] = inplace_slug(entry["url"])
-                lessons[slug] = {**entry, "slug": slug, "file": real, "doc_id": doc_id}
-            else:
-                reviews[review_id(key)] = key
-                page_keys[real] = (key, entry["url"])
-                if entry["kind"] != "app":
-                    pages.append(entry)
+                full["slug"] = inplace_slug(entry["url"])
+            elif entry["kind"] != "app":
+                pages.append(entry)
+            reviews[review_id(key)] = key
+            page_keys[real] = (key, entry["url"])
             entries.append(full)
         pages.sort(key=lambda d: d["mtime"], reverse=True)
         shared = {k: sorted(u) for k, u in keys.items() if len(u) > 1}
@@ -466,7 +461,7 @@ class Index:
             print(f"tidemark serve: data-doc-id {k!r} is used by {len(shared[k])} pages, so their comments are not "
                   f"synced: {', '.join(shared[k])}", file=sys.stderr, flush=True)
         with self.lock:
-            self.pages, self.lessons, self.allowed, self.built = pages, lessons, allowed, time.time()
+            self.pages, self.allowed, self.built = pages, allowed, time.time()
             self.entries, self.stamps, self.scan_started = entries, stamps, started
             self.keys, self.reviews, self.page_keys, self.warned = keys, reviews, page_keys, set(shared)
             self.ids = ids
@@ -545,7 +540,7 @@ class Index:
         return any(folder.parent / (stem + ext) in self.allowed for ext in PAGE_EXT)
 
     def review_of(self, real: Path) -> dict | None:
-        """The review record of a listed report: {id, key, shared: the other pages with its key}; None for others."""
+        """The review record of a listed page: {id, key, shared: the other pages with its key}; None for others."""
         with self.lock:
             found = self.page_keys.get(real)
             if found is None:
@@ -600,9 +595,12 @@ class Index:
         with self.lock:
             return list(self.keys.get(key, []))
 
-    def inplace_lessons(self) -> dict[str, dict]:
-        with self.lock:
-            return dict(self.lessons)
+    def lesson(self, slug: str) -> dict | None:
+        """The page an old lesson link or a lesson job names: by the folder a tutor lesson lies in (<slug>/index.html),
+        its data-doc-id, or inplace_slug(url)."""
+        entries = self.all_entries()
+        return next((e for e in entries if e["file"].name == "index.html" and e["file"].parent.name == slug), None) \
+            or next((e for e in entries if slug in (e["doc_id"], inplace_slug(e["url"]))), None)
 
     def page_file(self, url: str) -> tuple[Path, str] | None:
         """The file behind a page's server URL and its root name, when the URL names a page that may be served

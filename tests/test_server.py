@@ -24,10 +24,11 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import quote, unquote, urljoin
 
-from tidemark import cli, config, lessons
+from tidemark import cli, config
 from tidemark.server import app, jobs, library, reports
 
 SLUG = "2026-01-02_test-lesson"
+LESSON_URL = f"/documents/lessons/{SLUG}/index.html"  # a lesson of the lessons folder, which lies in the root documents
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 24  # the first bytes of each image type are what the server checks
 GIF = b"GIF89a" + b"\0" * 24
 JPEG = b"\xff\xd8\xff\xe0" + b"\0" * 24
@@ -134,8 +135,7 @@ class ServerRoutes(unittest.TestCase):
         (code / "org" / "repo" / "sync" / "plan.html").write_text("<title>Plan</title>")
         lessons = docs / "lessons"
         (lessons / SLUG).mkdir(parents=True)
-        (lessons / SLUG / "index.html").write_text("<title>A lesson</title><main><h2>One</h2></main>")
-        (lessons / SLUG / "lesson.json").write_text(json.dumps({"title": "A lesson"}))
+        (lessons / SLUG / "index.html").write_text(LESSON_PAGE.replace("2026-03-04_how-it-works", SLUG).replace("How it works", "A lesson"))
         self.cfg = config.Config(path=home / "config.toml", exists=False, roots={"documents": docs, "code": code},
                                  lessons_dir=lessons, template_aliases=[home / "old-template", docs / "old-template"])
         self.srv, self.index = app.build(self.cfg, "127.0.0.1", 0)
@@ -258,8 +258,8 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(mtimes, sorted(mtimes, reverse=True))
 
     def test_lessons(self):
-        tutor = [i["slug"] for i in json.loads(self.get("/api/items")[1])["items"] if i["origin"] == "tutor"]
-        self.assertEqual(tutor, [SLUG])
+        lessons = [i["url"] for i in json.loads(self.get("/api/items")[1])["items"] if "lesson" in i["tags"]]
+        self.assertEqual(sorted(lessons), sorted([INPLACE_URL, LESSON_URL]))
         self.assertEqual(self.get(f"/lessons/{SLUG}/")[0], 200)
         self.assertEqual(self.get("/lessons/_data/state.json")[0], 404)
         self.assertEqual(json.loads(self.get("/api/projects")[1]), {"projects": []})  # no vault configured
@@ -281,6 +281,9 @@ class ServerRoutes(unittest.TestCase):
         (lessons / SLUG / ".env").write_text("TOKEN=secret")
         (lessons / SLUG / "figures").mkdir()
         (lessons / SLUG / "figures" / "chart.png").write_bytes(b"\x89PNG fake")
+        (lessons / SLUG / "build.py").write_text("print('no')")
+        page = lessons / SLUG / "index.html"
+        page.write_text(page.read_text().replace("<main>", '<main><img src="figures/chart.png"><a href="state-link.json">x</a>'))
         (lessons / SLUG / "state-link.json").symlink_to(lessons / "_data" / "state.json")
         # what a lesson page and the app load keep working
         self.assertEqual(self.get(f"/lessons/{SLUG}/")[0], 200)
@@ -291,7 +294,9 @@ class ServerRoutes(unittest.TestCase):
         # dot files, dot and dot-dot segments, and anything that resolves into _data stay private
         for path in (f"/lessons/{SLUG}/.env", "/lessons/./_data/state.json",
                      f"/lessons/{SLUG}/../_data/state.json", f"/lessons/{SLUG}/state-link.json",
-                     "/lessons/_assets/../../.git/HEAD", "/lessons/%2e/_data/state.json"):
+                     "/lessons/_assets/../../.git/HEAD", "/lessons/%2e/_data/state.json",
+                     f"/lessons/{SLUG}/build.py", "/documents/lessons/_data/state.json",
+                     f"/documents/lessons/{SLUG}/state-link.json", f"/documents/lessons/{SLUG}/.env"):
             with self.subTest(path=path):
                 self.assertEqual(self.get(path)[0], 404)
 
@@ -492,19 +497,19 @@ class ServerRoutes(unittest.TestCase):
 
     def test_review_boot_in_lessons(self):
         self.write_page("area/2026-03-04_how-it-works.html", LESSON_PAGE.replace("</head>", '<script src="report.js"></script></head>'))
-        slug = reports.inplace_slug(INPLACE_URL)
-        self.post(f"/api/lessons/{slug}/review", {"data": {"notes": "n"}})
+        record = f"reviews/{reports.review_id('2026-03-04_how-it-works')}"
+        self.post(f"/api/{record}", {"data": {"notes": "n"}})
         b = self.boot(INPLACE_URL)
-        self.assertEqual((b["path"], b["lesson"], b["state"]["data"]), (f"lessons/{slug}/review", True, {"notes": "n"}))
+        self.assertEqual((b["path"], b["lesson"], b["state"]["data"]), (record, True, {"notes": "n"}))
         # Send to agent names the lesson by its id in the one list
         send = json.loads(re.search(r"<script>AgentSend\.page\((.*?)\);</script>", self.get(INPLACE_URL)[1].decode()).group(1))
         items = json.loads(self.get("/api/items")[1])["items"]
         self.assertEqual(send["page"], next(i["id"] for i in items if i["url"] == INPLACE_URL))
         (self.cfg.lessons_dir / SLUG / "index.html").write_text(
-            '<html data-doc-id="%s"><head><script src="../_assets/report.js"></script><title>A lesson</title></head><main></main></html>' % SLUG)
-        for url in (f"/lessons/{SLUG}/", f"/lessons/{SLUG}/index.html", f"/documents/lessons/{SLUG}/index.html"):
+            '<html data-doc-id="%s"><head><meta name="tidemark-kind" content="lesson"><script src="../_assets/report.js"></script><title>A lesson</title></head><main></main></html>' % SLUG)
+        for url in (f"/lessons/{SLUG}/", f"/lessons/{SLUG}/index.html", LESSON_URL):
             b = self.boot(url)
-            self.assertEqual((b["path"], b["lesson"]), (f"lessons/{SLUG}/review", True), url)
+            self.assertEqual((b["path"], b["lesson"]), (f"reviews/{reports.review_id(SLUG)}", True), url)
 
     def test_page_status(self):
         self.write_page("area/twin-a.html", REVIEW_PAGE.format(id="twin"))
@@ -515,7 +520,7 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(json.loads(body), {"sha256": hashlib.sha256(page.read_bytes()).hexdigest(), "shared": []})
         self.assertEqual(json.loads(self.get("/api/pages/status?url=/documents/area/twin-a.html")[1])["shared"],
                          ["/documents/area/reports/twin-b.html"])
-        self.assertEqual(self.get(f"/api/pages/status?url=/lessons/{SLUG}/")[0], 200)
+        self.assertEqual(self.get(f"/api/pages/status?url={LESSON_URL}")[0], 200)
         self.assertEqual(self.get("/api/pages/status?url=/documents/area/missing.html")[0], 404)
         self.assertEqual(self.get("/api/pages/status?url=/documents/area/reports/secret.png")[0], 404)
 
@@ -720,7 +725,7 @@ class ServerRoutes(unittest.TestCase):
         (vault / "01-projects").mkdir(parents=True)
         for name, fm in notes.items():
             (vault / "01-projects" / f"{name}.md").write_text(f"---\n{fm}\n---\nA project.\n")
-        library.configure(self.cfg.lessons_dir, vault, self.cfg.data_dir)
+        library.configure(vault, self.cfg.data_dir)
         return vault
 
     def test_items_link_to_the_project_whose_folders_hold_them(self):
@@ -728,22 +733,17 @@ class ServerRoutes(unittest.TestCase):
         repo = self.home / "repos" / "proj"
         repo.mkdir(parents=True)
         (repo / ".sync").symlink_to(self.home / "code-sync" / "org" / "repo" / "sync")
-        vault = self.vault({
+        self.vault({
             "Proj": "status: active\nrepo: ~/repos/proj",
             "Wide": "status: active\npages:\n  - ~/docs/area",
             "Reports": "status: active\npages: ~/docs/area/reports",
             "Old": "status: done\npages: ~/docs",
         })
-        # `tidemark lesson new` guesses the project from the cwd by the same folders
-        cfg = dataclasses.replace(self.cfg, vault=vault)
-        self.assertEqual(lessons.guess_project(cfg, self.home / "docs" / "area" / "reports"), "Reports")
-        self.assertEqual(lessons.guess_project(cfg, self.home / "code-sync" / "org" / "repo" / "sync"), "Proj")
-        self.assertIsNone(lessons.guess_project(cfg, self.home / "docs"))
         items = self.items()
         self.assertEqual(items["/code/org/repo/sync/plan.html"]["projects"], ["Proj"])  # through the repo's .sync
         self.assertEqual(items["/documents/area/plain.html"]["projects"], ["Wide"])
         self.assertEqual(items["/documents/area/reports/page.html"]["projects"], ["Reports"])  # the deepest folder
-        self.assertEqual(items[f"/lessons/{SLUG}/"]["projects"], [])  # no open note holds docs/lessons
+        self.assertEqual(items[LESSON_URL]["projects"], [])  # no open note holds docs/lessons
         projects = {p["id"]: p for p in json.loads(self.get("/api/projects")[1])["projects"]}
         self.assertEqual(projects["Proj"]["folders"], ["~/repos/proj"])
         self.assertEqual(projects["Reports"]["folders"], ["~/docs/area/reports"])
@@ -757,20 +757,19 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(json.loads(self.get("/api/items?project=Reports")[1])["items"][0]["url"],
                          "/documents/area/reports/page.html")
 
-    def test_items_list_reports_and_tutor_lessons(self):
+    def test_items_list_reports_and_lessons(self):
         items = self.items()
-        tutor = items[f"/lessons/{SLUG}/"]
-        self.assertEqual((tutor["origin"], tutor["slug"], tutor["title"], tutor["status"], tutor["tags"], tutor["key"]),
-                         ("tutor", SLUG, "A lesson", "open", ["lesson"], f"tutor:{SLUG}"))
-        self.assertEqual(tutor["id"], reports.review_id(f"tutor:{SLUG}"))
+        lesson = items[LESSON_URL]
+        self.assertEqual((lesson["title"], lesson["status"], lesson["tags"], lesson["key"], lesson["id"]),
+                         ("A lesson", "open", ["lesson"], SLUG, reports.review_id(SLUG)))
         marked = items[INPLACE_URL]
-        self.assertEqual((marked["origin"], marked["tags"], marked["key"], marked["slug"], marked["status"]),
-                         ("report", ["lesson"], "2026-03-04_how-it-works", reports.inplace_slug(INPLACE_URL), "open"))
+        self.assertEqual((marked["tags"], marked["key"], marked["slug"], marked["status"]),
+                         (["lesson"], "2026-03-04_how-it-works", reports.inplace_slug(INPLACE_URL), "open"))
         plain = items["/documents/area/plain.html"]
-        self.assertEqual((plain["origin"], plain["tags"], plain["status"], plain["slug"], plain["root"], plain["area"]),
-                         ("report", [], "open", None, "documents", "area"))
+        self.assertEqual((plain["tags"], plain["status"], plain["slug"], plain["root"], plain["area"]),
+                         ([], "open", None, "documents", "area"))
         for field in ("id", "key", "url", "title", "path", "mtime", "root", "area", "status", "tags", "projects",
-                      "topic", "summary", "sessions", "origin", "created", "changed"):
+                      "topic", "summary", "sessions", "created", "changed"):
             self.assertIn(field, plain, field)
         self.assertIn("/code/org/repo/sync/plan.html", items)
         changed = [i["changed"] for i in json.loads(self.get("/api/items")[1])["items"]]
@@ -784,14 +783,14 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(self.get(f"/api/lessons/{SLUG}/opened", b"{}", {"Content-Type": "application/json"})[0], 404)
         self.assertNotIn("lesson", reports.page_kind((self.home / "docs" / "area" / "plain.html").read_text()))
 
-    def test_lesson_json_read_as_a_fallback_and_pages_json_not_read(self):
+    def test_lesson_json_and_pages_json_are_not_read(self):
         data = self.cfg.lessons_dir / "_data"
         data.mkdir(parents=True, exist_ok=True)
         old = {INPLACE_URL: {"status": "understood", "tags": ["Lesson", "Deep  Dive"], "title": "Own"},
                "/documents/area/plain.html": {"status": "archived", "tags": ["old"]}}
         raw = json.dumps(old, indent=2).encode()
         (data / "pages.json").write_bytes(raw)
-        lesson_raw = json.dumps({"title": "A lesson", "status": "learning", "tags": ["sql"], "projects": []})
+        lesson_raw = json.dumps({"title": "A lesson", "status": "understood", "tags": ["sql"], "projects": []})
         (self.cfg.lessons_dir / SLUG / "lesson.json").write_text(lesson_raw)
         items = self.items()
         # a page now at a URL pages.json lists does not inherit that entry: only tidemark migrate-items reads it
@@ -799,12 +798,13 @@ class ServerRoutes(unittest.TestCase):
                          ("open", "How it works", ["lesson"]))
         self.assertEqual((items["/documents/area/plain.html"]["status"], items["/documents/area/plain.html"]["tags"]),
                          ("open", []))
-        self.assertEqual((items[f"/lessons/{SLUG}/"]["status"], items[f"/lessons/{SLUG}/"]["tags"]), ("open", ["sql", "lesson"]))
+        # lesson.json was read once, by the step lessons-are-pages of `tidemark migrate`
+        self.assertEqual((items[LESSON_URL]["status"], items[LESSON_URL]["tags"]), ("open", ["lesson"]))
         self.assertFalse((data / "items.json").exists())  # reading writes nothing
-        # a PATCH stores only what it sets; a tutor lesson's other fields still come from lesson.json
-        status, r = self.patch(items[f"/lessons/{SLUG}/"]["id"], {"status": "archived"})
-        self.assertEqual((status, r["status"], r["tags"]), (200, "archived", ["sql", "lesson"]))
-        self.assertEqual(set(self.stored()), {f"tutor:{SLUG}"})
+        # a PATCH stores only what it sets
+        status, r = self.patch(items[LESSON_URL]["id"], {"status": "archived"})
+        self.assertEqual((status, r["status"], r["tags"]), (200, "archived", ["lesson"]))
+        self.assertEqual(self.stored()[SLUG].keys(), {"status", "updated"})
         self.assertEqual((data / "pages.json").read_bytes(), raw)
         self.assertEqual((self.cfg.lessons_dir / SLUG / "lesson.json").read_text(), lesson_raw)
 
@@ -865,80 +865,13 @@ class ServerRoutes(unittest.TestCase):
         self.assertFalse((data / "items.json").exists())
         self.assertTrue((data / "pages.json").exists())  # nothing migrates it at start
 
-    def tutor_item(self) -> dict:
-        return self.items()[f"/lessons/{SLUG}/"]
-
-    def write_lesson_json(self, meta: dict, ahead: float = 5) -> None:
-        """lesson.json as the tutor skill writes it, its mtime `ahead` seconds from now."""
-        path = self.cfg.lessons_dir / SLUG / "lesson.json"
-        path.write_text(json.dumps(meta))
-        t = time.time() + ahead
-        os.utime(path, (t, t))
-
-    def test_tutor_edit_of_lesson_json_after_start_wins(self):
-        self.write_lesson_json({"title": "A lesson", "status": "learning", "tags": ["sql"]}, ahead=-100)
-        self.assertEqual(self.tutor_item()["status"], "open")
-        self.write_lesson_json({"title": "Renamed", "status": "understood", "tags": ["sql"], "summary": "S"})
-        item = self.tutor_item()
-        self.assertEqual((item["status"], item["title"], item["summary"]), ("done", "Renamed", "S"))
-
-    def test_lesson_json_newer_than_a_patch_wins_for_the_fields_it_changed(self):
-        self.write_lesson_json({"title": "A lesson", "status": "learning", "tags": ["sql"]}, ahead=-100)
-        status, r = self.patch(self.tutor_item()["id"], {"status": "archived", "tags": ["mine"]})
-        self.assertEqual((status, r["status"], r["tags"]), (200, "archived", ["mine", "lesson"]))
-        self.write_lesson_json({"title": "A lesson", "status": "understood", "tags": ["sql"]})  # the tutor: understood
-        item = self.tutor_item()
-        self.assertEqual((item["status"], item["tags"]), ("done", ["mine", "lesson"]))  # its unchanged tags do not undo the PATCH
-        status, r = self.patch(item["id"], {"status": "open"})
-        self.assertEqual((status, r["status"]), (200, "open"))  # a later PATCH wins again
-
-    def backdate_store(self, key: str, ago: float) -> None:
-        """Move the stored entry's `updated` stamp `ago` seconds into the past, as if that change were older."""
-        path = self.cfg.lessons_dir / "_data" / "items.json"
-        items = json.loads(path.read_text())
-        items[key]["updated"] = time.time() - ago
-        path.write_text(json.dumps(items))
-
-    def test_a_later_patch_or_send_keeps_what_lesson_json_won(self):
-        key = f"tutor:{SLUG}"
-        self.write_lesson_json({"title": "A lesson", "status": "learning", "tags": ["sql"]}, ahead=-1000)
-        self.assertEqual(self.patch(self.tutor_item()["id"], {"status": "archived", "tags": ["mine"]})[0], 200)
-        self.backdate_store(key, 500)
-        self.write_lesson_json({"title": "A lesson", "status": "done", "tags": ["sql"]}, ahead=-400)  # the tutor: done
-        item = self.tutor_item()
-        self.assertEqual((item["status"], item["tags"]), ("done", ["mine", "lesson"]))
-        status, r = self.patch(item["id"], {"tags": ["mine", "two"]})  # Sylvain edits only the tags
-        self.assertEqual((status, r["status"], r["tags"]), (200, "done", ["mine", "two", "lesson"]))
-        self.assertEqual(self.tutor_item()["status"], "done")
-        self.backdate_store(key, 300)
-        self.write_lesson_json({"title": "A lesson", "status": "done", "tags": ["sql", "joins"]}, ahead=-200)
-        self.assertEqual(self.tutor_item()["tags"], ["sql", "joins", "lesson"])  # the tutor's new tags win
-        library.mark_sent(key)
-        item = self.tutor_item()
-        self.assertEqual((item["status"], item["tags"]), ("sent", ["sql", "joins", "lesson"]))  # the send keeps them
-        self.backdate_store(key, 100)
-        self.write_lesson_json({"title": "A lesson", "status": "done", "tags": ["sql", "joins"]}, ahead=-50)
-        self.assertEqual(self.tutor_item()["status"], "sent")  # lesson.json rewritten unchanged undoes nothing
-
-    def test_copy_of_a_tutor_lesson_under_a_root_is_its_own_page(self):
+    def test_a_copy_of_a_lesson_shares_its_id_as_a_copy_of_any_page_does(self):
         lesson = self.cfg.lessons_dir / SLUG / "index.html"
-        lesson.write_text(LESSON_PAGE.replace("2026-03-04_how-it-works", SLUG))  # data-doc-id = the slug, as lessons.py stamps it
-        copy = self.home / "docs" / "area" / "copy.html"
         self.write_page("area/copy.html", lesson.read_text())
-        before = copy.read_text()
         items = self.items()
-        tutor, twin = items[f"/lessons/{SLUG}/"], items["/documents/area/copy.html"]
-        self.assertNotEqual(tutor["id"], twin["id"])
-        self.assertEqual(twin["shared"], [])
-        status, r = self.patch(tutor["id"], {"status": "done", "tags": ["x"]})
-        self.assertEqual((status, r["origin"], r["status"]), (200, "tutor", "done"))
-        self.assertEqual(copy.read_text(), before)  # the copy keeps its marker
-        items = self.items()
-        self.assertEqual((items["/documents/area/copy.html"]["status"], items["/documents/area/copy.html"]["tags"]),
-                         ("open", ["lesson"]))
-        # the tutor lesson's review sync is keyed by its slug, untouched by the copy
-        self.assertEqual(self.post(f"/api/lessons/{SLUG}/review", {"data": {"notes": "n"}})[0], 200)
-        self.assertEqual(json.loads(self.get(f"/api/lessons/{SLUG}/review")[1])["data"], {"notes": "n"})
+        self.assertEqual(items[LESSON_URL]["shared"], ["/documents/area/copy.html"])
+        self.assertEqual(items["/documents/area/copy.html"]["shared"], [LESSON_URL])
+        self.assertEqual(self.get(f"/p/{SLUG}")[0], 409)
 
     def test_status_and_tags_survive_a_move(self):
         self.write_page("area/ided.html", REVIEW_PAGE.format(id="moving"))
@@ -992,7 +925,7 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(self.raw("/p/perm-app")[1]["location"], "../#/r/documents%2Farea%2Fperm.html")
         self.write_page("area/my page.html", REVIEW_PAGE.format(id="perm-space"))
         self.assertEqual(self.raw("/p/perm-space")[1]["location"], "../#/r/documents%2Farea%2Fmy%2520page.html")
-        self.assertEqual(self.raw(f"/p/{SLUG}")[1]["location"], f"../#/r/lessons%2F{SLUG}%2F")
+        self.assertEqual(self.raw(f"/p/{SLUG}")[1]["location"], f"../#/r/documents%2Flessons%2F{SLUG}%2Findex.html")
         # a query (?round=N, ?theme=) still goes to the page itself, which reads it
         self.assertEqual(self.raw("/p/perm-app?round=2")[1]["location"], "../documents/area/perm.html?round=2")
 
@@ -1088,10 +1021,8 @@ class ServerRoutes(unittest.TestCase):
             self.assertNotIn(b"items", body, path)
 
     def test_permalink_of_lessons(self):
-        # a page with the lesson tag under a root, by its data-doc-id
         self.assertEqual(self.landing("/p/2026-03-04_how-it-works"), INPLACE_URL)
-        # a tutor lesson, by its slug
-        self.assertEqual(self.landing(f"/p/{SLUG}"), f"/lessons/{SLUG}/")
+        self.assertEqual(self.landing(f"/p/{SLUG}"), LESSON_URL)
 
     def url_cli(self, *argv: str) -> tuple[str, str]:
         """tidemark url with the test's config pointed at this server; its stdout and stderr."""
@@ -1202,9 +1133,9 @@ class ServerRoutes(unittest.TestCase):
         status, r = self.patch(rid, {"remove_tags": ["lesson"]})
         self.assertEqual((status, r["tags"], r["slug"]), (200, ["x"], None))
         self.assertEqual(page.read_text(), PLAIN_PAGE)
-        tutor = self.items()[f"/lessons/{SLUG}/"]["id"]
-        status, r = self.patch(tutor, {"add_tags": ["task-list"], "remove_tags": ["lesson"]})
-        self.assertEqual((status, r["tags"]), (200, ["task-list", "lesson"]))  # a tutor lesson keeps its lesson tag
+        lesson = self.items()[LESSON_URL]["id"]
+        status, r = self.patch(lesson, {"add_tags": ["task-list"], "remove_tags": ["lesson"]})
+        self.assertEqual((status, r["tags"]), (200, ["task-list"]))  # a page of the lessons folder is no exception
 
     def test_a_tag_delta_refused(self):
         rid = self.items()["/documents/area/plain.html"]["id"]
@@ -1215,14 +1146,16 @@ class ServerRoutes(unittest.TestCase):
                 self.assertEqual(self.patch(rid, body)[0], 400)
         self.assertEqual(self.items()["/documents/area/plain.html"]["tags"], ["llm"])
 
-    def test_tutor_lesson_keeps_lesson_tag_and_lesson_json(self):
-        before = (self.cfg.lessons_dir / SLUG / "lesson.json").read_text()
-        rid = self.items()[f"/lessons/{SLUG}/"]["id"]
-        status, r = self.patch(rid, {"status": "archived", "tags": ["sql"], "topic": "Databases"})
+    def test_a_lesson_is_patched_as_any_page(self):
+        page = self.cfg.lessons_dir / SLUG / "index.html"
+        rid = self.items()[LESSON_URL]["id"]
+        status, r = self.patch(rid, {"status": "archived", "tags": ["sql", "lesson"], "topic": "Databases"})
         self.assertEqual(status, 200, r)
         self.assertEqual((r["status"], r["tags"], r["topic"]), ("archived", ["sql", "lesson"], "Databases"))
-        self.assertEqual((self.cfg.lessons_dir / SLUG / "lesson.json").read_text(), before)
-        self.assertEqual(self.items()[f"/lessons/{SLUG}/"]["status"], "archived")
+        self.assertIn(MARKER, page.read_text())
+        status, r = self.patch(rid, {"tags": ["sql"]})
+        self.assertEqual((status, r["tags"], r["topic"]), (200, ["sql"], "Databases"))
+        self.assertNotIn(MARKER, page.read_text())
 
     def test_patch_refused(self):
         rid = self.items()["/documents/area/plain.html"]["id"]
@@ -1247,7 +1180,7 @@ class ServerRoutes(unittest.TestCase):
         self.write_page("area/twin-a.html", REVIEW_PAGE.format(id="twin"))
         self.write_page("area/reports/twin-b.html", REVIEW_PAGE.format(id="twin"))
         items = self.items()
-        ids = [items[u]["id"] for u in ("/documents/area/plain.html", INPLACE_URL, f"/lessons/{SLUG}/")]
+        ids = [items[u]["id"] for u in ("/documents/area/plain.html", INPLACE_URL, LESSON_URL)]
         writes = mock.patch.object(library, "_write_json", wraps=library._write_json)
         with writes as w:
             status, r = self.patch_many({"ids": ids, "status": "done"})
@@ -1256,7 +1189,7 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual([i["status"] for i in r["items"]], ["done"] * 3)
         self.assertEqual({i["id"] for i in r["items"]}, set(ids))
         items = self.items()
-        self.assertEqual([items[u]["status"] for u in ("/documents/area/plain.html", INPLACE_URL, f"/lessons/{SLUG}/")],
+        self.assertEqual([items[u]["status"] for u in ("/documents/area/plain.html", INPLACE_URL, LESSON_URL)],
                          ["done"] * 3)
         before = self.stored()
         twin = items["/documents/area/twin-a.html"]["id"]
@@ -1346,10 +1279,10 @@ class ServerRoutes(unittest.TestCase):
         self.assertEqual(len(list(path.parent.iterdir())), 4)
 
     def test_pasted_image_on_a_lesson(self):
-        status, r = self.paste(f"/lessons/{SLUG}/", PNG)
+        status, r = self.paste(LESSON_URL, PNG)
         self.assertEqual(status, 200, r)
         self.assertEqual(Path(r["path"]).parent, self.cfg.lessons_dir / SLUG / "index.assets")
-        self.assertEqual(r["url"], f"/lessons/{SLUG}/index.assets/{Path(r['path']).name}")
+        self.assertEqual(r["url"], f"/documents/lessons/{SLUG}/index.assets/{Path(r['path']).name}")
         self.assertEqual(self.get(r["url"])[0], 200)
 
     def test_pasted_images_served_only_beside_their_page(self):

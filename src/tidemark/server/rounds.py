@@ -78,7 +78,7 @@ def record(rec: dict, md: str, snapshot: tuple[bytes, float] | None = None,
     with _lock:
         index = _index(d) or {"page": rec["page"], "rounds": []}
         key = rec["key"]
-        index.update(key=key, doc_id=key if not key.startswith("tutor:") and page_id_ok(key) else None)
+        index.update(key=key, doc_id=key if page_id_ok(key) else None)
         rounds = index["rounds"]
         known = next((r for r in rounds if rec["id"] in r.get("sends", ())), None)
         if known is not None:  # the same send stored again: its round already exists

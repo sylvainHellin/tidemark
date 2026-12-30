@@ -1,4 +1,4 @@
-"""tidemark new | session | open | url | drain: create report pages, record the sessions that wrote them,
+"""tidemark new | session | open | url | tags | meta | drain: create pages, record the sessions that wrote them,
 open them in the Mac browser, print their links.
 
 On the Mac, `open` runs macOS `open -g` directly, so the browser gets the tab without coming to the front.
@@ -87,10 +87,14 @@ def synced_hint(cfg: Config) -> str:
 
 
 def cmd_new(cfg: Config, args) -> None:
+    """A page from the template. A page index.html takes its folder's name as id, and a page in lessons_dir the
+    config's lesson_theme."""
     dest = Path(args.path).expanduser().absolute()
     if dest.exists():
         die(f"{dest} already exists; refusing to overwrite")
-    page = report_page(args.title, args.id or dest.stem, cfg.theme_css(args.theme), cfg.vim_default,
+    theme = args.theme or (cfg.lesson_theme if in_folder(dest.resolve(), cfg.lessons_dir) else cfg.theme)
+    page = report_page(args.title, args.id or (dest.parent.name if dest.stem == "index" else dest.stem),
+                       cfg.theme_css(theme), cfg.vim_default,
                        args.session or current_session())
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -448,14 +452,6 @@ def page_url(cfg: Config, path: Path) -> str:
     raise ValueError(f"{real} is outside the served roots ({roots}), so it has no link")
 
 
-def lesson_url(cfg: Config, real: Path) -> str | None:
-    """The server link /lessons/<slug>/ of a lesson's page in the lessons folder, else None."""
-    lessons = cfg.lessons_dir.expanduser().resolve() if cfg.lessons_dir else None
-    if lessons is None or real.name != "index.html" or real.parent.parent != lessons:
-        return None
-    return f"{cfg.base_url}/lessons/{quote(real.parent.name)}/"
-
-
 def page_id(real: Path) -> str | None:
     """The page's own data-doc-id as written (entities decoded), or None."""
     from .server.reports import DOC_ID_RE
@@ -506,7 +502,7 @@ def permalink(cfg: Config, real: Path, fetch=None) -> tuple[str | None, list[str
         if parts.fragment.startswith("/r/"):  # the app's reader, #/r/<the page's server path, encoded once more>
             parts = parts._replace(path=parts.path.rstrip("/") + "/" + unquote(parts.fragment[len("/r/"):]))
         target = parts._replace(query="", fragment="").geturl()
-        if target in (direct, lesson_url(cfg, real)):
+        if target == direct:
             return link, []
         return None, [f"the server sends {link} to {urlsplit(target).path}, not to this page, so this is the path "
                       "link; give the page its own data-doc-id"]
@@ -588,13 +584,8 @@ def cmd_items(cfg: Config, args) -> None:
 def _rounds_page(cfg: Config, real: Path) -> tuple[str, str]:
     """A page's server link and the id its rounds are kept under. ValueError: a page the server does not serve."""
     from .server.reports import review_id, review_key
-    url = lesson_url(cfg, real)
-    if url is not None:
-        key = f"tutor:{real.parent.name}"
-    else:
-        url = page_url(cfg, real)
-        key = review_key(page_id(real), url[len(cfg.base_url):])
-    return url, review_id(key)
+    url = page_url(cfg, real)
+    return url, review_id(review_key(page_id(real), url[len(cfg.base_url):]))
 
 
 def _from_server(cfg: Config, path: str, local, what: str):
@@ -700,8 +691,12 @@ def cmd_rounds(cfg: Config, args) -> None:
 # ------------------------------------------------------------------------- tags
 
 
+class _Unreachable(Exception):
+    """The server does not answer, or does not list the page yet; the message says so."""
+
+
 def _server_json(cfg: Config, path: str, body: dict | None = None):
-    """GET (or PATCH with body) <base_url><path> and its JSON answer; the server must run, as only it writes tags."""
+    """GET (or PATCH with body) <base_url><path> and its JSON answer. _Unreachable: no server there."""
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(f"{cfg.base_url}{path}", data=data, method="PATCH" if body is not None else "GET",
                                  headers={"Content-Type": "application/json"})
@@ -716,32 +711,57 @@ def _server_json(cfg: Config, path: str, body: dict | None = None):
             pass
         die(f"the server refused the change ({e.code}: {str(raw)[:200]})")
     except (urllib.error.URLError, OSError) as e:
-        die(f"the server at {cfg.base_url} is unreachable ({e}), so the tags stay as they are")
+        raise _Unreachable(f"the server at {cfg.base_url} is unreachable ({e}), so nothing changed") from e
+
+
+def _listed(cfg: Config, real: Path, wait: float = OPEN_WAIT_S) -> dict:
+    """The page's row in /api/items, waiting for a page the server has not seen yet. The row must be this very page: a
+    copy elsewhere that reuses its data-doc-id is not it, and a page whose data-doc-id several pages share is refused,
+    as the app refuses it. ValueError: a page the server does not serve."""
+    url, rid = _rounds_page(cfg, real)
+    path = unquote(url[len(cfg.base_url):])
+    deadline = time.monotonic() + wait
+    while True:
+        listing = _server_json(cfg, "/api/items")
+        if path in {unquote(a["url"]) for a in listing.get("apps", [])}:
+            die(f"{url} is an app (its tidemark-kind marker), which has no tags")
+        item = next((i for i in listing["items"]
+                     if i["id"] == rid and path in {unquote(u) for u in [i["url"], *i.get("shared", [])]}), None)
+        if item is not None:
+            break
+        if time.monotonic() >= deadline:
+            raise _Unreachable(f"the server does not list {url} (a new page shows up once the server has scanned it)")
+        try:
+            fetch_status(cfg, path)  # asking for a page it does not know makes the server look for it
+        except OSError:
+            pass
+        time.sleep(1)
+    if item.get("shared"):
+        die(f"data-doc-id {page_id(real)!r} is used by several pages: {', '.join([item['url'], *item['shared']])}; "
+            "give each its own id first")
+    return item
 
 
 def page_tags(cfg: Config, real: Path, add: list[str], remove: list[str]) -> dict:
     """A page's {id, url, tags} after adding and removing tags through the server's PATCH api/items/<id> with
     add_tags and remove_tags, so a tag set meanwhile (in the app, say) stays: the server keeps them in its items.json
     and writes the lesson marker into the file for the lesson tag. A tag both added and removed is removed.
-    The server must list this very page (a copy elsewhere that reuses its data-doc-id is not it), and a page whose
-    data-doc-id several pages share is refused, as the app refuses it. ValueError: a page the server does not serve."""
-    from .server.library import norm_tags
+    The lesson tag alone needs no server: without one its marker is written into the file here."""
+    from .server.library import LESSON_TAG, norm_tags
+    from .server.reports import write_kind
     url, rid = _rounds_page(cfg, real)
-    path = unquote(url[len(cfg.base_url):])
-    listing = _server_json(cfg, "/api/items")
-    if path in {unquote(a["url"]) for a in listing.get("apps", [])}:
-        die(f"{url} is an app (its tidemark-kind marker), which has no tags")
-    item = next((i for i in listing["items"]
-                 if i["id"] == rid and path in {unquote(u) for u in [i["url"], *i.get("shared", [])]}), None)
-    if item is None:
-        die(f"the server does not list {url} (a new page shows up once the server has scanned it)")
-    if item.get("shared"):
-        die(f"data-doc-id {page_id(real)!r} is used by several pages: {', '.join([item['url'], *item['shared']])}; "
-            "give each its own id first")
     gone = norm_tags(remove)
     add = [t for t in norm_tags(add) if t not in gone]
-    if any(t not in item["tags"] for t in add) or any(t in item["tags"] for t in gone):
-        item = _server_json(cfg, f"/api/items/{rid}", {"add_tags": add, "remove_tags": gone})
+    try:
+        item = _listed(cfg, real)
+        if any(t not in item["tags"] for t in add) or any(t in item["tags"] for t in gone):
+            item = _server_json(cfg, f"/api/items/{rid}", {"add_tags": add, "remove_tags": gone})
+    except _Unreachable as e:
+        if {*add, *gone} != {LESSON_TAG}:
+            die(str(e))
+        write_kind(real, "lesson" if add else "report")
+        print(f"tidemark: the lesson tag is set in the file; its other tags are unknown here: {e}", file=sys.stderr)
+        return {"id": rid, "url": url, "tags": add}
     return {"id": rid, "url": url, "tags": item["tags"]}
 
 
@@ -754,3 +774,32 @@ def cmd_tags(cfg: Config, args) -> None:
     except ValueError as e:
         die(str(e))
     print(json.dumps(found, indent=2, ensure_ascii=False) if args.json else ", ".join(found["tags"]))
+
+
+# ------------------------------------------------------------------------- meta
+
+
+META = ("title", "topic", "summary", "projects", "status")
+
+
+def cmd_meta(cfg: Config, args) -> None:
+    """Print what the library keeps about a page, after setting the fields given through the server's
+    PATCH api/items/<id>, as the app's dialog does."""
+    real = Path(args.path).expanduser().absolute().resolve()
+    if not real.is_file():
+        die(f"{real} is not a file")
+    patch = {k: v for k in META if (v := getattr(args, k)) is not None}
+    if "projects" in patch:
+        patch["projects"] = [p for p in patch["projects"] if p]  # --project "" clears them
+    try:
+        item = _listed(cfg, real)
+        if patch:
+            item = _server_json(cfg, f"/api/items/{item['id']}", patch)
+    except (ValueError, _Unreachable) as e:
+        die(str(e))
+    found = {k: item[k] for k in META}
+    if args.json:
+        print(json.dumps({"id": item["id"], "url": cfg.base_url + item["url"], **found}, indent=2, ensure_ascii=False))
+        return
+    for k, v in found.items():
+        print(f"{k}: {', '.join(v) if isinstance(v, list) else v or ''}".rstrip())

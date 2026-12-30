@@ -218,6 +218,11 @@ def load(path: Path | None = None) -> Config:
         if in_folder(folder.resolve(), cfg.data_dir):  # no file in the data folder is served
             raise ConfigError(f"{path}: data_dir ({cfg.data_dir}) holds {name} ({folder}), so none of its pages would be "
                               "served; give the server's state a folder of its own")
+    if not any(in_folder(cfg.lessons_dir.resolve(), f) for f in cfg.roots.values()):  # served like any other root
+        if "lessons" in cfg.roots:
+            raise ConfigError(f"{path}: lessons_dir ({cfg.lessons_dir}) is in no root, and the root it would get, "
+                              f"lessons, is {cfg.roots['lessons']}; name one of the two differently")
+        cfg.roots["lessons"] = cfg.lessons_dir
     cfg.theme = _str(data, "theme", "") or "plain"
     cfg.lesson_theme = _str(data, "lesson_theme", "") or cfg.theme
     cfg.app_theme = _str(data, "app_theme", "") or cfg.lesson_theme

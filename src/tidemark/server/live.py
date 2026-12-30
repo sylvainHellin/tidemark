@@ -1,7 +1,7 @@
 """Live reload, the server half: an open page learns within about a second that its file changed on disk.
 
-GET /api/pages/events?url=<page url> is an SSE stream for one page the server serves (a page under a root, a tutor
-lesson). It opens with `retry: 2000` and the event `hello`, then sends `change` whenever the file's revision moves
+GET /api/pages/events?url=<page url> is an SSE stream for one page the server serves (a page under a
+root). It opens with `retry: 2000` and the event `hello`, then sends `change` whenever the file's revision moves
 and `gone` when the file is no longer there (deleted, or moved away); a file that comes back sends `change` again.
 Every event's data is {"rev": <revision>|null}, the revision the page route answers with in X-Tidemark-Revision and in
 its boot (live.rev). A comment line `: hb` every HEARTBEAT_S keeps proxies from closing an idle stream.
@@ -9,7 +9,7 @@ its boot (live.rev). A comment line `: hb` every HEARTBEAT_S keeps proxies from 
 One poller thread per watched page URL stats its file every POLL_S (stdlib only, no inotify), shared by every stream
 of that URL and stopped when its last stream closes. A stream select()s its socket, so a client that leaves ends the
 handler thread at once; a client that stops reading fails the next write after 30 s. Before each stat the poller asks
-`locate` (the server's page-route checks: served root, resolved symlink target, lesson folder) for the file the URL
+`locate` (the server's page-route checks: served root, resolved symlink target) for the file the URL
 serves now; a URL that no longer leads to a servable file reads as gone, so nothing outside the roots ever reports
 its size or mtime. A page served through a symlink follows its target, and a link pointed elsewhere counts as a
 change. Any write to the file counts, the server's own included (the lesson marker a PATCH /api/items adds or removes).

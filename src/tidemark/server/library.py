@@ -1,44 +1,30 @@
-"""The one list of pages: every page under the server's roots and every tutor lesson, each with one status and
-general tags, plus the projects and areas of the Obsidian vault. No framework, stdlib + PyYAML.
+"""The one list of pages: every page under the server's roots, each with one status and general tags, plus the projects
+and areas of the Obsidian vault. No framework, stdlib + PyYAML.
 
 Paths come from the config through configure():
-  LESSONS  the lessons folder (lessons_dir)
-  DATA     server state: review sync, inbox, jobs, items.json (data_dir, by default <lessons>/_data)
+  DATA     server state: review sync, inbox, jobs, items.json (data_dir, by default <lessons_dir>/_data)
   VAULT    the vault whose 01-projects/ and 02-areas/ notes are the projects (vault; None: no projects)
 
 A project's folders are its note's `repo:` and the folders listed under `pages:` (one path or a list). A page
 under one of them, or under a folder a symlink directly inside one points to (a repo's .sync and .agents), belongs to
 that project, the deepest folder winning, until its own `projects` are set by hand.
 
-Where the pages come from:
-  report pages  .html pages under the roots (reports.Index, handed over by attach_pages()); a page whose head carries
-                the lesson marker has the tag "lesson", read from and written to the file, and is also an in-place
-                lesson with slug page-<hash of the server URL> for its comment sync and revise jobs
-  tutor lessons <lessons>/<YYYY-MM-DD_slug>/index.html with title, topic, summary and created in lesson.json; they
-                always carry the tag "lesson"
+The pages are the .html files under the roots (reports.Index, handed over by attach_pages()). One whose head carries the
+lesson marker has the tag "lesson", read from and written to the file; nothing else sets a lesson apart.
 
 What the reader sets lives in items.json in the data folder, keyed by the page's storage key (reports.review_key: its
-data-doc-id, else its URL; tutor:<slug> for a tutor lesson, so a copy of its page under a root, which carries the
-slug as its data-doc-id, is a page of its own): {status, tags, projects, topic, summary, title?, sent_at?, updated,
-lesson?}. A page that keeps its data-doc-id keeps its status and tags through a move. Statuses are open (the
-default), sent, done and archived; a sent page whose file changed after sent_at is listed as open again.
+data-doc-id, else its URL): {status, tags, projects, topic, summary, title?, sent_at?, updated}. A page that keeps its
+data-doc-id keeps its status and tags through a move. Statuses are open (the default), sent, done and archived; a sent
+page whose file changed after sent_at is listed as open again.
 
-items.json is written only by a PATCH, by mark_sent (Send to agent, or the page's export: mark_exported), with the
-fields they set, and once by migrate_items(). A field
-a tutor lesson's entry lacks comes from its lesson.json, read on every listing and never written, whose status
-open|done|archived (learning and understood still read as open and done) the tutor skill sets. A page under a root
-has only its entry: the older _data/pages.json (URL-keyed, so its fields were lost on a move and inherited by a new
-page at an old URL) is never read for the list; `tidemark migrate-items` moves it into items.json once. A lesson.json newer than the stored entry's `updated` wins for a field whose value it
-changed since that PATCH (`lesson` keeps the values lesson.json had then), so the tutor's later edits show. Known
-limitation: a field the tutor changes and later changes back to its value at that PATCH, with no PATCH between,
-shows the stored value again, since it looks like a rewrite that left the field alone. A PATCH
-or a send first takes every field lesson.json wins into the entry (and `lesson`), so a change to other fields never
-hands a won field back to the older stored value.
+items.json is written only by a PATCH and by mark_sent (Send to agent, or the page's export: mark_exported), with the
+fields they set, and by the one-time migrations (migrate_items(), migrate.py). The older _data/pages.json (URL-keyed, so
+its fields were lost on a move and inherited by a new page at an old URL) is never read for the list; `tidemark
+migrate-items` moves it into items.json once.
 """
 
 from __future__ import annotations
 
-import html
 import json
 import re
 import threading
@@ -47,19 +33,13 @@ from pathlib import Path
 
 import yaml
 
-from .. import TEMPLATE_DIR
-from ..page import page_sessions
 from . import reports
 
-ASSETS = TEMPLATE_DIR  # shared page assets are code: the repo template, served at /lessons/_assets/
-LESSONS = Path.home() / ".local/share/tidemark/lessons"  # replaced by configure()
-DATA = LESSONS / "_data"
+DATA = Path.home() / ".local/share/tidemark/lessons/_data"  # replaced by configure()
 VAULT: Path | None = None
 PROJECT_DIRS = ("02-areas", "01-projects")
 CLOSED = {"done", "archived", "completed", "cancelled", "dropped"}
 
-SLUG_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_[a-z0-9][a-z0-9-]{0,80}$")
-INPLACE_RE = re.compile(r"^page-[0-9a-f]{12}$")
 DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})")
 PAGES_META = DATA / "pages.json"  # the older store of the marked pages, URL-keyed: read only by migrate_items()
 ITEMS = DATA / "items.json"
@@ -69,20 +49,14 @@ OLD_STATUS = {"learning": "open", "understood": "done", "archived": "archived"}
 EDITABLE = {"title", "topic", "summary", "projects", "tags", "status"}
 TAG_DELTA = ("add_tags", "remove_tags")  # PATCH api/items/<id>: tags to add and to remove, instead of the whole list
 LESSON_TAG = "lesson"
-TUTOR = "tutor:"  # the items.json key of a tutor lesson is TUTOR + its slug
-
-
-def tutor_key(slug: str) -> str:
-    return TUTOR + slug
 
 _lock = threading.RLock()
 _pages = None  # the report page index (reports.Index)
 
 
-def configure(lessons_dir: Path, vault: Path | None, data_dir: Path) -> None:
-    """Point the library at the configured lessons folder, vault and data folder."""
-    global LESSONS, DATA, VAULT, PAGES_META, ITEMS
-    LESSONS = Path(lessons_dir)
+def configure(vault: Path | None, data_dir: Path) -> None:
+    """Point the library at the configured vault and data folder."""
+    global DATA, VAULT, PAGES_META, ITEMS
     DATA = Path(data_dir)
     PAGES_META = DATA / "pages.json"
     ITEMS = DATA / "items.json"
@@ -91,7 +65,7 @@ def configure(lessons_dir: Path, vault: Path | None, data_dir: Path) -> None:
 
 
 def attach_pages(index) -> None:
-    """The page index whose pages join the tutor lessons in the list (None: tutor lessons only)."""
+    """The page index whose pages make the list (None: no pages)."""
     global _pages
     _pages = index
 
@@ -153,7 +127,7 @@ def _real_folders(folders: list[str]) -> list[Path]:
 
 def registry_projects() -> list[dict]:
     """Open projects and areas from the vault (02-areas, then 01-projects), re-read when a note changes.
-    The id is the note name, so a lesson links to [[<id>]] in Obsidian terms."""
+    The id is the note name, so a page links to [[<id>]] in Obsidian terms."""
     files = _note_files()
     key = tuple((p.name, p.stat().st_mtime) for p in files)
     if _reg_cache["key"] != key:
@@ -200,16 +174,6 @@ def project_ids() -> set[str]:
     return {p["id"] for p in registry_projects()}
 
 
-# ---------- lessons (tutor and in-place), as the jobs and the review sync see them ----------
-
-def _title_from_html(page: Path) -> str | None:
-    try:
-        m = re.search(r"<title>(.*?)</title>", page.read_text(errors="replace")[:4000], re.S)
-    except OSError:
-        return None
-    return html.unescape(m.group(1).strip()) if m else None
-
-
 def _count(page: Path) -> dict:
     try:
         text = page.read_text(errors="replace")
@@ -223,69 +187,16 @@ def _count(page: Path) -> dict:
     }
 
 
-def _inplace(slug: str) -> dict | None:
-    if not INPLACE_RE.match(slug) or _pages is None:
-        return None
-    return _pages.inplace_lessons().get(slug)
-
-
-def page_file(slug: str) -> Path | None:
-    """The HTML file of a lesson, tutor or in-place; None when there is no such lesson."""
-    if INPLACE_RE.match(slug):
-        e = _inplace(slug)
-        return Path(e["file"]) if e and Path(e["file"]).is_file() else None
-    page = LESSONS / slug / "index.html"
-    return page if SLUG_RE.match(slug) and page.is_file() else None
-
-
-def is_data(real: Path) -> bool:
-    """Whether a resolved path in the lessons folder is server state: in the configured data folder, or in a folder
-    named _data (its default place, where a copy may stay behind after a move)."""
-    return reports.in_folder(real, DATA) or names_data(real.relative_to(LESSONS.resolve()).parts)
-
-
-def names_data(parts) -> bool:
-    """Whether a path under the lessons folder, as its segments, names a _data folder, in any case: a disk that
-    ignores case (a Mac's) opens _data for _DATA too."""
-    return any(p.casefold() == "_data" for p in parts)
-
-
-def served_lesson_file(slug: str) -> Path | None:
-    """The file the lesson route serves for a tutor lesson's page, judged as it judges it: the file its index.html
-    resolves to, inside the lessons folder, in no hidden or data folder, and a lesson's index.html; else None."""
-    try:
-        real = (LESSONS / slug / "index.html").resolve()
-        rel = real.relative_to(LESSONS.resolve()).parts
-    except (OSError, ValueError):
-        return None
-    if reports.hidden(rel) or is_data(real) or len(rel) != 2 or rel[1] != "index.html" or not real.is_file() \
-            or page_file(rel[0]) is None:
-        return None
-    return real
-
-
-def _lesson_json(slug: str) -> dict:
-    try:
-        meta = json.loads((LESSONS / slug / "lesson.json").read_text())
-    except (OSError, ValueError):
-        return {}
-    return meta if isinstance(meta, dict) else {}
-
-
 def read_meta(slug: str) -> dict | None:
-    """A lesson's slug and title (what the jobs and the review sync need), None when there is no such lesson."""
-    page = page_file(slug)
-    if page is None:
+    """The slug, title, url and file of the page a lesson job names (Index.lesson), None when there is no such page."""
+    e = _pages.lesson(slug) if _pages is not None else None
+    if e is None:
         return None
-    if INPLACE_RE.match(slug):
-        e = _inplace(slug)
-        entry = _items().get(reports.review_key(e.get("doc_id"), e["url"])) or {}
-        return {"slug": slug, "title": entry.get("title") or e["title"], "url": e["url"]}
-    entry = _tutor_entry(slug, _items(), _lesson_json(slug), _lesson_mtime(slug))
-    return {"slug": slug, "title": entry.get("title") or _title_from_html(page) or slug}
+    title = (_items().get(e["key"]) or {}).get("title") or e["title"]
+    return {"slug": reports.inplace_slug(e["url"]), "title": title, "url": e["url"], "file": e["file"]}
 
 
-# ---------- the store: <lessons>/_data/items.json ----------
+# ---------- the store: _data/items.json ----------
 
 class MetaError(ValueError):
     pass
@@ -334,15 +245,8 @@ def _items() -> dict:
         return _read_items(ITEMS) or {}
 
 
-def _lesson_mtime(slug: str) -> float:
-    try:
-        return (LESSONS / slug / "lesson.json").stat().st_mtime
-    except OSError:
-        return 0.0
-
-
-def _old_fields(old) -> dict:
-    """The fields an entry of pages.json or a lesson.json gives, as items.json holds them."""
+def old_fields(old) -> dict:
+    """The fields an entry of pages.json (or a former lesson.json, migrate.py) gives, as items.json holds them."""
     if not isinstance(old, dict):
         return {}
     entry = {}
@@ -358,64 +262,21 @@ def _old_fields(old) -> dict:
     return entry
 
 
-def _lesson_wins(stored: dict, lesson: dict, mtime: float) -> dict:
-    """The fields of lesson.json (as _old_fields gives them) that override the stored entry: lesson.json was written
-    after the entry and changed the field's value since that field was stored."""
-    if mtime <= float(stored.get("updated") or 0):
-        return {}
-    seen = stored.get("lesson") if isinstance(stored.get("lesson"), dict) else {}
-    return {k: v for k, v in lesson.items() if k in stored and (k not in seen or seen[k] != v)}
-
-
-def _tutor_entry(slug: str, items: dict, meta: dict, mtime: float) -> dict:
-    """A tutor lesson's fields: lesson.json, under what items.json stores for it. A lesson.json written after the
-    stored entry wins for each field whose value differs from the one it had when that field was stored."""
-    stored = items.get(tutor_key(slug)) or {}
-    lesson = _old_fields(meta)
-    wins = _lesson_wins(stored, lesson, mtime)
-    out = {**lesson, **stored, **wins}
-    if "status" in wins:
-        out.pop("sent_at", None)
-    return out
-
-
-def _store(items: dict, item: dict, patch: dict, now: float) -> dict:
-    """Merge `patch` into the stored entry of a listed page. For a tutor lesson, first take into the entry every field
-    lesson.json wins now (the new `updated` stamp would hand it back to the entry's older value), then remember what
-    lesson.json says for each field stored."""
-    entry = items.setdefault(item["key"], {})
-    lesson = _old_fields(_lesson_json(item["slug"])) if item["origin"] == "tutor" else {}
-    wins = _lesson_wins(entry, lesson, _lesson_mtime(item["slug"])) if lesson else {}
-    if wins:
-        entry.update(wins)
-        if "status" in wins:
-            entry.pop("sent_at", None)
-        entry.setdefault("lesson", {}).update(wins)
-    entry.update(patch)
+def _store(items: dict, key: str, patch: dict, now: float) -> dict:
+    """Merge `patch` into the stored entry of a page."""
+    entry = items.setdefault(key, {})
+    entry.update(patch, updated=now)
     if entry.get("status") != "sent":
         entry.pop("sent_at", None)
-    if item["origin"] == "tutor":
-        seen = entry.setdefault("lesson", {})
-        for k in patch:
-            if k in lesson:
-                seen[k] = lesson[k]
-            else:
-                seen.pop(k, None)
-        if not seen:
-            entry.pop("lesson")
-    entry["updated"] = now
     return entry
 
 
 def mark_sent(key: str, at: float | None = None) -> dict:
     """Status sent from now (Send to agent); the page is open again once its file changes after `at`."""
-    item = next((i for i in list_items(apps=True) if i["key"] == key), None)
     with _lock:
         items = _items()
         now = time.time()
-        patch = {"status": "sent", "sent_at": now if at is None else at}
-        entry = _store(items, item, patch, now) if item else items.setdefault(key, {})
-        entry.update(patch, updated=now)
+        entry = _store(items, key, {"status": "sent", "sent_at": now if at is None else at}, now)
         _write_json(ITEMS, items)
         return entry
 
@@ -453,7 +314,7 @@ def migrate_items(index) -> list[str]:
                 report.append(f"dropped {url}: data-doc-id {key!r} is used by several pages")
                 continue
             entry = items.get(key) or {}
-            new = {k: v for k, v in _old_fields(fields).items() if k not in entry}
+            new = {k: v for k, v in old_fields(fields).items() if k not in entry}
             if new:
                 items[key] = {**entry, **new}
                 changed = True
@@ -467,23 +328,15 @@ def migrate_items(index) -> list[str]:
 
 # ---------- the one list ----------
 
-def _created(name: str, mtime: float) -> str:
-    m = DATE_PREFIX.match(name)
+def _created(file: Path, mtime: float) -> str:
+    """The date a page's name starts with (its folder's for an index.html), else the day of its last change."""
+    m = DATE_PREFIX.match(file.parent.name if file.stem == "index" else file.name)
     return m.group(1) if m else time.strftime("%Y-%m-%d", time.localtime(mtime))
-
-
-def _display(path: Path) -> str:
-    if _pages is not None:
-        return _pages.site.display(path)
-    try:
-        return "~/" + path.relative_to(Path.home()).as_posix()
-    except ValueError:
-        return path.as_posix()
 
 
 def _item(base: dict, entry: dict, lesson: bool, known: set[str], folder: str | None = None,
           file: Path | None = None) -> dict:
-    """One row of the list: the page's own fields under its entry (its items.json entry, _tutor_entry). Its projects are
+    """One row of the list: the page's own fields under its entry (its items.json entry). Its projects are
     the entry's when set, else the project whose folders hold the page. A sent page whose file is newer than its
     sent_at is listed as open; its `file` is read again for that, since the index rescans only every few minutes
     and the agent's answer should reopen the page at once."""
@@ -518,35 +371,11 @@ def _item(base: dict, entry: dict, lesson: bool, known: set[str], folder: str | 
     return item
 
 
-def _tutor_bases() -> list[tuple[dict, dict]]:
-    out = []
-    if not LESSONS.is_dir():
-        return out
-    for d in sorted(LESSONS.iterdir(), reverse=True):
-        page = d / "index.html"
-        if not d.is_dir() or not SLUG_RE.match(d.name) or not page.is_file():
-            continue
-        meta = _lesson_json(d.name)
-        mtime = page.stat().st_mtime
-        try:
-            sessions = page_sessions(page.read_text(encoding="utf-8", errors="replace")[:reports.KIND_HEAD])
-        except OSError:
-            sessions = []
-        base = {
-            "key": tutor_key(d.name), "url": f"/lessons/{d.name}/", "title": _title_from_html(page) or d.name,
-            "path": _display(page), "mtime": mtime, "root": "lessons", "area": "lessons", "origin": "tutor",
-            "slug": d.name, "doc_id": d.name, "sessions": sessions, "created": str(meta.get("created") or d.name[:10]),
-            "counts": _count(page), "shared": [],
-        }
-        out.append((base, meta))
-    return out
-
-
 def _page_bases(entries: list[dict]) -> list[tuple[dict, str | None, Path]]:
     out = []
     for e in entries:
         base = {k: e[k] for k in ("key", "url", "title", "path", "mtime", "root", "area", "slug", "doc_id", "sessions")}
-        base.update(origin="report", created=_created(Path(e["file"]).name, e["mtime"]),
+        base.update(created=_created(Path(e["file"]), e["mtime"]),
                     shared=[u for u in _pages.urls_of(e["key"]) if u != e["url"]])
         if e["slug"]:
             base["counts"] = _count(Path(e["file"]))
@@ -577,9 +406,6 @@ def _items_of(entries: list[dict]) -> list[dict]:
         items = _items()
         out = [_item(b, items.get(b["key"]) or {}, b["slug"] is not None, known, folder, file)
                for b, folder, file in _page_bases(entries)]
-        for base, meta in _tutor_bases():
-            entry = _tutor_entry(base["slug"], items, meta, _lesson_mtime(base["slug"]))
-            out.append(_item(base, entry, True, known))
     out.sort(key=lambda i: i["changed"], reverse=True)
     return out
 
@@ -638,8 +464,8 @@ def _tag_delta(patch: dict) -> tuple[dict, list[str], list[str]] | None:
 def update_item(rid: str, patch: dict) -> dict:
     """Merge the editable fields of `patch` into the page's entry in items.json. `tags` replaces the page's tags;
     `add_tags` and `remove_tags` change only the tags they name, on the tags stored when the write happens, so an edit
-    from a stale view keeps the tags it did not mean to touch. The lesson tag of a page under a root adds or removes
-    the marker in its file (never for tutor lessons, which keep it). KeyError: no such page; MetaError: a bad field;
+    from a stale view keeps the tags it did not mean to touch. The lesson tag adds or removes the marker in the page's
+    file. KeyError: no such page; MetaError: a bad field;
     SharedKey: the page's data-doc-id is used by other pages too."""
     item = get_item(rid)
     if item is None:
@@ -656,7 +482,7 @@ def update_item(rid: str, patch: dict) -> dict:
     elif "tags" in patch:
         wants = LESSON_TAG in patch["tags"]
         patch["tags"] = [t for t in patch["tags"] if t != LESSON_TAG]
-    if wants is not None and item["origin"] == "report" and wants != (item["slug"] is not None):
+    if wants is not None and wants != (item["slug"] is not None):
         _set_marker(item["url"], "lesson" if wants else "report")
     with _lock:
         if delta is not None:
@@ -664,7 +490,7 @@ def update_item(rid: str, patch: dict) -> dict:
             kept = [t for t in now["tags"] if t != LESSON_TAG and t not in remove]
             patch["tags"] = kept + [t for t in add if t != LESSON_TAG and t not in kept]
         items = _items()
-        _store(items, item, patch, time.time())
+        _store(items, item["key"], patch, time.time())
         _write_json(ITEMS, items)
     return get_item(rid)
 
@@ -705,7 +531,7 @@ def update_items(body) -> list[dict]:
         items = _items()
         now = time.time()
         for rid in wanted:
-            _store(items, by_id[rid], dict(patch), now)
+            _store(items, by_id[rid]["key"], patch, now)
         _write_json(ITEMS, items)
     fresh = {i["id"]: i for i in list_items()}
     return [fresh[rid] for rid in wanted if rid in fresh]
@@ -716,11 +542,8 @@ def _set_marker(url: str, kind: str) -> None:
     if found is None:
         raise MetaError("not a page under the server's folders")
     real, _ = found
-    if not _pages.site.listed(real):
-        raise MetaError("pages in the lessons folder or the template keep their lesson tag")
     try:
-        changed = reports.write_kind(real, kind)
+        reports.write_kind(real, kind)
     except ValueError as e:
         raise MetaError(str(e)) from e
-    if changed:
-        _pages.scan()
+    _pages.scan()  # also when the file had the marker already: the index did not know it
