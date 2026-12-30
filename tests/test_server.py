@@ -420,7 +420,7 @@ class ServerRoutes(unittest.TestCase):
     def test_review_boot_in_served_pages(self):
         b = self.boot("/documents/area/reports/page.html")  # no data-doc-id: keyed by its URL
         self.assertRegex(b["path"], r"^reviews/r[0-9a-f]{16}$")
-        self.assertEqual((b["api"], b["state"], b.get("shared"), b.get("lesson")), ("/api/", {"updated": 0, "data": {}}, [], False))
+        self.assertEqual((b["api"], b["state"], b.get("shared")), ("/api/", {"updated": 0, "data": {}}, []))
         self.assertIsNone(self.boot("/documents/area/plain.html"))  # no report.js, no review layer
         self.write_page("area/ided.html", REVIEW_PAGE.format(id="ided"))
         self.assertNotEqual(self.boot("/documents/area/ided.html")["path"], b["path"])
@@ -500,7 +500,7 @@ class ServerRoutes(unittest.TestCase):
         record = f"reviews/{reports.review_id('2026-03-04_how-it-works')}"
         self.post(f"/api/{record}", {"data": {"notes": "n"}})
         b = self.boot(INPLACE_URL)
-        self.assertEqual((b["path"], b["lesson"], b["state"]["data"]), (record, True, {"notes": "n"}))
+        self.assertEqual((b["path"], b["state"]["data"]), (record, {"notes": "n"}))
         # Send to agent names the lesson by its id in the one list
         send = json.loads(re.search(r"<script>AgentSend\.page\((.*?)\);</script>", self.get(INPLACE_URL)[1].decode()).group(1))
         items = json.loads(self.get("/api/items")[1])["items"]
@@ -509,7 +509,7 @@ class ServerRoutes(unittest.TestCase):
             '<html data-doc-id="%s"><head><meta name="tidemark-kind" content="lesson"><script src="../_assets/report.js"></script><title>A lesson</title></head><main></main></html>' % SLUG)
         for url in (f"/lessons/{SLUG}/", f"/lessons/{SLUG}/index.html", LESSON_URL):
             b = self.boot(url)
-            self.assertEqual((b["path"], b["lesson"]), (f"reviews/{reports.review_id(SLUG)}", True), url)
+            self.assertEqual(b["path"], f"reviews/{reports.review_id(SLUG)}", url)
 
     def test_page_status(self):
         self.write_page("area/twin-a.html", REVIEW_PAGE.format(id="twin"))

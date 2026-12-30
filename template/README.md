@@ -22,7 +22,7 @@ This README is the reference for the template itself; how an agent writes a good
 - `report.css`: tokens, components, print styles and the embedded woff2 fonts (about 250 KB, almost all fonts).
 - `report.js`: all behaviour, attached on `DOMContentLoaded` to plain semantic markup.
   The page loads it from `<head>` without `defer`, so the stored light or dark mode applies before the first paint.
-- `review-sync.js`: mirrors a page's answers, comments and notes to the server, so they follow the reader between devices; the server adds it to every page it serves.
+- `review-sync.js`: mirrors a page's answers, comments and notes to the server, so they follow the reader between devices; the server adds it to a page that loads `report.js` and has an entry in the list.
 - `rounds.js`: the Earlier rounds item of the More menu, which the server adds to a page that keeps rounds; it shows once the page has a round and lists each one with links to its read-only view (`?round=N`), its changes from the round before (`?round=N&compare=N-1`) and its export; it links to the changes since the latest round on the live page (`?compare=N`), compares two rounds picked in its From and To lists, and searches every round of the page for words, listing each hit with a snippet (main README, "Round history").
   In a compare view the server adds round N's page as the JSON block `#bn-compare-base`, and `report.js` marks the changes against it instead of the stored copy, without storing anything; there the marks start on and Mark as read is in neither the bar, the More menu nor the palette.
 - `bundle.py`: inlines report.css, the theme and report.js into one page for sharing, with the favicon, fonts and local images as data URIs, and optionally prints it to PDF.

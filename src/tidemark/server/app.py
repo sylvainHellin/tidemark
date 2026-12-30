@@ -98,7 +98,7 @@ from .. import REPO, TEMPLATE_DIR
 from ..config import Config, ConfigError
 from . import agents, jobs, library, live, rounds
 from .theme import app_theme_css
-from .reports import (ASSET_EXT, DOC_ID_RE, PAGE_EXT, PASTED_DIR, Index, Site, hidden, page_id_ok, page_kind,
+from .reports import (ASSET_EXT, DOC_ID_RE, PAGE_EXT, PASTED_DIR, Index, Site, hidden, page_id_ok,
                       pasted_ext, review_id)
 
 UI = REPO / "apps" / "ui" / "dist"  # one Vite build (base './') served at / and at /app/
@@ -510,7 +510,7 @@ class Handler(BaseHTTPRequestHandler):
         r = self.index.review_of(real) if "report.js" in text else None
         if r is None:
             return None
-        boot = {"api": "/api/", "path": f"reviews/{r['id']}", "lesson": page_kind(text) == "lesson",
+        boot = {"api": "/api/", "path": f"reviews/{r['id']}",
                 "shared": r["shared"], "state": None if r["shared"] else jobs.get_page_review(r["id"])}
         if not r["shared"]:
             boot["send"] = {"api": "/api/", "page": r["id"], "new": agents.can_start_new()}
