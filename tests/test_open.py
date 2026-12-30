@@ -142,12 +142,6 @@ class Permalink(unittest.TestCase):
         self.assertEqual(self.asked, ["budget-2026"])
         # an absolute Location and a kept query string say the same
         self.assertEqual(self.link((302, "/documents/area/my%20page.html"))[0], BASE + "/p/budget-2026")
-        # the app's reader: the page's server path encoded once more in the hash
-        self.assertEqual(self.link((302, "../#/r/documents%2Farea%2Fmy%2520page.html"))[0], BASE + "/p/budget-2026")
-        # the reader showing another page is no link to this one
-        url, notes = self.link((302, "../#/r/documents%2Farea%2Fother.html"))
-        self.assertIsNone(url)
-        self.assertIn("/documents/area/other.html", notes[0])
 
     def test_a_lesson_under_a_root_gets_its_permanent_link(self):
         """The server sends /p/<slug> of a lesson to its page under the root, as for any page."""
@@ -156,9 +150,9 @@ class Permalink(unittest.TestCase):
         self.page = lessons / slug / "index.html"
         self.page.parent.mkdir(parents=True)
         self.write(slug)
-        to = f"../#/r/documents%2Flessons%2F{slug}%2Findex.html"
+        to = f"../documents/lessons/{slug}/index.html"
         self.assertEqual(self.link((302, to)), (BASE + f"/p/{slug}", []))
-        self.assertIsNone(self.link((302, "../#/r/documents%2Flessons%2F2026-01-02_other%2Findex.html"))[0])
+        self.assertIsNone(self.link((302, "../documents/lessons/2026-01-02_other/index.html"))[0])
         self.page = lessons / slug / "extra.html"  # another page in the lesson's folder is not the lesson
         self.write(slug)
         self.assertIsNone(self.link((302, to))[0])

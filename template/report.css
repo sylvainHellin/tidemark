@@ -138,9 +138,6 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .bn-btn .n { font-variant-numeric: tabular-nums; color: var(--primary); font-weight: 600; }
 .bn-btn[aria-pressed="true"] .n { color: inherit; }
 .bn-pick[aria-pressed="true"], .bn-hl[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
-/* The house of a page opened alone from the server, where the app puts its own: its icon starts at the text's edge */
-.bn-home { margin-left: -.55rem; color: var(--muted); text-decoration: none; }
-.bn-home:hover { color: var(--ink); }
 .bn-toc-btn { display: none; }
 /* More menu: actions used once per round and settings */
 .bn-more-wrap { position: relative; flex: none; display: inline-flex; }
@@ -930,7 +927,6 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
   .bn-bar-in { padding: 0 .75rem; gap: .35rem; }
   .bn-search kbd, .bn-bar .lbl, .bn-mi kbd { display: none; }
   .bn-bar .bn-btn { padding: 0 .4rem; }
-  .bn-home { margin-left: -.35rem; }
   .bn-doc { flex: 0 1 auto; max-width: 32vw; }
   .bn-doc-title { font-size: .9rem; }
   .bn-search { flex: 1 1 auto; }

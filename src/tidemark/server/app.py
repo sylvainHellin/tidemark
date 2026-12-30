@@ -8,9 +8,11 @@
                                  agent-send.js with its page id for the Send to agent button. A font file there or
                                  under /_template/ gets Access-Control-Allow-Origin: * for the sandboxed ?round=N view.
                                  A folder with a page index.html redirects to it (/documents/x/ to /documents/x/index.html)
-  GET  /p/<id>                   permanent link: a 302 (no-store) to the app's reader (/#/r/<url>) on the page whose
-                                 data-doc-id is <id>, and with a query string to
-                                 the page itself, the query kept; 404 page for an unknown
+                                 A browser tab (Sec-Fetch-Dest: document, which a browser sends to an https or
+                                 localhost address) gets a document that goes on to the app's reader on the page,
+                                 /#/r/<url>, the query and the section kept; everything else gets the page itself
+  GET  /p/<id>                   permanent link: a 302 (no-store) to the address of the page whose data-doc-id is
+                                 <id>, the query kept; 404 page for an unknown
                                  or malformed id (read from the path as sent: no %, /, or leading dot), 409 page
                                  naming every page that shares it. A page whose file is gone forces a rescan first
   GET  /_template/<path>         the repo template (report.css, report.js, themes, fonts, favicons); folders the
@@ -106,6 +108,14 @@ ROOT_ICONS = {"/favicon.ico", "/favicon.png", "/apple-touch-icon.png"}  # from t
 RESERVED = {"api", "app", "assets", "p", "_template", "healthz", "index.json", "index.html", "sw.js"}
 SW = "sw.js"  # the service worker, served at the app root only (a copy under /app/ would get a narrower scope)
 IMMUTABLE = "public, max-age=31536000, immutable"  # Vite's content-hashed files under assets/
+# What a browser tab gets at a page's address: it goes on to the app's reader on the page, with the address's query and
+# section (#heading). A script does it, since a redirect to #/r/... would drop the section, which only the browser
+# knows; location.replace leaves no history entry, so Back leaves the reader in one press. {root} is the way up to the
+# app. The offline worker answers with the same document (sw.js, intoApp).
+INTO_APP = ('<!DOCTYPE html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Tidemark</title>'
+            '<script>var root = new URL("{root}", location.href).href; '
+            'location.replace(root + "#/r/" + encodeURIComponent(location.href.slice(root.length)))</script>')
+BY_DEST = {"Vary": "Sec-Fetch-Dest"}  # on both answers of a page's address, so no cache gives one for the other
 REVIEW_JS = "/_template/review-sync.js"
 SEND_JS = "/_template/agent-send.js"
 ROUNDS_JS = "/_template/rounds.js"
@@ -414,9 +424,15 @@ class Handler(BaseHTTPRequestHandler):
         return self._file(real, real.parent, headers=headers)
 
     def _page(self, real: Path):
-        """An HTML page with its review boot and its file:// links rewritten. Its file's revision
+        """An HTML page. A browser tab goes on to the app's reader on it (INTO_APP); the reader's frame, a fetch and a
+        client that does not say what it asks for (agents, scripts) get the page itself, and so does a tab while the
+        app is not built. The page has its review boot and its file:// links rewritten. Its file's revision
         (live.revision, taken before the read) goes into X-Tidemark-Revision and the boot's live part, which
         review-sync.js compares with the events of /api/pages/events."""
+        if self.headers.get("Sec-Fetch-Dest") == "document" and (UI / "index.html").is_file():
+            root = "../" * (urlsplit(self.path).path.count("/") - 1)
+            return self._send(INTO_APP.replace("{root}", root).encode("utf-8"), "text/html; charset=utf-8", "no-store",
+                              headers=BY_DEST)
         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
         if "compare" in query:  # ?round=M&compare=N, ?compare=N: round M or the live page against round N
             return self._compare_page(real, query["compare"][0], query.get("round", [None])[0])
@@ -432,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
         if boot is not None:
             boot["live"] = {"url": urlsplit(self.path).path, "rev": rev}
             text = inject_boot(text, boot, boot.pop("send", None), boot.pop("rounds", None))
-        return self._send(text.encode("utf-8"), "text/html; charset=utf-8", headers={"X-Tidemark-Revision": rev})
+        return self._send(text.encode("utf-8"), "text/html; charset=utf-8", headers={"X-Tidemark-Revision": rev, **BY_DEST})
 
     def _rounds_id(self, real: Path) -> str | None:
         """The id a page's rounds are kept under (rounds.py), as Send to agent names it (a page without a data-doc-id
@@ -452,7 +468,7 @@ class Handler(BaseHTTPRequestHandler):
         text = self.site.rewrite(text)
         text = round_view(text, rid, rnd, count, urlsplit(self.path).path)
         return self._send(text.encode("utf-8"), "text/html; charset=utf-8", "no-store",
-                          headers={"Content-Security-Policy": ROUND_CSP})
+                          headers={"Content-Security-Policy": ROUND_CSP, **BY_DEST})
 
     def _compare_page(self, real: Path, n: str, m: str | None):
         rid = self._rounds_id(real)
@@ -477,7 +493,7 @@ class Handler(BaseHTTPRequestHandler):
         old = dict(base[0], html=base[2].decode("utf-8", errors="replace"))
         text = compare_view(text, rid, old, base[1], urlsplit(self.path).path, nonce, found[0] if found else None)
         return self._send(text.encode("utf-8"), "text/html; charset=utf-8", "no-store",
-                          headers={"Content-Security-Policy": COMPARE_CSP.format(nonce=nonce)})
+                          headers={"Content-Security-Policy": COMPARE_CSP.format(nonce=nonce), **BY_DEST})
 
     def _rounds_api(self, rest: str):
         """GET /api/rounds/<id>/<n> (the page file's bytes) and /api/rounds/<id>/<n>/export (the export it sent)."""
@@ -648,11 +664,8 @@ class Handler(BaseHTTPRequestHandler):
                                  f"this link cannot choose; give each page its own data-doc-id.</p><ul>{items}</ul>",
                                  urls)
         self.send_response(HTTPStatus.FOUND)
-        # relative to /p/, so the link also works behind a path prefix; the hash is the app's pageHash, the
-        # (already encoded) server path encoded once more as encodeURIComponent does
-        rel = urls[0].lstrip("/")
-        where = f"{rel}?{query}" if query else "#/r/" + quote(rel, safe="!*'()")
-        self.send_header("Location", "../" + where)
+        # relative to /p/, so the link also works behind a path prefix; the browser keeps the section
+        self.send_header("Location", "../" + urls[0].lstrip("/") + (f"?{query}" if query else ""))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", "0")
         self.end_headers()

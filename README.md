@@ -130,6 +130,9 @@ The browser tests (`tests/test_browser.py`) open pages in headless Chromium and 
 
 The server publishes the configured roots and the library app (the one list of pages); it has no login.
 Every page, a lesson included, has one address, its path under its root: `/<root>/<path>`.
+In a browser tab that address opens the page in the app's reader (`/#/r/<url>`), with the query (`?round=N`, `?theme=`) and the section (`#some-heading`) kept, and a page of the kind `app` at its own place in the app (`/#/app/<url>`); no address shows a page without the app around it.
+The server tells a tab by the header `Sec-Fetch-Dest: document`, which a browser sends to an https or localhost address, and answers it with a small document that goes on to the app; the reader's frame, a script and a client without the header (`curl`, an agent) get the page itself, and so does a tab while the app is not built.
+Everything other than a page (a figure, a PDF, a pasted image) opens as itself.
 Links from when lessons had addresses of their own still work: `/lessons/<slug>/`, a file below it and `/lessons/page-<hash>` answer with a temporary redirect, the query kept, and the app's `#/l/<slug>` opens the first of them.
 The page is `<lessons_dir>/<slug>/index.html` (unless it has another `data-doc-id`), else the one page whose `data-doc-id` is the slug, else the one of that hash; with none or several the answer is 404, never a guess by a folder's name.
 A file below it is served as any file of a page is, only when the page links or loads it.
@@ -137,9 +140,8 @@ Under a root it serves pages and the files they link, never hidden folders (`.gi
 An HTML file that a listed page links, in a folder below that page's folder at any depth, is part of the page: served but not listed; a file linked only from such a file stays listed.
 A symlink is judged by the file it resolves to, so a link into a hidden folder or out of every root is refused, and a link to a servable page is listed once, under the target's own URL.
 
-`/p/<id>` is a page's permanent link: a 302, never cached, to the page whose `data-doc-id` is `<id>`, opened in the app's reader (`/#/r/<url>`) under the app's bar, as a link from the list opens it.
-With a query string (`?round=N`, `?theme=`) it goes to the page itself, the query kept.
-A permanent link clicked in a page open in the app's reader opens its page in that same reader, online and offline: the app the redirect loads into the reader's frame hands its route to the reader around it and does not start.
+`/p/<id>` is a page's permanent link: a 302, never cached, to the address of the page whose `data-doc-id` is `<id>`, the query and the section kept, so a tab opens it in the app's reader as a link from the list does.
+A permanent link clicked in a page open in the app's reader opens its page in that same reader, online and offline.
 An ordinary link in such a page to another page of the library (a relative link) moves the reader's route to that page once the frame has loaded it, without loading it again or adding a history entry, so the app's title, the status in the page's bar and Copy link follow it, and Back and Forward move the route with the frame.
 On an iPhone or iPad, a link to a PDF in such a page opens in a new tab, or in Safari from the Home Screen app, since the reader's frame would show only its first page there; a link with a `target` or `download` attribute keeps its behaviour, and the views of earlier rounds and their changes still show the PDF in the frame.
 Before it answers, the server compares the modification times of every folder and page under the roots with those of its last scan, and rescans when one changed, so a page just written, moved, renamed or given another id resolves at once.
@@ -204,9 +206,8 @@ The template's files, images and fonts, and the app's theme, come from the saved
 Download for offline in a page's More menu saves the page with the images it references.
 Installed on the Home Screen or as a desktop app, and not in a browser tab, it also downloads every Open page with what it references, the pages changed last first and up to 150 MB, when the list loads and again on reconnecting or returning to the app, at most every 30 minutes; the Save Open pages offline switch (sidebar, or the phone's header menu) turns that off, for instance on a cellular-heavy day.
 A page that leaves the Open list or no longer fits the 150 MB is removed again, unless it was opened or saved with Download for offline.
-Offline, a permanent link `/p/<id>` still opens: the worker redirects it, as the server would, to the app's reader on the saved page whose `data-doc-id` is `<id>`, and with a query string to that page itself.
-That reader is the one at `/app/` when the worker saved only the phone entry point's app, as on a Web Clip, and the root's otherwise.
-In that case the root itself, where the house of a page opened alone leads, goes to `/app/` too.
+Offline, the address of a saved page opens it in the app's reader too, and a permanent link `/p/<id>` still opens: the worker redirects it, as the server would, to the saved page whose `data-doc-id` is `<id>`.
+The reader is the root's, or the one at `/app/` when the worker saved only the phone entry point's app, as on a Web Clip.
 A page that moved and was saved under both addresses opens at the one the server sent last, and so does an id two live pages share, where the server would answer 409; the worker shows its offline notice when no saved page has the id, when the saved copies' dates cannot tell them apart, and for the template's placeholder id `report-slug`.
 Reset offline data (sidebar, or the phone's header menu) deletes everything saved on the device, Download for offline included, with the worker, and loads the app again from the server.
 When the worker does not confirm it, as an older version of it does not, the app deletes what is saved and asks the reader to close every other Tidemark tab and the app and open it again; what that version saves meanwhile is deleted then, since each version keeps its caches under its own names.

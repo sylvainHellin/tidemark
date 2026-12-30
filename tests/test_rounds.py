@@ -26,7 +26,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_send as ts  # noqa: E402
 from tidemark import cli, config, report
-from tidemark.server import agents, library, reports
+from tidemark.server import agents, app, library, reports
 
 MD2 = "# Comments on Send test\n\n- the table is fixed, now the chart\n"
 URL = "/documents/area/page.html"
@@ -41,13 +41,16 @@ INERT_BODY = """<p>Text.</p>
 
 
 @contextlib.contextmanager
-def playwright():
-    """Playwright started under the real HOME, where it looks for its browsers unless PLAYWRIGHT_BROWSERS_PATH is set."""
+def playwright(in_app: bool = False):
+    """Playwright started under the real HOME, where it looks for its browsers unless PLAYWRIGHT_BROWSERS_PATH is set.
+    Unless in_app, the server answers as with no built app: a tab at a page's address gets the page or round view
+    itself."""
     from playwright.sync_api import sync_playwright
     with mock.patch.dict(os.environ, HOME=HOME):
         pw = sync_playwright().start()
     try:
-        yield pw
+        with mock.patch.object(app, "UI", app.UI if in_app else Path("/nonexistent")):
+            yield pw
     finally:
         pw.stop()
 

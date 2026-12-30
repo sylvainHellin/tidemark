@@ -8,7 +8,9 @@
      #/reports[?area=a]  the list of one area (first folders under a root); without an area, the whole list
      #/l/<slug>         an old link to a lesson: read as #/r/ of its old address /lessons/<slug>/, which the server resolves
      #/app/<url>        a page that is an app of its own (tidemark-kind app), under a bar with only its title
-     #/r/<url>          read one page in the app, a lesson included (url: its server path, encoded)
+     #/r/<url>          read one page in the app, a lesson included (url: its server path, encoded, with the query and
+                        the section it was opened with). A browser tab that opens a page's own address, its permanent
+                        link /p/<id> or an old lesson address comes here (app.py INTO_APP, sw.js intoApp)
    Any other route shows the one list, #/new, #/links, #/jobs and #/add of the old screens too. */
 import { useSyncExternalStore } from 'react'
 import { APP_ROOT, appRootOf, pageUrl, rootUrl, type Item } from './api'
@@ -87,10 +89,9 @@ export const itemHash = (i: Pick<Item, 'url'>) => pageHash(i.url)
 /* The app's own addresses below its root: the app, and the phone entry point */
 const SHELL = new Set(['', 'index.html', 'app/', 'app/index.html'])
 
-/** The app opened inside its own reader's frame (a page's link to a permanent link /p/<id>, which the server and the
-    offline worker answer with the app's reader route): the reader around it takes the route instead, so its frame
-    shows the page under the app's bar, as the list opens it, and never the app itself. True when it did; the app
-    then does not start in the frame. */
+/** The app opened inside its own reader's frame (a page's link to an address of the app, as Copy link gives it):
+    the reader around it takes the route instead, so its frame shows the page under the app's bar, as the list opens
+    it, and never the app itself. True when it did; the app then does not start in the frame. */
 export function handToReader(): boolean {
   if (window.parent === window) return false
   let up: Location
@@ -112,6 +113,17 @@ export function handToReader(): boolean {
   return true
 }
 
+/** Whether two server paths name one page, whatever their query, their section, their encoding and a folder's index.html. */
+export const samePage = (a: string, b: string) => pathOf(a) === pathOf(b)
+const pathOf = (url: string) => {
+  const p = url.split(/[?#]/)[0].replace(/\/index\.html$/, '/')
+  try {
+    return decodeURIComponent(p)
+  } catch {
+    return p
+  }
+}
+
 /* a page's address without its fragment, its folder's index.html as the folder */
 const pageKey = (href: string) => {
   const u = new URL(href)
@@ -130,8 +142,8 @@ export function showsPage(w: Window | null | undefined, url: string): boolean {
 /** The url the reader's route names (#/r/<url>) for the page its frame w shows, once an ordinary link in a page has
     taken the frame there: the list's url for a page it has, else the page's path for a page with report.js (one
     written after the list was loaded). Null for anything else, which leaves the route alone: a document of another
-    origin, outside the app's root or not HTML, the app itself (a permanent link, handToReader), a page neither in the
-    list nor with report.js (the server's error page). */
+    origin, outside the app's root or not HTML, the app itself (handToReader), a page neither in the
+    list nor with report.js (the server's error page). The section the frame was opened at stays in the url. */
 export function framePage(w: Window, pages: Pick<Item, 'url'>[]): string | null {
   let u: URL
   try {
@@ -143,15 +155,11 @@ export function framePage(w: Window, pages: Pick<Item, 'url'>[]): string | null 
   const href = u.origin + u.pathname + u.search
   if (!href.startsWith(APP_ROOT.href)) return null
   const rel = u.pathname.slice(new URL(APP_ROOT.href).pathname.length)
-  if (SHELL.has(rel) || rel.startsWith('p/')) return null
+  if (SHELL.has(rel)) return null
   const known = pages.find((p) => pageKey(pageUrl(p)) === pageKey(href))
-  if (known) return known.url
+  if (known) return known.url + u.hash
   if (!(w as Window & { bn?: unknown }).bn) return null
-  try {
-    return '/' + decodeURIComponent(rel) + u.search
-  } catch {
-    return null
-  }
+  return '/' + rel + u.search + u.hash
 }
 
 /** Absolute link to a route of this app (for "Copy link"). */

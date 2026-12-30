@@ -114,7 +114,7 @@ class BareAddress(_Served):
 
     def test_a_name_with_a_space_and_brackets(self):
         self.page.goto(self.base + "/documents/my page (1).html#far")
-        self.at_section(self.in_reader("Spaced", "documents%2Fmy%2520page%2520%25281%2529.html%23far"))
+        self.at_section(self.in_reader("Spaced", "documents%2Fmy%2520page%2520(1).html%23far"))
 
     def test_an_app_page_opens_at_its_own_route(self):
         self.page.goto(self.base + "/documents/stories.html")
@@ -190,7 +190,6 @@ class ByRequest(_Served):
         self.assertNotIn('id="far"', body)
         self.assertEqual(headers["cache-control"], "no-store")
         self.assertEqual(headers["vary"], "Sec-Fetch-Dest")
-        self.assertNotIn("etag", headers)
         self.assertEqual(self.ask("/documents/tall.html", "iframe", **{"If-None-Match": etag})[0], 304)
 
 

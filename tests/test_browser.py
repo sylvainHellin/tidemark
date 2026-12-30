@@ -162,6 +162,14 @@ class CheckBuild(unittest.TestCase):
             check_build(self.ui / "dist")
 
 
+def without_app(test: unittest.TestCase) -> None:
+    """The server answers as with no built app until the test ends: a tab at a page's address gets the page itself, for
+    tests of what the page does on its own."""
+    p = mock.patch.object(app, "UI", Path("/nonexistent"))
+    p.start()
+    test.addCleanup(p.stop)
+
+
 class Browser(unittest.TestCase):
     ENGINE, INSTALL = "chromium", "chromium-headless-shell"
 
@@ -3920,7 +3928,6 @@ class AppRouteFollowsFrame(InApp):
         self.shows("To", self.TO, "Done")
         self.page.wait_for_timeout(500)  # a second load of the page would come now
         self.assertEqual(self.loads, ["from.html", "to.html"], "each page loads once")
-        self.assertEqual(self.frame.locator(".bn-app-alone").get_attribute("href"), self.base + "/documents/to.html")
         self.page.evaluate("navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }")
         self.frame.locator("#bn-more").click()
         self.frame.locator("#bn-menu .bn-app-copy").click()
@@ -4990,6 +4997,7 @@ class PasteImage(Browser):
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         self.docs = docs
+        without_app(self)
         return "http://127.0.0.1:%d/documents/review.html" % srv.server_address[1]
 
     def comment_box(self):
@@ -5416,19 +5424,20 @@ class LiveTabs(Browser):
         tabs = [self.page] + [self.ctx.new_page() for _ in range(7)]
         for i, tab in enumerate(tabs):
             t0 = time.monotonic()
-            tab.goto(url, timeout=8000)
-            tab.wait_for_selector(".bn-bar", timeout=8000)
+            tab.goto(url, timeout=8000)  # in the app's reader, as every tab
+            tab.frame_locator("iframe").locator(".bn-bar").wait_for(timeout=8000)
             self.assertLess(time.monotonic() - t0, 4, f"tab {i} waited for a connection")
         ok = tabs[0].evaluate("() => fetch('/healthz', {cache: 'no-store'}).then(r => r.ok)")
         self.assertTrue(ok)
         self.assertLessEqual(sum(live.watches().values()), 4, "more streams than the cap leave free connections")
         # a tab holding a stream still updates: the edit reaches its bn.liveUpdate
-        tabs[0].evaluate("() => { window.__live = []; window.bn.liveUpdate = (h) => { window.__live.push(h) } }")
+        held = tabs[0].frames[1]
+        held.evaluate("() => { window.__live = []; window.bn.liveUpdate = (h) => { window.__live.push(h) } }")
         page = self.docs / "page.html"
         st = page.stat()
         page.write_text(page.read_text().replace("First.", "Second."))
         os.utime(page, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
-        tabs[0].wait_for_function("() => window.__live.length > 0 && window.__live[0].includes('Second.')", timeout=5000)
+        held.wait_for_function("() => window.__live.length > 0 && window.__live[0].includes('Second.')", timeout=5000)
 
 
 def live_body(n: int = 3, extra: str = "") -> str:
@@ -5492,6 +5501,7 @@ class LiveMorph(Browser):
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         self.addCleanup(live.close_all)
+        without_app(self)
         self.page.add_init_script(COUNT_LISTENERS)
         self.page.goto("http://127.0.0.1:%d/documents/page.html" % srv.server_address[1])
         self.page.wait_for_selector(".bn-bar")
@@ -5893,10 +5903,12 @@ class AppOffline(InApp):
         self.save_plain()
         self.page.close()
         self.page = self.ctx.new_page()
+        self.page.goto(self.base + "/#/")
+        self.page.locator("main").get_by_role("link", name="Plain").first.wait_for()
         self.stall()
         start = time.monotonic()
-        self.page.goto(self.base + "/documents/plain.html", wait_until="commit")
-        self.page.locator("main p", has_text="Plain text.").wait_for(timeout=10000)
+        self.page.evaluate("location.hash = '#/r/documents%2Fplain.html'")
+        self.page.frame_locator("iframe").locator("main p", has_text="Plain text.").wait_for(timeout=10000)
         took = time.monotonic() - start
         self.assertGreater(took, 2.5, "the server was not asked first")
         self.assertLess(took, 3.5)
@@ -6022,12 +6034,13 @@ class AppOffline(InApp):
             self.page.wait_for_timeout(4000)
         self.assertEqual(self.page.evaluate("seen"), ["Status: Done"])
 
-    def test_an_export_from_a_page_opened_by_itself_is_in_the_saved_list_offline(self):
+    def test_an_export_from_a_page_opened_by_its_address_is_in_the_saved_list_offline(self):
         self.save_plain()
         self.wait_cached(self.page, self.base + "/api/items")
         self.page.goto(self.base + "/documents/page.html")
+        self.frame.locator(".bn-app-status").wait_for()
         with self.page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/sent")) as sent:
-            self.page.evaluate("AgentSend.exported()")  # what Export, Download and Send to agent call
+            self.page.frames[1].evaluate("AgentSend.exported()")  # what Export, Download and Send to agent call
         self.assertEqual(sent.value.status, 200)
         self.ctx.set_offline(True)
         self.page.goto(self.base + "/#/")
@@ -6374,7 +6387,7 @@ class AppOffline(InApp):
         self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
         self.page.goto(self.base + "/documents/page.html?compare=1")  # never opened before: not in the cache
         self.page.wait_for_timeout(1500)  # the worker's background check has answered by now
-        self.assertEqual(self.page.locator("html[data-tm-compare]").count(), 1, "the saved live page under the compare URL")
+        self.assertEqual(self.frame.locator("html[data-tm-compare]").count(), 1, "the saved live page under the compare URL")
 
     def test_a_compare_view_opened_once_reads_offline(self):
         f = self.dir / "docs" / "page.html"
@@ -6384,14 +6397,14 @@ class AppOffline(InApp):
         self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
         url = self.base + "/documents/page.html?compare=1"
         self.page.goto(url)
-        self.page.wait_for_selector("html[data-tm-compare]", timeout=10000)
+        self.frame.locator("html[data-tm-compare]").wait_for(timeout=10000)
         app_tab = self.ctx.new_page()  # a compare view is sandboxed: no cache storage of its own to ask
         app_tab.goto(self.base + "/")
         self.wait_cached(app_tab, url)
         self.ctx.set_offline(True)  # the context and its tabs are the test's own, closed in tearDown
         self.page.goto("about:blank")
         self.page.goto(url)
-        self.page.wait_for_selector("html[data-tm-compare]", timeout=10000)
+        self.frame.locator("html[data-tm-compare]").wait_for(timeout=10000)
 
 
 class AppLeader(InApp):
@@ -6520,8 +6533,8 @@ class AppLeader(InApp):
 
 
 class GoHome(InApp):
-    """All pages (id home, Space h with Vim keys) goes to the library's home: in the app it moves the app to #/, on a
-    page opened alone from the server it opens the server's root, and the palette finds it by "home"."""
+    """All pages (id home, Space h with Vim keys) goes to the library's home: it moves the app to #/, and the palette
+    finds it by "home"."""
 
     DOC_ID = "go-home"
     NAMES = "[...document.querySelectorAll('.bn-pal-opt .bn-pal-name')].map(n => n.textContent)"
@@ -6555,23 +6568,18 @@ class GoHome(InApp):
         self.page.wait_for_url(self.base + "/#/")
         expect(self.page.locator("iframe")).to_have_count(0)
 
-    def test_a_page_opened_alone_goes_to_the_server_root(self):
-        self.page.goto(self.base + "/documents/page.html")
-        self.page.wait_for_selector(".bn-bar")
-        self.page.evaluate("bn.review.vim(true)")
-        self.page.locator("main p").click()
+    def test_the_shortcuts_dialog_lists_space_h(self):
+        self.open_app()
+        inner = self.page.frames[1]
+        inner.evaluate("bn.review.vim(true)")
+        self.frame.locator("main p").click()
         self.page.wait_for_timeout(400)
         self.page.keyboard.press(" ")
         self.page.keyboard.press("?")
-        rows = dict(self.page.evaluate("""() => [...document.querySelectorAll('.bn-keys-lead dt')].map(dt =>
+        rows = dict(inner.evaluate("""() => [...document.querySelectorAll('.bn-keys-lead dt')].map(dt =>
           [dt.textContent.replace(/\\s+/g, ' ').trim(), dt.nextElementSibling.textContent.trim()])"""))
-        self.assertIn("Space h", rows, "the ? dialog lists the key")
+        self.assertIn("Space h", rows)
         self.assertIn("home", rows["Space h"].lower())
-        self.page.keyboard.press("Escape")
-        self.page.keyboard.press(" ")
-        self.page.keyboard.press("h")
-        self.page.wait_for_url(self.base + "/")
-        self.page.get_by_role("link", name="Page").first.wait_for()
 
     def test_the_app_palette_finds_all_pages_by_home_and_library(self):
         for query in ("home", "library"):
@@ -6948,40 +6956,8 @@ class HomeByName(InApp):
                 self.page.keyboard.press("Escape")
 
 
-class HomeButton(InApp):
-    """The house at the left end of the bar: the page draws it when it is opened alone from the server; in the app the
-    bar carries the app's own (Back to the list), so there is one house in either view."""
-
-    DOC_ID = "home-button"
-
-    def test_a_page_opened_alone_has_a_house_that_opens_the_library(self):
-        self.page.goto(self.base + "/documents/page.html")
-        home = self.page.locator(".bn-bar").get_by_role("link", name="All pages")
-        expect(home).to_be_visible()
-        self.assertTrue(home.evaluate("a => a === document.querySelector('.bn-bar-in').firstElementChild"))
-        home.click()
-        self.page.wait_for_url(re.compile(re.escape(self.base) + r"/(#/)?$"))
-        self.page.get_by_role("link", name="Page").first.wait_for()
-
-    def test_the_house_fits_a_phone_with_the_more_button_on_screen(self):
-        self.page.set_viewport_size({"width": 375, "height": 700})
-        self.page.goto(self.base + "/documents/page.html")
-        expect(self.page.locator(".bn-bar").get_by_role("link", name="All pages")).to_be_visible()
-        self.assertLessEqual(self.page.evaluate("document.getElementById('bn-more').getBoundingClientRect().right"), 375)
-
-    def test_in_the_app_the_bar_has_only_the_apps_house(self):
-        self.open_app()
-        expect(self.frame.locator(".bn-app-back")).to_be_visible()
-        expect(self.frame.locator(".bn-bar").get_by_role("link", name="All pages")).to_have_count(0)
-
-
 class HomeFromDisk(Browser):
     """A page opened from disk has no server, so no home to go to."""
-
-    def test_a_page_from_disk_has_no_house_in_its_bar(self):
-        self.open(self.write("<p>Alpha.</p>", "home-disk-bar"))
-        expect(self.page.locator(".bn-bar")).to_be_visible()
-        expect(self.page.locator(".bn-bar").get_by_role("link", name="All pages")).to_have_count(0)
 
     def test_a_page_from_disk_offers_no_home(self):
         self.open(self.write("<p>Alpha.</p>", "home-disk"))

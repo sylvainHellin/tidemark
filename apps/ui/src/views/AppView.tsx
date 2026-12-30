@@ -5,13 +5,13 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { HouseIcon } from 'lucide-react'
 import { pageUrl } from '@/lib/api'
-import { framePage, navigate, pageHash } from '@/lib/router'
+import { framePage, navigate, pageHash, samePage } from '@/lib/router'
 import { useStore } from '@/lib/store'
 import { IconTip } from '@/components/bits'
 import { Button } from '@/components/ui/button'
 
 export function AppView({ url, backHash }: { url: string; backHash: string }) {
-  const listed = useStore((s) => s.apps.find((a) => a.url === url)?.title)
+  const listed = useStore((s) => s.apps.find((a) => samePage(a.url, url))?.title)
   const [own, setOwn] = useState('') // the page's own title, for an app the list does not have (yet)
   const title = listed || own
   useEffect(() => {

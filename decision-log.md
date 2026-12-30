@@ -1,11 +1,14 @@
 # Decision log
 
-## 2026-12-30 - A page opened alone from the server has a house in its bar
-Why: Sylvain opened a lesson by its bare address and found no home button, because the house belonged to the app's reader alone and the page offered All pages only as a command.
-Rule: `report.js` puts a house (a link named All pages, to the server's root) at the left end of the bar of a page the server serves when no app window is around it; in the app the bar carries the app's own house, and a page opened from disk has none.
-Rule: the house stays in place, as the outline button and the title do, and is not in the Customize bar dialog.
-Rejected: sending every bare address to the app's reader, because Open alone in the reader needs the bare page.
-Source: Sylvain's question in the pi session of 2026-12-30.
+## 2026-12-30 - Every address of a page opens it in the app
+Why: Sylvain opened a lesson by its bare address and got it without the app's bar; he wants one way of serving pages, the same for everyone.
+Rule: a browser tab that asks for a page's address (`Sec-Fetch-Dest: document`) gets a small document that calls `location.replace` with the app's reader route on that address, query and section kept; the reader's frame, fetches and clients without the header get the page itself, and so does every tab while the app is not built.
+Rule: `/p/<id>` and the old lesson addresses only redirect to the page's address, and the page's address does the rest.
+Rule: the service worker answers a tab at a page's address with the same document, online and offline, and never saves it; the server sends it `no-store`, and every answer at a page's address with `Vary: Sec-Fetch-Dest`.
+Rule: nothing offers the page outside the app: Open the page alone and the house `report.js` drew are gone, and Cmd+P, the More menu and the palette print the reader's frame.
+Rejected: a 302 to the reader route, because a redirect whose Location has a fragment drops the section the browser was asked for; giving every page the app's bar without the app, because that is a second app to keep.
+Known limit: a browser sends the header only to an https or localhost address, so a tab at a plain `http://` tailnet address gets the page itself.
+Source: Sylvain, "I just want one single way of serving pages, which is the same for everyone", 2026-12-30.
 Status: accepted
 
 ## 2026-12-30 - Code blocks are coloured by a small tokenizer of our own and CSS highlights
@@ -77,9 +80,8 @@ Status: accepted
 
 ## 2026-12-10 - A permanent link opens the page in the app's reader
 Why: the `/p/<id>` link agents send opened the bare page, without the app's bar (All pages, the status, Tags and projects), while the same page picked from the list showed it; Sylvain wants one view.
-Rule: `/p/<id>` answers a 302 to `../#/r/<url>`, the app's reader hash for the page (its server path encoded once more), so it shows the page as the list opens it.
-Rule: with a query string (`?round=N`, `?theme=`) it still goes to the page itself, which reads the query; the reader's Open the page alone stays the way to the bare page.
-Rule: `tidemark url` reads the page back out of that hash to check the link reaches this file.
+Rule: `/p/<id>` answers a 302 to the page's own address, the query kept, which a browser tab opens in the app's reader (2026-12-30), so it shows the page as the list opens it.
+Rule: `tidemark url` reads the page out of that redirect to check the link reaches this file.
 Source: Sylvain's question in the LOC Christmas card session, 2026-12-10.
 Status: accepted
 
@@ -135,7 +137,7 @@ Status: accepted
 
 ## 2026-12-09 - All pages is a command on every served page, Space h with Vim keys, and the app's palette finds it by "home"
 Why: Sylvain could reach the library's home only by clicking.
-Rule: the page command `home` keeps the app's name, All pages; in the app it moves the app to `#/`, on a page opened alone from the server it opens the server's root, and a page from disk does not offer it.
+Rule: the page command `home` keeps the app's name, All pages; it moves the app to `#/`, and a page from disk does not offer it.
 Rule: its leader key is Space h, beside Space b (Back to the list); the app's palette lists All pages from every view but the home list, also when "home" or "library" is typed.
 Rejected: a `g h` sequence (g starts gg and gc on the page cursor); a bare key (the bare keys are Vim motions with Vim keys on).
 Source: Sylvain, "could we add a command to go to the home page?", 2026-12-09.
@@ -436,7 +438,7 @@ Status: accepted
 ## 2026-11-25 - The page bar keeps what is used while reading; actions clicked once per round and settings sit in a More menu
 Why: the bar had grown to sixteen controls in the app's page reader, and Sylvain found it too busy.
 Rule: the bar shows Back, the outline button, the title, search, the change marks, Pick, the comments and answers counter, the page's status and a More menu (three dots) at its right end.
-Rule: the More menu holds Send to agent, Export Markdown, Clear all, the light or dark switch and Vim keys; the app adds Download for offline and Open the page alone to it (#bn-menu-app); Cmd+Shift+X and the comment panel keep Export, Send and Clear one step away.
+Rule: the More menu holds Send to agent, Export Markdown, Clear all, the light or dark switch and Vim keys; the app adds Download for offline and Print to it (#bn-menu-app); Cmd+Shift+X and the comment panel keep Export, Send and Clear one step away.
 Rule: the bar no longer names the current section next to the title; the outline highlights it instead.
 Rule: the tags button left the page bar, since the status button opens the same Status and tags dialog.
 Source: chat with Sylvain, 2026-11-25.

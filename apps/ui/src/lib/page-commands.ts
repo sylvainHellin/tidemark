@@ -19,7 +19,7 @@ export interface BarCommandActions {
   earlier?: { title: string; go: () => void }
   later?: { title: string; go: () => void }
   download?: () => void
-  alone: () => void
+  print: () => void
   /** the page's status now, the statuses a person sets (with their labels) and how to set one */
   status?: { now: string; settable: readonly string[]; label: Record<string, string>; set: (s: string) => void }
   /** whether the page is on the reading list, and how to add it or take it off */
@@ -39,7 +39,7 @@ export function barCommands(a: BarCommandActions): PageCommand[] {
   if (a.earlier) out.push({ id: 'app.earlier', name: 'Earlier lesson', help: a.earlier.title, run: a.earlier.go })
   if (a.later) out.push({ id: 'app.later', name: 'Later lesson', help: a.later.title, run: a.later.go })
   if (a.download) out.push({ id: 'app.download', name: 'Download for offline', run: a.download })
-  out.push({ id: 'app.alone', name: 'Open the page alone', help: 'Open the page alone in a new tab', run: a.alone })
+  out.push({ id: 'app.print', name: 'Print', help: 'Print the whole page', run: a.print })
   const st = a.status
   if (st) {
     for (const v of st.settable) {

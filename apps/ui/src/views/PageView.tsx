@@ -1,7 +1,11 @@
 /* #/r/<url>: every page inside the app, a lesson (a page with the lesson tag) included.
    The app puts Back and the page's status into the page's own top bar (same origin), and its own items into that
    bar's More menu (Add to or Remove from the reading list and the task list, text size, Hide the bar, Earlier and Later lesson
-   on a lesson, Copy link, Download for offline, Open the page alone), so one bar carries the title; a page without that bar (no report.js) gets the app's bar.
+   on a lesson, Copy link, Download for offline, Print), so one bar carries the title; a page without that bar (no report.js, or the server's or the
+   offline worker's error page) gets the app's bar, whose menu also has Reload the page.
+   Print, there and on Cmd+P (Ctrl+P), prints the frame: the page in full with its print styles. The browser's own print
+   would give the app's window, with the page cut to it.
+   The url may carry the page's query and section, as the address a browser tab opened had them (app.py INTO_APP).
    The status button opens a menu of the other statuses (PATCH api/items/<id>) and Tags and projects…, which opens
    the details dialog (status, tags, projects), as does the same item in the More menu.
    The same actions, and one per status to set, join the page's command list (bn.addCommand in report.js), so the
@@ -18,16 +22,16 @@
    #/l/<slug>, the old lesson reader's route, is read as #/r/lessons/<slug>/ (router.ts): the server redirects the frame.
    "Download for offline" saves the page with its template files and images in the service worker's cache. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRightIcon, BookmarkMinusIcon, BookmarkPlusIcon, CloudDownloadIcon, HouseIcon, LinkIcon, ListMinusIcon, ListPlusIcon, MoreHorizontalIcon } from 'lucide-react'
+import { BookmarkMinusIcon, BookmarkPlusIcon, CloudDownloadIcon, HouseIcon, LinkIcon, ListMinusIcon, ListPlusIcon, MoreHorizontalIcon, PrinterIcon, RotateCwIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { rootUrl, SETTABLE, STATUSES, type Item, type Status } from '@/lib/api'
 import { onMac } from '@/lib/device'
 import { copyText, useIsDesktop } from '@/lib/hooks'
 import { prefetchPages } from '@/lib/offline'
 import { barCommands } from '@/lib/page-commands'
-import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, setPageFocus, topAnchor, useTextScale, type PageHooks } from '@/lib/reader-page'
+import { applyScale, dressPage, SCALE_MAX, SCALE_MIN, SCALE_STEP, printKey, setPageFocus, topAnchor, useTextScale, type PageHooks } from '@/lib/reader-page'
 import { bindPageTheme, borrowPageTokens } from '@/lib/theme'
-import { appHash, framePage, hereUrl, navigate, pageHash, showsPage } from '@/lib/router'
+import { appHash, framePage, hereUrl, navigate, pageHash, samePage, showsPage } from '@/lib/router'
 import { useStore } from '@/lib/store'
 import { onList, type TagList } from '@/lib/tags'
 import { cn } from '@/lib/utils'
@@ -39,7 +43,7 @@ import { ThemeMenuItem } from '@/components/theme-toggle'
 
 const ICON = {
   back: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', // lucide house
-  alone: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
+  print: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
   download: '<path d="M12 13v8l-4-4"/><path d="m12 21 4-4"/><path d="M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284"/>',
   hide: '<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
@@ -85,7 +89,7 @@ a.bn-btn { text-decoration: none; }
 .bn-menu.bn-app-st-menu { min-width: 12.5rem; }
 .bn-app-st-menu .bn-app-dot { margin: 0 4.5px; } /* as wide as an item's 16px icon */
 @media (max-width: 720px) { .bn-app-back { margin-left: -.35rem; } .bn-app-sep { display: none; } }
-@media (max-width: 720px) { .bn-bar-in > .bn-app-alone, .bn-bar-in > .bn-app-download { display: none; } }
+@media (max-width: 720px) { .bn-bar-in > .bn-app-print, .bn-bar-in > .bn-app-download { display: none; } }
 .bn-app-ts { display: flex; align-items: center; gap: .15rem; padding: .2rem .35rem .2rem .7rem; font-size: .84rem; }
 .bn-app-ts .t { flex: 1; }
 .bn-app-ts button { font: inherit; font-size: .8rem; font-weight: 500; color: var(--ink); background: none; border: 0;
@@ -97,8 +101,6 @@ a.bn-btn { text-decoration: none; }
 
 interface BarActions {
   back: string
-  alone: string
-  path?: string
   status?: Status
   setStatus?: (s: Status) => void
   details?: () => void
@@ -106,6 +108,7 @@ interface BarActions {
   tasks?: { on: boolean; toggle: () => void }
   download?: () => void
   copy?: () => void
+  print: () => void
   hide?: () => void
   scale?: (f: number) => void
   earlier?: Item
@@ -255,7 +258,7 @@ function addCommands(d: Document, a: BarActions) {
     earlier: step(a.earlier),
     later: step(a.later),
     download: a.download,
-    alone: () => window.open(a.alone, '_blank', 'noopener'),
+    print: a.print,
     status: status && a.setStatus ? { now: status, settable: SETTABLE, label: STATUS_LABEL, set: a.setStatus as (s: string) => void } : undefined,
     reading: a.reading,
     tasks: a.tasks,
@@ -264,7 +267,7 @@ function addCommands(d: Document, a: BarActions) {
 }
 
 /** Back and the status button in the page's own top bar, the app's items in its More menu (Download for offline and
-    Open alone in the bar on a page whose report.js has no menu); false when the page has no such bar. */
+    Print in the bar on a page whose report.js has no menu); false when the page has no such bar. */
 function mountBar(d: Document, a: BarActions): boolean {
   const bar = d.querySelector('.bn-bar-in')
   if (!bar) return false
@@ -385,11 +388,9 @@ function mountBar(d: Document, a: BarActions): boolean {
     dl.addEventListener('click', a.download)
     add(dl)
   }
-  const alone = item('a', 'bn-app-alone', 'Open the page alone', ICON.alone, a.path ? `Open the page alone: ${a.path}` : undefined) as HTMLAnchorElement
-  alone.href = a.alone
-  alone.target = '_blank'
-  alone.rel = 'noopener'
-  add(alone)
+  const pr = item('button', 'bn-app-print', 'Print', ICON.print, 'Print the whole page')
+  pr.addEventListener('click', a.print)
+  add(pr)
   addCommands(d, a)
   return true
 }
@@ -424,6 +425,20 @@ const scrollKey = (e: KeyboardEvent) =>
 /* Safari, and every browser on an iPhone or iPad */
 const inWebKit = navigator.vendor.startsWith('Apple')
 
+/** WebKit glides to the section a page is opened at (the page's smooth scrolling), and what the app adds to the page
+    meanwhile can stop it on the way: once loaded, the page jumps there. Not on Back or a reload, which restore the
+    place the reader was at. */
+function toSection(w: Window) {
+  if (!inWebKit || (w.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type !== 'navigate') return
+  let id = w.location.hash.slice(1)
+  try {
+    id = decodeURIComponent(id)
+  } catch {
+    /* an id with a % of its own */
+  }
+  if (id) w.document.getElementById(id)?.scrollIntoView({ behavior: 'instant' })
+}
+
 /** The scroll such a key does in the page's window, which a key event made by script does not: what the browser itself
     scrolls. A page is in Chrome seven eighths of the window less its scroll-padding (the page's sticky bar), in WebKit
     four fifths of the whole window (it drops the scroll-padding for a page with a box placed on the window, such as the
@@ -454,7 +469,7 @@ const pageCovered = (d: Document) =>
 export function PageView({ url, backHash }: { url: string; backHash: string }) {
   const desk = useIsDesktop()
   const pages = useStore((s) => s.pages)
-  const page = pages.find((p) => p.url === url)
+  const page = pages.find((p) => samePage(p.url, url))
   const patchItem = useStore((s) => s.patchItem)
   const src = rootUrl(url.replace(/^\//, ''))
   const frameRef = useRef<HTMLIFrameElement>(null)
@@ -466,18 +481,22 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
   useLayoutEffect(() => {
     if (routeWas.current === url) return
     routeWas.current = url
-    if (!showsPage(frameRef.current?.contentWindow, url)) setFrame((f) => ({ src, n: f.n + 1 }))
+    const w = frameRef.current?.contentWindow
+    if (!showsPage(w, url)) setFrame((f) => ({ src, n: f.n + 1 }))
+    else if (url.includes('#')) w!.location.replace(w!.location.href.split('#')[0] + url.slice(url.indexOf('#'))) // another section of it
   }, [url, src])
+  /* where the frame's page was when it went away, and the length of the history then */
+  const left = useRef({ href: '', entries: 0 })
   const [ready, setReady] = useState(false)
   const [title, setTitle] = useState('')
   const [details, setDetails] = useState(false)
   /* null while loading, true once the page's own bar carries the app's buttons, false for a page without one */
   const [merged, setMerged] = useState<boolean | null>(null)
-  const shown = page?.title || title || decodeURIComponent(url.split('/').pop() || '')
+  const shown = page?.title || title || decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || '')
 
   /* a lesson steps to the lesson written before or after it */
   const lessons = useMemo(() => pages.filter((p) => p.slug).sort((a, b) => (b.created || '').localeCompare(a.created || '') || (b.slug || '').localeCompare(a.slug || '')), [pages])
-  const li = page?.slug ? lessons.findIndex((p) => p.url === url) : -1
+  const li = page?.slug ? lessons.findIndex((p) => p.url === page.url) : -1
   const earlier = li >= 0 ? lessons[li + 1] : undefined
   const later = li > 0 ? lessons[li - 1] : undefined
 
@@ -525,7 +544,25 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
     focus: () => focusRef.current,
     tap: () => setFocusRef.current(!focusRef.current),
     esc: () => setFocusRef.current(!focusRef.current),
+    print: () => {
+      try {
+        frameRef.current!.contentWindow!.print()
+      } catch {
+        window.print() /* an earlier round or a compare view: sandboxed, its window is closed to the app */
+      }
+    },
   }).current
+
+  // Cmd+P (Ctrl+P) in the app: the page's own print, as the page asks for with the focus in it
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!printKey(e)) return
+      e.preventDefault()
+      pageHooks.print()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [pageHooks])
 
   // Esc in the app (the page sends its own): hide or show the bar, unless a menu or dialog takes it
   useEffect(() => {
@@ -680,17 +717,17 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
   const toggleReading = toggle('reading')
   const toggleTasks = toggle('tasks')
   const copy = async () => ((await copyText(hereUrl(pageHash(url)))) ? toast.success('Link copied') : toast.error('Could not copy'))
+  const download = () => void downloadForOffline(page?.url ?? url.split('#')[0])
   const actions: BarActions = {
     back: backHash,
-    alone: src,
-    path: page?.path,
     status: page?.status,
     setStatus: page ? (s) => void patchItem(page.id, { status: s }).catch(() => {}) : undefined,
     details: page ? () => setDetails(true) : undefined,
     reading: page ? { on: reading, toggle: toggleReading } : undefined,
     tasks: page ? { on: tasks, toggle: toggleTasks } : undefined,
-    download: () => downloadForOffline(url),
+    download,
     copy,
+    print: pageHooks.print,
     hide: () => setFocus(true),
     scale: onScale,
     earlier,
@@ -703,7 +740,7 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
     const d = frameRef.current?.contentDocument
     if (merged && d) mountBar(d, actionsRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [merged, url, page?.path, page?.status, reading, tasks, backHash, earlier?.url, later?.url])
+  }, [merged, url, page?.url, page?.status, reading, tasks, backHash, earlier?.url, later?.url])
 
   return (
     <div className="fixed inset-0 flex flex-col bg-background pt-[var(--safe-top)]">
@@ -766,13 +803,14 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
               <DropdownMenuItem onSelect={copy}>
                 <LinkIcon /> Copy link
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => downloadForOffline(url)}>
+              <DropdownMenuItem onSelect={download}>
                 <CloudDownloadIcon /> Download for offline
               </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <a href={src} target="_blank" rel="noopener">
-                  <ArrowUpRightIcon /> Open the page alone
-                </a>
+              <DropdownMenuItem onSelect={() => setTimeout(pageHooks.print)}>
+                <PrinterIcon /> Print
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setFrame((f) => ({ src, n: f.n + 1 }))}>
+                <RotateCwIcon /> Reload the page
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -796,13 +834,21 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
               /* an ordinary link took the frame to another page of the library: the route follows it in place */
               const { pages, apps } = useStore.getState()
               const at = d?.defaultView ? framePage(d.defaultView, [...pages, ...apps]) : null
-              if (at && !showsPage(d?.defaultView, url)) navigate(apps.some((a) => a.url === at) ? appHash(at) : pageHash(at), { replace: true })
+              if (at && !showsPage(d?.defaultView, url)) navigate(apps.some((a) => samePage(a.url, at)) ? appHash(at) : pageHash(at), { replace: true })
+              const w = d?.defaultView
+              if (w) {
+                /* the page's permanent link to itself came back to the page over the server's redirect, which made a
+                   history entry of the page it already was: gone again, so one Back leaves the page */
+                if (w.location.href === left.current.href && history.length > left.current.entries) history.back()
+                w.addEventListener('pagehide', () => { left.current = { href: w.location.href, entries: history.length } })
+              }
               if (d) {
                 frameRef.current?.contentWindow?.addEventListener('tidemark:item', () => {
                   useStore.getState().loadPages().catch(() => {})
                 })
                 dressPage(d, pageHooks)
                 setMerged(mountBar(d, actionsRef.current))
+                if (d.defaultView) toSection(d.defaultView)
                 bindPageTheme(d)
                 borrowPageTokens(d)
                 if (d.title) setTitle(d.title)

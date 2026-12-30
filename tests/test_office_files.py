@@ -74,7 +74,7 @@ class ClickInRoundViews(unittest.TestCase):
         self.assertEqual(self.send("send-0001")[1]["route"], "live")
         self.revise("<p>Text.</p>", "<p>Revised text.</p>")
         self.assertEqual(self.send("send-0002", markdown=tr.MD2)[1]["route"], "live")
-        pw = self.enterContext(tr.playwright())
+        pw = self.enterContext(tr.playwright(in_app=True))
         try:
             browser = getattr(pw, self.ENGINE).launch()
         except PlaywrightError as e:
@@ -83,12 +83,13 @@ class ClickInRoundViews(unittest.TestCase):
         page = browser.new_context(service_workers="block").new_page()
         for query in ("round=1", "round=2&compare=1", "compare=1"):
             page.goto(f"{self.base}{tr.URL}?{query}")
+            view = page.frame_locator("iframe")
             if "compare" in query:
-                page.wait_for_selector("mark.bn-ins")
+                view.locator("mark.bn-ins").first.wait_for()
             for ext in TYPES:
                 with self.subTest(query=query, ext=ext):
                     with page.expect_download(timeout=5000) as got:
-                        page.get_by_text(f"file {ext}").click()
+                        view.get_by_text(f"file {ext}").click()
                     self.assertEqual(got.value.suggested_filename, f"data{ext}")
                     self.assertEqual(got.value.path().read_bytes(), b"linked " + ext.encode())
 

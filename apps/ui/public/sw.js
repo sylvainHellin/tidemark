@@ -14,12 +14,12 @@
      _template/*, lessons/_assets/*, same-origin images, fonts, CSS, JS
                                     stale-while-revalidate: the saved copy at once, then a background request with its
                                     ETag, so the next open is current; a reload asks the network first
-     p/<id> (a permanent link)      the server's redirect; without one within 3 s, one of the worker's own to the app's reader
-                                    (#/r/<url>) on the saved page whose data-doc-id is id (the newest copy of a page
-                                    saved under two addresses)
-                                    (permalinkTarget), and with a query string to the page itself, as the server does
-                                    (permalinkLanding); the reader of the root's shell, or of /app/ when only the
-                                    phone entry point's shell is saved
+     a page a browser tab asks for  a document that goes on to the app's reader on it (intoApp), as the server's does,
+                                    and without asking the server, which cannot tell the worker's request from a fetch.
+                                    The reader's frame then asks for the page itself, as below
+     p/<id> (a permanent link)      the server's redirect; without one within 3 s, one of the worker's own to the saved
+                                    page whose data-doc-id is id (the newest copy of a page saved under two addresses,
+                                    permalinkTarget)
      api/items, api/projects        network first as the pages are, so the list shows on a train
      PATCH and POST on api/items/*  the server's, never repeated; a page it changed is written into the saved list before the
                                     app has the answer, and into a list asked for before that and answered after
@@ -82,8 +82,14 @@ var TidemarkSW = (function () {
     return /(^|&)(round|compare)=/.test(u.search.slice(1))
   }
 
+  /* The address of a page, or of the folder of one, by its path below the scope; not the app's own, a permanent link
+     or a file of the template. */
+  function isPage(rel) {
+    return (rel.endsWith('/') || PAGE.test(rel)) && !/^((app\/)?(index\.html)?$|(p|api|app|assets|_template|lessons\/_assets)\/)/.test(rel)
+  }
+
   /* r: {url, method, range (a Range header), mode, cache (the request's cache mode), live (an X-Tidemark-Live
-     header)}; scope: the registration's scope. */
+     header), dest (its destination: document for a browser tab)}; scope: the registration's scope. */
   function strategy(r, scope) {
     var change = r.method === 'PATCH' || r.method === 'POST'
     if ((r.method !== 'GET' && !change) || r.range || r.live) return NETWORK
@@ -97,6 +103,7 @@ var TidemarkSW = (function () {
     if (u.origin !== s.origin || u.pathname.indexOf(s.pathname) !== 0) return NETWORK
     var rel = u.pathname.slice(s.pathname.length)
     if (change) return /^api\/items(\/|$)/.test(rel) ? { kind: 'change', cache: CACHES.api, key: s.href + 'api/items' } : NETWORK
+    if (r.dest === 'document' && isPage(rel)) return { kind: 'into-app' }
     if (isRound(u)) return NETWORK
     var key = u.origin + u.pathname + u.search
     var fresh = r.cache === 'no-cache' || r.cache === 'reload' || r.cache === 'no-store'
@@ -175,17 +182,12 @@ var TidemarkSW = (function () {
     return m ? m[1] : null
   }
 
-  /* Where a permanent link lands on the saved page `page` (an absolute URL under scope), as the server's redirect
-     (app.py _permalink): the app's reader #/r/<the page's path below scope, encoded once more> (the app's pageHash),
-     and with a query string the page itself, which reads it. saved: the app shells in the cache (scope, scope + 'app/');
-     the reader is the root's, as the server's, unless only the phone entry point's shell is saved, which then serves it
-     offline (the app in the frame hands the route to the reader around it from either). */
-  function permalinkLanding(page, scope, saved) {
-    var u = new URL(page)
-    if (u.search) return u.href
-    var app = scope + 'app/'
-    var shell = saved && saved.indexOf(app) >= 0 && saved.indexOf(scope) < 0 ? app : scope
-    return shell + '#/r/' + encodeURIComponent(u.href.slice(scope.length))
+  /* What a browser tab gets at a page's address, as from the server (app.py INTO_APP): a document that goes on to the
+     app's reader on the page, the query and the section kept, with no history entry of its own. root: the scope. */
+  function intoApp(root) {
+    return '<!DOCTYPE html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Tidemark</title>' +
+      '<script>var root = ' + JSON.stringify(root).replace(/</g, '\\u003c') + '; ' +
+      'location.replace(root + "#/r/" + encodeURIComponent(location.href.slice(root.length)))</script>'
   }
 
   /* The cached app files ({name, text}) the shell still reaches, directly or through the CSS and JS it names. */
@@ -203,7 +205,7 @@ var TidemarkSW = (function () {
     return keep
   }
 
-  return { VERSION: VERSION, CACHES: CACHES, WAIT: WAIT, isRound: isRound, isView: isView, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, docIdOf: docIdOf, permalinkLanding: permalinkLanding, liveAssets: liveAssets }
+  return { VERSION: VERSION, CACHES: CACHES, WAIT: WAIT, isRound: isRound, isView: isView, strategy: strategy, refsOf: refsOf, cssRefs: cssRefs, docIdOf: docIdOf, intoApp: intoApp, liveAssets: liveAssets }
 })()
 
 if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' && self.registration) {
@@ -264,7 +266,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     }
     function strategyOf(req) {
       return plan({ url: req.url, method: req.method, range: req.headers.has('range'), mode: req.mode, cache: req.cache,
-        live: req.headers.has('x-tidemark-live') })
+        live: req.headers.has('x-tidemark-live'), dest: req.destination })
     }
     function post(msg) {
       return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (cs) {
@@ -561,13 +563,6 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       })
     }
 
-    /* The app shells in the cache, among the root's (scope) and the phone entry point's (scope + 'app/'). */
-    function savedShells(s) {
-      return withCache(s.life, SW.CACHES.pages, function (c) {
-        return Promise.all([scope, scope + 'app/'].map(function (k) { return c.match(k).then(function (r) { return r ? k : null }) }))
-      }).then(function (ks) { return ks.filter(Boolean) })
-    }
-
     /* Offline, the saved index.html of the folder a link names, as the server redirects there, with the link's query;
        null when none is saved. */
     function savedIndex(s) {
@@ -581,12 +576,13 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
 
     function serve(e, s) {
       var req = e.request
+      if (s.kind === 'into-app') {
+        return Promise.resolve(new Response(SW.intoApp(scope), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }))
+      }
       if (s.kind === 'permalink') { // the server's redirect, else the worker's own, to a saved page
         var asked = fetchNet(req)
         return inTime(asked, asked, function () {
-          return Promise.all([permalinkTarget(s), savedShells(s)]).then(function (got) {
-            return got[0] ? Response.redirect(SW.permalinkLanding(got[0], scope, got[1]), 302) : null
-          })
+          return permalinkTarget(s).then(function (to) { return to ? Response.redirect(to, 302) : null })
         }).catch(function () { return fail(req) })
       }
       if (s.kind === 'cache-first') {
@@ -602,9 +598,9 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
           if (s.key !== scope || req.mode !== 'navigate') return savedIndex(s).then(function (at) {
             return at ? Response.redirect(at, 302) : fail(req)
           }, function () { return fail(req) })
-          return savedShells(s).then(function (saved) { // the root, where a page's house leads: the phone entry point's app
-            var app = scope + 'app/'
-            return saved.indexOf(app) >= 0 ? Response.redirect(app, 302) : fail(req)
+          var app = scope + 'app/' // the root, where a page's address leads: the phone entry point's app
+          return withCache(s.life, SW.CACHES.pages, function (c) { return c.match(app) }).then(function (r) {
+            return r ? Response.redirect(app, 302) : fail(req)
           }, function () { return fail(req) })
         })
       }

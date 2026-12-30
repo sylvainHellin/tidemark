@@ -16,7 +16,7 @@ function actions(over = {}) {
     scale: { now: () => size, step: 0.05, min: 0.8, max: 1.5, set: (f) => { size = f; log.push(`scale ${f.toFixed(2)}`) } },
     later: { title: 'Lesson 3', go: () => log.push('later') },
     download: () => log.push('download'),
-    alone: () => log.push('alone'),
+    print: () => log.push('print'),
     status: { now: 'done', settable: ['open', 'done', 'archived'], label: LABEL, set: (s) => log.push(`status ${s}`) },
     reading: { on: false, toggle: () => log.push('reading') },
     ...over,
@@ -30,7 +30,7 @@ test('every bar action is a command, and a lesson step only where there is one',
   const { a } = actions()
   assert.deepEqual(barCommands(a).map((c) => c.name), [
     'Back to the list', 'Copy link', 'Larger text', 'Smaller text', 'Later lesson', 'Download for offline',
-    'Open the page alone', 'Status: Open', 'Status: Done', 'Status: Archived', 'Add to reading list',
+    'Print', 'Status: Open', 'Status: Done', 'Status: Archived', 'Add to reading list',
   ])
   assert.equal(byId(barCommands(a))['app.later'].help, 'Lesson 3', 'the lesson title is searchable')
 })

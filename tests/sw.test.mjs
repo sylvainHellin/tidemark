@@ -1178,24 +1178,28 @@ test('online, a permanent link goes to the server and nothing is cached under it
   assert.deepEqual(await pagesCached(w), ['documents/a/page.html'])
 })
 
-test('permalinkLanding: the app reader hash as the server builds it, or with a query the page itself', () => {
-  // the server path without its slash, encoded once more (the app's pageHash, app.py _permalink)
-  assert.equal(SW.permalinkLanding(SCOPE + 'documents/a/my%20page.html', SCOPE), SCOPE + '#/r/documents%2Fa%2Fmy%2520page.html')
-  assert.equal(SW.permalinkLanding(SCOPE + 'lessons/2026-01-02_x/', SCOPE), SCOPE + '#/r/lessons%2F2026-01-02_x%2F')
-  assert.equal(SW.permalinkLanding(SCOPE + 'documents/a/page.html?theme=dark', SCOPE), SCOPE + 'documents/a/page.html?theme=dark')
-  // behind a path prefix, the hash holds the path below the app's scope
-  assert.equal(SW.permalinkLanding('https://h.example/tm/documents/x.html', 'https://h.example/tm/'), 'https://h.example/tm/#/r/documents%2Fx.html')
+test('a page a browser tab asks for is sent into the app, whatever its query or a reload; its frame and a fetch get the page', () => {
+  const tab = (path, over = {}) => SW.strategy(req(path, { mode: 'navigate', dest: 'document', ...over }), SCOPE).kind
+  for (const p of ['documents/a/page.html', 'documents/a/page.html?round=2', 'documents/a/page.html?theme=dark', 'documents/lessons/2026-01-02_x/', 'lessons/2026-01-02_x/']) {
+    assert.equal(tab(p), 'into-app', p)
+    assert.equal(tab(p, { cache: 'no-cache' }), 'into-app', p)
+    assert.notEqual(tab(p, { dest: 'iframe' }), 'into-app', p)
+    assert.notEqual(SW.strategy(req(p), SCOPE).kind, 'into-app', p)
+  }
+  for (const p of ['', 'index.html', 'app/', 'app/index.html', 'p/doc-1', 'api/items', '_template/example.html', 'documents/a/fig.svg', 'documents/a/report.pdf'])
+    assert.notEqual(tab(p), 'into-app', p)
 })
 
-test('permalinkLanding: the reader of the root shell, or of /app/ when only the phone entry point shell is saved', () => {
-  const page = SCOPE + 'documents/a/page.html', hash = '#/r/documents%2Fa%2Fpage.html'
-  assert.equal(SW.permalinkLanding(page, SCOPE, []), SCOPE + hash)
-  assert.equal(SW.permalinkLanding(page, SCOPE, [SCOPE]), SCOPE + hash)
-  assert.equal(SW.permalinkLanding(page, SCOPE, [SCOPE, SCOPE + 'app/']), SCOPE + hash)
-  assert.equal(SW.permalinkLanding(page, SCOPE, [SCOPE + 'app/']), SCOPE + 'app/' + hash)
-  assert.equal(SW.permalinkLanding(page + '?x=1', SCOPE, [SCOPE + 'app/']), page + '?x=1')
-  assert.equal(SW.permalinkLanding('https://h.example/tm/documents/x.html', 'https://h.example/tm/', ['https://h.example/tm/app/']),
-    'https://h.example/tm/app/#/r/documents%2Fx.html')
+test('intoApp: the reader route of the address, its query and section kept, below a path prefix too', () => {
+  for (const [root, path, hash] of [
+    [SCOPE, 'documents/a/my%20page.html?theme=dark#far', '#/r/documents%2Fa%2Fmy%2520page.html%3Ftheme%3Ddark%23far'],
+    ['https://h.example/tm/', 'documents/x.html', '#/r/documents%2Fx.html'],
+  ]) {
+    let to = null
+    const location = { href: root + path, replace: (u) => { to = u } }
+    vm.runInNewContext(SW.intoApp(root).match(/<script>(.*)<\/script>/)[1], { location, encodeURIComponent })
+    assert.equal(to, root + hash)
+  }
 })
 
 test('offline, a permanent link redirects to the app reader on the saved page with that data-doc-id, with a query to the page, and the page opens', async () => {
@@ -1206,7 +1210,7 @@ test('offline, a permanent link redirects to the app reader on the saved page wi
   w.down = true
   const r = await offlineAt(w, 'p/doc-1')
   assert.equal(r.status, 302)
-  assert.equal(r.headers.get('Location'), SCOPE + '#/r/documents%2Fa%2Fpage.html')
+  assert.equal(r.headers.get('Location'), SCOPE + 'documents/a/page.html')
   const page = await offlineAt(w, 'documents/a/page.html')
   assert.equal(page.status, 200)
   assert.match(await page.text(), /Mine\./)
@@ -1221,18 +1225,7 @@ test('a permanent link the server does not answer goes to its saved page after 3
   await w.tick(2999)
   assert.equal(to, null)
   await w.tick(1)
-  assert.equal(to, SCOPE + '#/r/' + encodeURIComponent(PAGE))
-})
-
-test('offline, a permanent link lands on the reader of the app shell that is saved: /app/ alone, else the root', async () => {
-  const w = worker({})
-  await w.put(SW.CACHES.pages, SCOPE + 'documents/a/page.html', docPage('doc-1', 'Mine.'), '"p"')
-  await w.put(SW.CACHES.pages, SCOPE + 'app/', '<!doctype html><div id="root"></div>', '"a"')
-  w.down = true
-  assert.equal((await offlineAt(w, 'p/doc-1')).headers.get('Location'), SCOPE + 'app/#/r/documents%2Fa%2Fpage.html')
-  assert.equal((await offlineAt(w, 'app/')).status, 200)
-  await w.put(SW.CACHES.pages, SCOPE, '<!doctype html><div id="root"></div>', '"r"')
-  assert.equal((await offlineAt(w, 'p/doc-1')).headers.get('Location'), SCOPE + '#/r/documents%2Fa%2Fpage.html')
+  assert.equal(to, SCOPE + PAGE)
 })
 
 test('offline, a permanent link to a lesson saved under its old address opens that copy', async () => {
@@ -1241,7 +1234,7 @@ test('offline, a permanent link to a lesson saved under its old address opens th
   w.down = true
   const r = await offlineAt(w, 'p/2026-01-02_x')
   assert.equal(r.status, 302)
-  assert.equal(r.headers.get('Location'), SCOPE + '#/r/lessons%2F2026-01-02_x%2F')
+  assert.equal(r.headers.get('Location'), SCOPE + 'lessons/2026-01-02_x/')
 })
 
 test('offline, a link to a folder opens its saved index.html, the query kept', async () => {
@@ -1273,7 +1266,7 @@ test('offline, a permanent link whose id two saved addresses share (a page moved
   w.down = true
   const r = await offlineAt(w, 'p/moved')
   assert.equal(r.status, 302)
-  assert.equal(r.headers.get('Location'), SCOPE + '#/r/documents%2Fb%2Fmoved.html')
+  assert.equal(r.headers.get('Location'), SCOPE + 'documents/b/moved.html')
 })
 
 test('offline, two saved copies of one id with no date to tell them apart show the offline page', async () => {
@@ -1284,7 +1277,7 @@ test('offline, two saved copies of one id with no date to tell them apart show t
   assert.equal((await offlineAt(w, 'p/shared')).status, 503)
 })
 
-// The house and the command All pages of a page opened alone go to the root.
+// A page's address leads to the root (intoApp).
 test('offline, the root goes to the phone entry point when only that shell is saved', async () => {
   const w = worker({})
   await w.put(SW.CACHES.pages, SCOPE + 'app/', 'phone shell')

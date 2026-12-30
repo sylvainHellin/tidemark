@@ -10,7 +10,7 @@
    Every listener is attached once per document; dressPage() may run many times while a page loads. */
 import { create } from 'zustand'
 import { isInstalled } from './auto-save'
-import { onIos } from './device'
+import { onIos, onMac } from './device'
 import { bindPageTheme } from './theme'
 
 export const READER_CSS = new URL('reader.css', document.baseURI).href
@@ -143,7 +143,13 @@ export interface PageHooks {
   tap(): void
   /** Esc with nothing of the page's own open */
   esc(): void
+  /** Cmd+P (Ctrl+P): print the page, not the app around it */
+  print(): void
 }
+
+/** The browser's print shortcut, not Ctrl+P on a Mac, which moves up in a list or a text box. */
+export const printKey = (e: KeyboardEvent) =>
+  e.key?.toLowerCase() === 'p' && !e.altKey && !e.shiftKey && !e.defaultPrevented && (onMac || onIos ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
 
 const wired = new WeakSet<Document>()
 
@@ -396,6 +402,13 @@ function wire(d: Document, w: Window, hooks: PageHooks) {
     },
     true,
   )
+
+  /* ----- print ----- */
+  w.addEventListener('keydown', (e) => {
+    if (!printKey(e)) return
+    e.preventDefault()
+    hooks.print()
+  })
 
   /* ----- Esc ----- */
   w.addEventListener(

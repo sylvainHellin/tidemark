@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { autoSave, onNewerLists, onNewWorker } from '@/lib/offline'
 import { useIsDesktop } from '@/lib/hooks'
-import { appHash, navigate, pageHash, parse, useHash } from '@/lib/router'
+import { appHash, navigate, pageHash, parse, samePage, useHash } from '@/lib/router'
 import { savable, useStore } from '@/lib/store'
 import { TAG_LISTS } from '@/lib/tags'
 import { Toaster } from '@/components/ui/sonner'
@@ -71,9 +71,9 @@ export default function App() {
   // a link to an app in the page reader (an old one, Copy link) goes on to the app, and one to a page that is no app
   // any more to the page reader
   const goesTo = useStore((s) =>
-    route.name === 'page' && s.apps.some((a) => a.url === route.url)
+    route.name === 'page' && s.apps.some((a) => samePage(a.url, route.url))
       ? appHash(route.url)
-      : route.name === 'app' && s.pages.some((p) => p.url === route.url)
+      : route.name === 'app' && s.pages.some((p) => samePage(p.url, route.url))
         ? pageHash(route.url)
         : null,
   )
