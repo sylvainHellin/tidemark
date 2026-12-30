@@ -486,6 +486,31 @@ pre[data-lang]::before { content: attr(data-lang); position: absolute; top: .5re
            height: 1.75rem; padding: 0 .5rem; font-size: .74rem; background: var(--surface); border-color: var(--line); }
 .bn-code:hover .bn-copy, .bn-copy:focus { opacity: 1; }
 
+/* Code colours: report.js names the ranges of a block's text (CSS highlights), no element is added. Each colour is a
+   theme colour drawn towards the ink, which keeps it at 4.5:1 or more on --code-bg in every theme and mode. A mark's
+   ground takes contrast away, so --code-keep draws the colours further on a comment, a search hit or an added word;
+   where two of them lie on each other the code has the plain ink, and on the current hit that hit's own ink
+   (tests/test_browser.py, CodeColours, computes all of it). :where() lets the order of the rules decide. */
+:root { --code-keep: 100%; }
+:where(mark.anno, mark.bn-hit, body:not(.bn-diff-off) mark.bn-ins) { --code-keep: 55%; --code-ink: var(--ink); }
+:where(mark.anno, mark.bn-hit, body:not(.bn-diff-off) mark.bn-ins) :where(mark.anno, mark.bn-hit, mark.bn-ins) { --code-keep: 0%; }
+:where(mark.bn-hit.current, mark.bn-hit.current mark) { --code-keep: 0%; --code-ink: var(--hit-current-ink); }
+:root, :where(mark) {
+  --code-comment: color-mix(in srgb, color-mix(in srgb, var(--muted) 80%, var(--ink)) var(--code-keep), var(--code-ink, var(--ink)));
+  --code-string: color-mix(in srgb, color-mix(in srgb, var(--ok) 85%, var(--ink)) var(--code-keep), var(--code-ink, var(--ink)));
+  --code-keyword: color-mix(in srgb, color-mix(in srgb, var(--primary) 85%, var(--ink)) var(--code-keep), var(--code-ink, var(--ink)));
+  --code-number: color-mix(in srgb, color-mix(in srgb, var(--warn) 90%, var(--ink)) var(--code-keep), var(--code-ink, var(--ink)));
+  --code-name: color-mix(in srgb, color-mix(in srgb, var(--accent) 88%, var(--ink)) var(--code-keep), var(--code-ink, var(--ink)));
+  --code-ref: color-mix(in srgb, color-mix(in srgb, color-mix(in oklch increasing hue, var(--primary) 60%, var(--danger)) 88%, var(--ink))
+                                 var(--code-keep), var(--code-ink, var(--ink)));
+}
+::highlight(bn-code-comment) { color: var(--code-comment); }
+::highlight(bn-code-string) { color: var(--code-string); }
+::highlight(bn-code-keyword) { color: var(--code-keyword); }
+::highlight(bn-code-number) { color: var(--code-number); }
+::highlight(bn-code-name) { color: var(--code-name); }
+::highlight(bn-code-ref) { color: var(--code-ref); }
+
 /* ============ Formulas: MathML Core, laid out by the browser ============ */
 /* The system's math font (STIX Two Math on Apple devices, Cambria Math on Windows, DejaVu Math on Linux), a little
    larger than the text so its x-height matches Inter's; a display formula gets room above and below and scrolls
@@ -627,6 +652,8 @@ mark.bn-hit.current { background: var(--hit-current); color: var(--hit-current-i
 mark.anno { background: var(--anno); color: inherit; border-radius: 2px; box-shadow: inset 0 -1.5px 0 var(--anno-line);
             cursor: pointer; padding: 0 .04em; }
 mark.anno:hover { background: var(--anno-hover); }
+/* in code, on top of another mark's strong ground, the hover's own would take even the ink under 4.5:1 */
+pre :is(mark.anno, mark.bn-hit.current) mark.anno:hover:not(.active) { background: var(--anno); }
 mark.anno.active { background: var(--accent-bg); box-shadow: inset 0 -1.5px 0 var(--pumpkin); }
 mark.anno[data-first="1"]::before { content: attr(data-n); font: 700 .62rem/1 var(--font); vertical-align: super;
                                    color: var(--primary); margin-right: .12em; font-variant-numeric: tabular-nums; }

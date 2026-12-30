@@ -7,6 +7,7 @@ They need Chromium: `uv run playwright install chromium-headless-shell`; without
 
 from __future__ import annotations
 
+import base64
 import http.server
 import os
 import shutil
@@ -22,6 +23,18 @@ import zlib
 from pathlib import Path
 
 RED = (255, 0, 0)
+
+
+def pixels(path: Path, colour: tuple[int, int, int]) -> int:
+    """How many pixels of a PNG have a colour, counted by Chromium's own reader of pictures."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        tab = pw.chromium.launch().new_page()
+        return tab.evaluate("""async ([png, want]) => { const i = new Image(); i.src = 'data:image/png;base64,' + png; await i.decode();
+          const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0);
+          const d = c.getImageData(0, 0, i.width, i.height).data; let n = 0;
+          for (let k = 0; k < d.length; k += 4) n += want.every((v, j) => d[k + j] === v);
+          return n; }""", [base64.b64encode(path.read_bytes()).decode(), list(colour)])
 
 
 def png(width: int, height: int, colour: tuple[int, int, int]) -> bytes:
@@ -182,6 +195,20 @@ class Shot(unittest.TestCase):
         light, dark = self.shots(page, "--mode", "both", "--full")
         self.assertGreater(min(corner(light)), 200)
         self.assertLess(max(corner(dark)), 80)
+
+    def test_code_far_down_the_page_has_its_colours_and_the_page_is_not_told_it_prints(self):
+        """The template colours a block when a reader comes near it; its print event could change what a page shows."""
+        page = self.tmp / "report.html"
+        template = (Path(__file__).parent.parent / "template").as_uri()
+        for body, seen in (("<pre data-lang='python'><code>return</code></pre>", True), ("<pre><code>return</code></pre>", False)):
+            page.write_text(f"<!DOCTYPE html><html data-doc-id='far'><head><title>T</title><link rel='stylesheet' href='{template}/report.css'>"
+                            f"<script src='{template}/report.js'></script><style>:root {{ --code-keyword: rgb(255, 0, 0) !important }}"
+                            "main pre { font: 900 200px monospace !important }</style>"
+                            "<script>addEventListener('beforeprint', () => { document.body.style.display = 'none' })</script></head>"
+                            f"<body><main><h1>T</h1><div style='height:6000px'></div>{body}</main></body></html>")
+            for argv in ((), ("--full",)):
+                with self.subTest(seen=seen, argv=argv):
+                    self.assertEqual(pixels(self.shots(page, *argv)[-1], RED) > 1000, seen)
 
     def test_links_written_on_another_machine_are_found_here(self):
         (self.tmp / "config.toml").write_text('template_aliases = ["~/old/template"]\n')

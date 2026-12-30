@@ -9,6 +9,8 @@ import.
 
 from __future__ import annotations
 
+import base64
+import html
 import importlib.util
 import json
 import mimetypes
@@ -7294,6 +7296,235 @@ class Formulas(Browser):
         self.assertTrue(s["font"].startswith('"STIX Two Math"'), s["font"])
         self.assertTrue(s["scroll"], "the formula scrolls inside itself")
         self.assertLessEqual(s["page"], 390, "the page does not scroll sideways")
+
+
+# What the code highlights paint: [class, text] in the order of the page, pieces that touch joined (a mark splits a
+# token's text node, so it takes one range per node). A range left over from before a change counts as "stale".
+PAINTED = """() => { const at = [], out = []; let pos = 0;
+  const w = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT), start = new Map();
+  for (let n; (n = w.nextNode());) { start.set(n, pos); if (!n.parentNode.closest('.bn-del')) pos += n.length; }
+  for (const [name, h] of CSS.highlights) for (const r of h) {
+    const n = r.startContainer, ok = n === r.endContainer && start.has(n) && r.endOffset <= n.length;
+    at.push(ok ? [start.get(n) + r.startOffset, start.get(n) + r.endOffset, name.replace('bn-code-', ''),
+                  (n.parentNode.closest('.bn-del') ? 'DELETED ' : '') + n.data.slice(r.startOffset, r.endOffset)] : [-1, -1, 'stale', '']); }
+  at.sort((a, b) => a[0] - b[0]);
+  for (const [s, e, c, t] of at) { const l = out[out.length - 1];
+    if (l && l[2] === s && l[0] === c) { l[1] += t; l[2] = e; } else out.push([c, t, e]); }
+  return out.map((x) => x.slice(0, 2)); }"""
+# The colours of the pixels of a PNG (base64), as {"r,g,b": count}
+PIXELS = """async (png) => { const i = new Image(); i.src = 'data:image/png;base64,' + png; await i.decode();
+  const c = document.createElement('canvas'); c.width = i.width; c.height = i.height;
+  const x = c.getContext('2d'); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data, n = {};
+  for (let k = 0; k < d.length; k += 4) { const s = d[k] + ',' + d[k + 1] + ',' + d[k + 2]; n[s] = (n[s] || 0) + 1; } return n; }"""
+# A CSS colour as the [r, g, b] painted
+RGB = """(css) => { const e = document.createElement('i'); e.style.color = css; document.body.append(e);
+  const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(e).color; c.fillRect(0, 0, 1, 1);
+  e.remove(); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); }"""
+# A comment on words inside one text node
+COMMENT = """([words, body]) => { const w = document.createTreeWalker(document.querySelector('main pre'), NodeFilter.SHOW_TEXT);
+  let n; while ((n = w.nextNode()) && !n.data.includes(words)); const r = document.createRange(), i = n.data.indexOf(words);
+  r.setStart(n, i); r.setEnd(n, i + words.length); bn.review.addForRange(r, body); }"""
+# Marks in marks around a word of the code, and the innermost one's ground (each mark's drawn over the block's) and colours
+MARKED = """(chain) => { let at = document.querySelector('main pre code'); at.textContent = '';
+  for (const c of chain) { const m = document.createElement('mark'); m.className = c; at.append(m); at = m; }
+  at.id = 'marked'; at.textContent = 'some code'; }"""
+ON_MARK = """(classes) => { const el = document.getElementById('marked'), grounds = [], out = [];
+  const c = document.createElement('canvas').getContext('2d');
+  const px = (...fills) => { for (const f of fills) { c.fillStyle = f; c.fillRect(0, 0, 1, 1); } return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+  for (let e = el; e.nodeName !== 'CODE'; e = e.parentNode) grounds.unshift(getComputedStyle(e).backgroundColor);
+  out.push(px(getComputedStyle(el.closest('pre')).backgroundColor, ...grounds));
+  for (const k of classes) { const i = document.createElement('i'); i.style.color = `var(--code-${k})`; el.append(i);
+    out.push(px(getComputedStyle(i).color)); i.remove(); }
+  return out; }"""
+CODE_CLASSES = ("comment", "string", "keyword", "number", "name", "ref")
+PY = 'def area(r):\n    # the "area" of <a> circle\n    return "pi times r", 3.14 * r'
+PY_PAINTED = [["keyword", "def"], ["name", "area"], ["comment", '# the "area" of <a> circle'], ["keyword", "return"],
+              ["string", '"pi times r"'], ["number", "3.14"]]
+
+
+def code(lang: str, text: str) -> str:
+    return f'<pre data-lang="{lang}"><code>{html.escape(text, quote=False)}</code></pre>'
+
+
+class CodeColours(Browser):
+    """The colours of code blocks: ranges the browser paints, so the page's nodes stay as the author wrote them, and
+    made again whenever a comment, a search or a change mark splits those nodes."""
+
+    def painted(self) -> list:
+        self.page.wait_for_timeout(50)
+        return self.page.evaluate(PAINTED)
+
+    def pixels(self, css: str, selector: str) -> int:
+        """How many pixels of an element on the screen have a colour, give or take the engine's rounding of a mix."""
+        seen = self.page.evaluate(PIXELS, base64.b64encode(self.page.locator(selector).screenshot()).decode())
+        want = self.rgb(css)
+        return sum(n for rgb, n in seen.items() if all(abs(int(a) - b) <= 2 for a, b in zip(rgb.split(","), want)))
+
+    def rgb(self, css: str) -> list:
+        return self.page.evaluate(RGB, css)
+
+    def search(self, words: str) -> None:
+        self.page.fill("#bn-q", words)
+        self.page.wait_for_timeout(400)
+
+    def test_a_block_is_coloured_and_its_nodes_stay_as_written(self):
+        body = code("python", PY) + code("text", "if 'x' # 1") + "<p>Run <code>return 1</code>.</p><pre><code>def f(): 1</code></pre>"
+        self.open(self.write(sections(body), "code-colours"))
+        self.assertEqual(self.painted(), PY_PAINTED)
+        self.assertEqual(self.page.evaluate("[...document.querySelector('main pre code').childNodes].map(n => n.nodeValue)"), [PY])
+
+    def test_the_colours_show_on_the_screen(self):
+        self.open(self.write(code("python", PY + "\n") + code("bash", "echo $HOME"), "code-pixels"))
+        self.page.add_style_tag(content="main pre { font-size: 40px !important; }")  # strokes wide enough for the full colour
+        for c in CODE_CLASSES:
+            self.assertNotEqual(self.rgb(f"var(--code-{c})"), self.rgb("var(--ink)"))
+            self.assertGreater(self.pixels(f"var(--code-{c})", f"main pre >> nth={int(c == 'ref')}"), 20, c)
+
+    def test_a_comment_across_a_coloured_piece_survives_a_reload_with_its_colours(self):
+        p = self.write(sections(code("python", PY)), "code-comment")
+        self.open(p)
+        self.page.evaluate(COMMENT, ['times r", 3.1', "Why so short?"])  # from inside the string into the number
+        for step in ("made", "reloaded"):
+            with self.subTest(step):
+                self.assertEqual(self.page.locator("main pre mark.anno").all_text_contents(), ['times r", 3.1'])
+                self.assertEqual(self.painted(), PY_PAINTED)
+                self.assertNotIn("Anchor not found", self.page.evaluate("bn.review.markdown()"))
+            self.open(p)
+
+    def test_a_search_in_code_keeps_the_colours_and_its_current_hit_stays_readable(self):
+        self.open(self.write(sections(code("python", PY)), "code-search"))
+        for words, hits in (("retu", 1), ("return", 1), ("a", 5), ("", 0)):
+            with self.subTest(words):
+                self.search(words)
+                self.assertEqual(self.page.locator("main pre mark.bn-hit").count(), hits)
+                self.assertEqual(self.painted(), PY_PAINTED)
+        self.assertEqual(self.page.evaluate("document.querySelector('main pre code').childNodes.length"), 1)
+        self.page.add_style_tag(content="main pre { font-size: 40px !important; }")
+        self.search("return")
+        self.assertGreater(self.pixels("var(--hit-current-ink)", "main pre mark.bn-hit.current"), 20)
+        self.assertEqual(self.pixels("var(--code-keyword)", "main pre mark.bn-hit.current"), 0)
+
+    def test_copy_gives_the_exact_code_under_comments_and_search_hits(self):
+        text = "\n".join(f"if a < {i}:  # über & 'so'\n\tb = \"x  y\"" for i in range(400))  # long enough to be cut into pieces
+        self.open(self.write(sections(code("python", text)), "code-copy"))
+        self.page.evaluate("navigator.clipboard ? 0 : Object.defineProperty(navigator, 'clipboard', {value: {}})")
+        self.page.evaluate("navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve(); }")
+        self.page.evaluate(COMMENT, ["a < 0", "?"])
+        self.search("x y")
+        self.page.locator(".bn-copy").first.click()
+        self.assertEqual(self.page.evaluate("window.copied"), text)
+
+    def test_change_marks_leave_the_deleted_words_out_of_the_code(self):
+        def page(last: str) -> str:
+            return page_html(sections(code("python", 'x = "one two"\ny = ' + last)), "code-changes")
+        p = self.dir / "page.html"
+        p.write_text(page("'old text' + 1"))
+        self.open(p)
+        self.page.evaluate("localStorage.setItem('bn-chg-on', '1')")
+        p.write_text(page("new + 1"))
+        self.open(p)
+        self.assertGreater(self.page.locator("main pre .bn-del").count(), 0)
+        self.assertEqual(self.painted(), [["string", '"one two"'], ["number", "1"]])
+
+    def test_a_live_update_paints_the_new_code_and_forgets_the_old(self):
+        self.open(self.write(sections(code("python", PY)), "code-live"))
+        for body, want in ((code("sql", "SELECT 1"), [["keyword", "SELECT"], ["number", "1"]]), ("<p>No code.</p>", [])):
+            self.page.evaluate("(h) => bn.liveUpdate(h)", page_html(sections(body), "code-live"))
+            self.assertEqual(self.painted(), want)
+
+    def test_blocks_far_away_or_folded_are_coloured_when_they_come_into_view_or_print(self):
+        body = ("<details><summary>More</summary>" + code("sql", "SELECT 1") + "</details>" + code("sql", "FROM t") + FILLER * 8
+                + code("sql", "WHERE a"))
+        p = self.write(body, "code-far")
+        self.open(p)
+        self.assertNotIn(["keyword", "WHERE"], self.painted())
+        self.page.evaluate("document.querySelector('details').open = true")
+        self.assertEqual(self.painted(), [["keyword", "SELECT"], ["number", "1"], ["keyword", "FROM"]])
+        self.page.evaluate("window.scrollTo({top: document.body.scrollHeight, behavior: 'instant'})")
+        self.assertEqual(self.painted()[-1], ["keyword", "WHERE"])
+        self.open(p)
+        self.page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
+        self.assertEqual([t for _, t in self.page.evaluate(PAINTED)], ["SELECT", "1", "FROM", "WHERE"])
+
+    def test_a_block_of_2000_lines_is_coloured_whole_without_holding_up_the_page(self):
+        """Painted as one text node, WebKit takes about 12 seconds for it."""
+        line = "def f1(a, b): return 'x', 12, a is None and 3  # c"
+        p = self.write(code("python", "\n".join([line] * 2000)), "code-long")
+        t0 = time.monotonic()
+        self.open(p)
+        self.page.evaluate("new Promise(r => requestAnimationFrame(() => setTimeout(r)))")
+        took = time.monotonic() - t0
+        self.assertEqual(self.painted(), 2000 * [
+            ["keyword", "def"], ["name", "f1"], ["keyword", "return"], ["string", "'x'"], ["number", "12"], ["keyword", "is"],
+            ["keyword", "None"], ["keyword", "and"], ["number", "3"], ["comment", "# c"]])
+        self.assertLess(took, 5)
+
+    def test_a_line_of_100000_characters_is_coloured_without_holding_up_the_page(self):
+        """With its text node uncut WebKit takes 6 to 8 seconds for it, and with its ranges added to a highlight one by
+        one each repaint keeps the script busy for more than a second."""
+        p = self.write(code("json", "[" + ",".join(str(i % 10) for i in range(50000))), "code-line")
+        t0 = time.monotonic()
+        self.open(p)
+        self.page.evaluate("new Promise(r => requestAnimationFrame(() => setTimeout(r)))")
+        took = time.monotonic() - t0
+        self.assertEqual(self.painted(), [["number", str(i % 10)] for i in range(50000)])
+        self.assertLess(took, 5)
+        again = self.page.evaluate("""async () => { const t = performance.now(); document.querySelector('main pre code').append(',7');
+          await null; return performance.now() - t }""")
+        self.assertEqual(len(self.painted()), 50000)  # as many as a highlight takes
+        self.assertLess(again, 500)  # the observer's work, done before the page's next task; no layout or drawing
+
+    def test_a_long_line_is_cut_between_whole_characters_and_reads_as_before(self):
+        text = "[" + ", ".join('"e\u0301\U0001F469\u200D\U0001F527 wall"' for _ in range(2000))  # an accent and an emoji of three parts
+        self.open(self.write(sections(code("json", text)), "code-cut"))
+        self.assertEqual(self.painted(), [["string", '"e\u0301\U0001F469\u200D\U0001F527 wall"']] * 2000)
+        nodes = self.page.evaluate("[...document.querySelector('main pre code').childNodes].map(n => n.nodeValue)")
+        self.assertEqual("".join(nodes), text)
+        self.assertGreater(len(nodes), 4)
+        for before, after in zip(nodes, nodes[1:]):
+            self.assertTrue(before[-1].isascii() and after[0].isascii(), (before[-3:], after[:3]))
+
+    def test_without_the_highlight_api_the_code_is_plain_and_the_page_works(self):
+        self.page.add_init_script("delete window.Highlight; Object.defineProperty(CSS, 'highlights', {value: undefined})")
+        self.open(self.write(sections(code("python", PY)), "code-plain"))
+        self.assertEqual(self.page.locator(".bn-copy").count(), 1)
+        self.assertEqual(self.page.evaluate("document.querySelector('main pre').innerText"), PY)
+
+    def test_every_colour_reads_on_the_code_background_in_every_theme_and_mode(self):
+        def light(rgb: list) -> float:
+            v = [x / 255 / 12.92 if x / 255 <= .04045 else ((x / 255 + .055) / 1.055) ** 2.4 for x in rgb]
+            return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]
+        anno, hit, ins, now = "anno", "bn-hit", "bn-ins", "bn-hit current"
+        marks = ([anno], ["anno active"], [hit], [ins], [now], [anno, hit], [hit, anno], ["anno active", hit], [anno, anno],
+                 [ins, anno], [ins, hit], [anno, now], [now, anno], [now, "anno active"])
+        for theme in sorted((TEMPLATE_DIR / "themes").glob("*.css")):
+            p = self.write(code("python", PY), "code-theme", f"{theme.stem}.html")
+            p.write_text(p.read_text().replace("<script", f'<link rel="stylesheet" href="{theme.as_uri()}"><script', 1))
+            for mode in ("light", "dark"):
+                self.open(p, "?theme=" + mode)
+                bg = light(self.rgb("var(--code-bg)"))
+                colours = [self.rgb(f"var(--code-{c})") for c in CODE_CLASSES]
+                self.assertEqual(len({tuple(c) for c in colours}), len(CODE_CLASSES), f"{theme.stem} {mode}: two classes look alike")
+                for c, rgb in zip(CODE_CLASSES, colours):
+                    a, b = sorted((light(rgb), bg))
+                    self.assertGreaterEqual((b + .05) / (a + .05), 4.5, f"{theme.stem} {mode} {c} {rgb}")
+                faint = []
+                for chain in marks:
+                    for hover in (False, True):
+                        self.page.mouse.move(0, 0)
+                        self.page.evaluate(MARKED, chain)
+                        if hover:
+                            self.page.hover("#marked")
+                        bg, *colours = self.page.evaluate(ON_MARK, CODE_CLASSES)
+                        for c, rgb in zip(CODE_CLASSES, colours):
+                            a, b = sorted((light(rgb), light(bg)))
+                            if round((b + .05) / (a + .05), 2) < 4.5:
+                                faint.append((chain, "hovered" if hover else "", c, round((b + .05) / (a + .05), 2)))
+                self.assertEqual(faint, [], f"{theme.stem} {mode}")
+
+
+class CodeColoursWebKit(CodeColours):
+    ENGINE, INSTALL = "webkit", "webkit"
 
 
 if __name__ == "__main__":

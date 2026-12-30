@@ -69,7 +69,10 @@ Headings get ids from their text, tables get their frame, and code blocks get a 
   A table with prose in its cells (any cell over 60 characters, `td.num` aside) turns into one card per row when the text column is narrower than 40em, or 55em for four or more columns: the first cell heads the card, each other cell shows its column name above it, and short values (24 characters at most) share a line.
   The widths are in em of the text column, not of the window, so a phone, an iPad in portrait, a narrow window and a large text size in the app all count.
   Use `td.num` for right-aligned figures and `td.nowrap` for identifiers.
-- Write code blocks as `<pre data-lang="bash"><code>...</code></pre>`; `data-lang` is optional.
+- Write code blocks as `<pre data-lang="bash"><code>...</code></pre>`; `data-lang` is optional, shows as the block's label and gives the code its colours.
+  Coloured languages: `python` (`py`), `bash` (`sh`, `shell`, `zsh`), `sql`, `sparql` (`rq`), `turtle` (`ttl`), `json` (`jsonc`), `toml` (`ini`), `yaml` (`yml`), `js` (`jsx`, `ts`, `tsx`), `ifc` (`step`, `stp`), `cypher` and `rust` (`rs`); any other name, a block without `data-lang` and inline `<code>` stay plain.
+  Write the code as plain text, without spans for colours: the browser paints ranges of the text (CSS Custom Highlight API), and one without that feature shows plain code.
+  Earlier rounds of a page show their code plain, because the server runs no scripts there.
 - Write formulas as MathML Core, which the browser lays out with no script: `<math display="block">` for a display formula, `<math>` inline, built from `mi`, `mn`, `mo`, `mfrac`, `msub`, `msup`, `msubsup`, `munder`, `mover`, `msqrt`, `mrow` and `mtext`; never LaTeX source or a script.
   A display formula gets room above and below and scrolls sideways when wider than the column; a comment or a change inside a formula marks the whole formula, and the export writes it as linear text (`score = ∑_(t ∈ q) idf(t)`).
 - Use `.grid-2` or `.grid-3` for side-by-side columns, `.card` for a plain panel, `dl.fields` for label and value pairs, `details` for collapsible material, `blockquote` with a trailing `span.src` for quoted sources, and `p.src` for a source line under a block.

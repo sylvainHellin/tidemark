@@ -1,5 +1,18 @@
 # Decision log
 
+## 2026-12-30 - Code blocks are coloured by a small tokenizer of our own and CSS highlights
+Why: Sylvain asked for syntax colours in code blocks; comments, copies, search hits and change marks read a block's text and split its text nodes, which elements added for colours would disturb.
+Rule: `report.js` cuts a block into six classes (comment, string, keyword, number, name, reference) for the languages `template/README.md` lists, and paints them with the CSS Custom Highlight API: no element is added, and a browser without the API shows plain code.
+Rule: a block is painted when it comes near the window or the page prints, and again whenever its nodes change; a text node over 6,000 characters is cut at line ends, or between two whole characters of a longer line, because WebKit paints a range in time that grows with the length of its node.
+Rule: a highlight is made with all its ranges in one call, because WebKit's `add()` slows down with each range; past 50,000 pieces of one class on a page, and in a stretch of 20,000 characters without a place to cut, code stays plain.
+Rule: `tidemark shot` calls `bn.paintCode()`, which colours the blocks far from the window; it sends no print event, which a page's own script could answer.
+Rule: earlier rounds of a page show their code plain, because the server runs no scripts there.
+Rule: the colours are `--code-*` variables in `report.css`, each a theme colour mixed towards the ink, with at least 4.5:1 on `--code-bg` in every theme and mode, and drawn further to the ink on a comment, a search hit or an added word, to the plain ink where two of them overlap (a test computes it); a new theme needs no code colours of its own.
+Rule: a pattern of the tokenizer runs in linear time, and a test times each language on text made to be slow.
+Rejected: highlight.js, Prism and Shiki, because they add a library to every page; a `<span>` per token, because it puts elements into text that comments and search wrap; colours written into the page by the agent, because they bloat the file and make every revision's diff noisy; a file of its own beside `report.js`, because every page, `bundle.py` and the saved offline files would have to load one more script.
+Source: Sylvain's comment on the B-rep lesson, 2026-12-29.
+Status: accepted
+
 ## 2026-12-23 - On a page with items, Mark as read by key or palette marks the item under the cursor
 Why: on the news radar the command Mark as read cleared the page's change marks and left the entry as it was, while the entry's own Read button worked.
 Rule: on a page with `data-item-id` elements, Space m r and the palette's Mark as read (Mark as unread on a read item) press the Read button of the item the page cursor is in, and the cursor goes to its title line; without Vim keys the item is the one holding the focus.

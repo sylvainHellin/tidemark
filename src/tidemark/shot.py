@@ -166,6 +166,7 @@ def shoot(cfg: Config, browser, page: Path, out: Path, mode: str, width: int, fu
         tab.wait_for_function(LOADED, timeout=left())
         missing += tab.evaluate(UNREADABLE)
         cut = tab.evaluate(UNFOLD)
+        tab.evaluate("window.bn && bn.paintCode && bn.paintCode()")  # code far from the window has no colours yet
         wide, height = tab.evaluate("[document.documentElement.scrollWidth, document.documentElement.scrollHeight]")
         if wide > width:
             cut.append(f"the page is {wide} px wide in a window of {width}")

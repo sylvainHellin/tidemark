@@ -1,7 +1,7 @@
 /* report.js: behaviour of the HTML report template.
    A page carries only content: <html data-doc-id>, <title>, report.css, this script and a <main>.
    This script builds the top bar, outline, collapsible sections, change marks since the last read (block and
-   word diff against a baseline in localStorage), search, figure lightbox, code copy buttons, question controls
+   word diff against a baseline in localStorage), search, figure lightbox, code colours and copy buttons, question controls
    and the review layer (text comments, element picker, general notes, answers, Markdown export (Cmd+Shift+X),
    Send to agent next to Export on a page tidemark serves (agent-send.js),
    Vim keys in every review text box, on by default, and an in-page confirmation dialog). Every page command,
@@ -653,6 +653,391 @@
     for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
     return (h >>> 0).toString(36);
   }
+  /* ================= Code colours: a small tokenizer, and CSS highlights that leave the page's nodes alone =================
+     codeTokens(lang, text) cuts a code block into coloured pieces; colourCode(main) hands them to the CSS Custom
+     Highlight API, which paints ranges of text and adds no element, so comments, copies, search hits and change marks
+     read the block as written. Each language is one regular expression, tried at every place in a fixed order of
+     groups, and at most one function for its words. Every pattern runs in linear time: two alternatives of a loop
+     never start with the same character, a string or comment left open ends at the line or the text, and what must
+     be closed to count (${, an f-string's field, a regular expression, #[) is looked for over a short stretch. */
+  var CODE = ['comment', 'string', 'keyword', 'number', 'name', 'ref'];
+  var COMMENT = 0, STRING = 1, KEYWORD = 2, NUMBER = 3, NAME = 4, REF = 5;
+  var GROUPS = ['skip', 'comment', 'string', 'regex', 'block', 'ref', 'name', 'key', 'number', 'punct', 'word'];
+  var LETTER = 'A-Za-z_\\u00C0-\\u024F\\u0370-\\u1FFF\\u3040-\\uD7FF';
+  var WORD = '[' + LETTER + '$][' + LETTER + '\\d$]*';
+  var DQ = /"[^"\\\n]*(?:\\[\s\S][^"\\\n]*)*"?/.source, SQ = DQ.replace(/"/g, "'"); /* on one line, \ escapes */
+  var DQ3 = /"""[^"\\]*(?:(?:\\[\s\S]|"(?!""))[^"\\]*)*(?:""")?/.source, SQ3 = DQ3.replace(/"/g, "'");
+  /* An f-string on one line: the quotes in a field's braces do not end it, the string's own included (Python 3.12) */
+  var FIELD = /\{\{|\{(?:[^{}"'\n]|"[^"\n]{0,100}"|'[^'\n]{0,100}'|\{[^{}"'\n]{0,100}\}){0,200}\}/.source;
+  var FDQ = /"(?!"")[^"\\\n{]*(?:(?:FIELD|\{|\\[\s\S])[^"\\\n{]*)*"?/.source.replace('FIELD', function () { return FIELD; });
+  var FSQ = /'(?!'')[^'\\\n{]*(?:(?:FIELD|\{|\\[\s\S])[^'\\\n{]*)*'?/.source.replace('FIELD', function () { return FIELD; });
+  var BLOCK = /\/\*[\s\S]*?(?:\*\/|(?![\s\S]))/.source; /* a C comment, to the end when left open */
+  var NUM = /(?:0[xX][\da-fA-F_]+n?|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.(?![.\w])|\.\d[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?(?:[iuf]\d+|[iu]size|[jJn])?)/.source;
+  var SHREF = /\$(?:[A-Za-z_]\w*|\d+|\{[^}\n]{0,200}\}|[?#@*!$-](?![\w']))/.source;
+  var CALL = /\(/y, SPACED_CALL = /\s*\(/y, NO_ARGS = /[ \t]*\([ \t]*\)/y, COLON = /\s*:/y, EQUALS = /[ \t]*=/y;
+
+  function wordSet(s) {
+    var o = Object.create(null);
+    s.split(' ').forEach(function (w) { o[w] = 1; });
+    return o;
+  }
+  /* The regular expression of a language from its groups; g to walk the text, m so ^ is the start of a line */
+  function grammar(o) {
+    o.re = new RegExp(GROUPS.map(function (g) { return '(' + (o[g] || '(?!)') + ')'; }).join('|'), 'gm');
+    return o;
+  }
+  function at(re, text, i) { re.lastIndex = i; return re.test(text); }
+  function lineStart(text, i) { return i ? text.lastIndexOf('\n', i - 1) + 1 : 0; }
+  /* The place of the last character before i that is no space or tab, -1 when there is none */
+  function lastInk(text, i) {
+    while (--i >= 0 && (text[i] === ' ' || text[i] === '\t')) { /* go on */ }
+    return i;
+  }
+
+  /* A word of most languages: a name after def, class, CREATE TABLE; a keyword; a function where the language asks */
+  function plainWord(L, st, text, i, end) {
+    var t = text.slice(i, end), k = L.anyCase ? t.toLowerCase() : t, kw = L.kw[k];
+    var named = st.def >= 0 && /^[\s*!]*$/.test(text.slice(st.def, i));
+    st.def = -1;
+    if (text[i - 1] === '.' && text[i - 2] !== '.' && k !== 'await') kw = 0; /* a property: x.default, t.order */
+    if (kw && L.notKey && !L.notKey[k] && at(COLON, text, end)) kw = 0; /* a key: { class: 1 } */
+    if (kw && L.soft && L.soft[k] && !at(L.soft[k], text, end)) kw = 0;
+    if (kw) {
+      if ((L.def && L.def[k]) || (named && L.anyCase)) st.def = end; /* CREATE TABLE IF NOT EXISTS x */
+      return KEYWORD;
+    }
+    return named || (L.call && at(L.call, text, end)) ? NAME : -1;
+  }
+  /* SPARQL and Turtle: a prefixed name, coloured as the type after a (or rdf:type), or as a function before ( */
+  function rdfWord(L, st, text, i, end) {
+    var t = text.slice(i, end), typed = st.type >= 0 && /^[\s,]*$/.test(text.slice(st.type, i));
+    st.type = -1;
+    if (t === 'a' || t === 'rdf:type') { st.type = end; return t === 'a' ? KEYWORD : -1; }
+    if (t.indexOf(':') < 0) return plainWord(L, st, text, i, end);
+    if (typed) st.type = end; /* a ex:Wall, ex:Element */
+    return typed || (L.call && at(L.call, text, end)) ? NAME : -1;
+  }
+  /* Shell: a keyword counts only where a command starts, so the words of "echo wait for it" stay plain */
+  function shellWord(L, st, text, i, end) {
+    var t = text.slice(i, end), b = lastInk(text, i), p = text[b];
+    var named = st.def >= 0 && b === st.def - 1;
+    var cmd = b < 0 || (p === '\n' ? text[b - 1] !== '\\' : /[;|&(){`!$]/.test(p)) || b === st.cmd - 1;
+    st.def = -1;
+    if (named) return NAME;
+    if (t === 'in' && st.loop) { st.loop = false; return KEYWORD; }
+    if (cmd && L.kw[t]) {
+      if (/^(?:for|case|select)$/.test(t)) st.loop = true;
+      if (/^(?:if|then|elif|else|while|until|do|time)$/.test(t)) st.cmd = end;
+      if (t === 'function') st.def = end;
+      return KEYWORD;
+    }
+    if (/^\d+(?:\.\d+)?$/.test(t)) return NUMBER;
+    return cmd && at(NO_ARGS, text, end) ? NAME : -1;
+  }
+  /* A here-document's body stays plain, and so do the bodies of the others on its line, one after the other; the rest
+     of the line is shell */
+  function heredoc(L, st, text, i, end, out) {
+    if (st.noHere) return end;
+    var word = /[A-Za-z_]\w*/.exec(text.slice(i, end))[0];
+    if (st.words) { st.words.push(word); return end; } /* the rest of a line, read below */
+    var nl = text.indexOf('\n', end), pos = bodyEnd(text, nl, word), words = [];
+    st.noHere = pos < 0; /* once per block: a text of open ones is not read again and again */
+    if (st.noHere) return end;
+    var rest = scan(L, text.slice(end, nl), words);
+    for (var k = 0; k < rest.length; k += 3) out.push(rest[k] + end, rest[k + 1] + end, rest[k + 2]);
+    for (k = 0; k < words.length && !st.noHere; k++) {
+      var next = bodyEnd(text, pos, words[k]);
+      if (next < 0) st.noHere = true; else pos = next;
+    }
+    return pos;
+  }
+  /* The end of the line that holds only the word, after the line break at nl; -1 when there is none */
+  function bodyEnd(text, nl, word) {
+    var stop = new RegExp('^[\\t ]*' + word + '[\\t ]*$', 'gm');
+    stop.lastIndex = nl + 1;
+    return nl >= 0 && stop.test(text) ? stop.lastIndex : -1;
+  }
+  /* JSON, TOML, YAML: the words that are values */
+  function valueWord(L, st, text, i, end) {
+    var t = text.slice(i, end);
+    if (L.keyAfter && at(L.keyAfter, text, end)) {
+      var p = text[lastInk(text, i)];
+      if (p === undefined || p === '\n' || p === '{' || p === ',') return KEYWORD;
+    }
+    return /^(?:true|false|null|~|[+-]?(?:0x[\da-fA-F_]+|\d[\d_]*(?:\.\d*)?(?:[eE][+-]?\d+)?))$/.test(t) ? NUMBER : -1;
+  }
+  /* YAML's | and > texts stay plain: every line indented deeper than the key (or the dash) they belong to */
+  function yamlText(L, st, text, i, end) {
+    var from = lineStart(text, i), lead = /^[ \t]*(?:-[ \t]+)*/.exec(text.slice(from, i))[0];
+    var depth = from + lead.length === i ? Math.max(lead.lastIndexOf('-'), -1) : lead.length, pos = end;
+    while (pos < text.length) { /* pos is at a line's end */
+      var next = text.indexOf('\n', pos + 1), line = text.slice(pos + 1, next < 0 ? text.length : next);
+      if (/\S/.test(line) && /^[ \t]*/.exec(line)[0].length <= depth) break;
+      pos = next < 0 ? text.length : next;
+    }
+    return pos;
+  }
+  function stepWord(L, st, text, i, end) {
+    var t = text.slice(i, end);
+    if (L.kw[t.toUpperCase()]) return KEYWORD;
+    return /^IFC[A-Z]/i.test(t) || at(SPACED_CALL, text, end) ? NAME : -1;
+  }
+  /* Rust's r#"…"#, with any number of # */
+  function rawString(L, st, text, i, end, out) {
+    var stop = text.indexOf('"' + text.slice(text.indexOf('#', i), end - 1), end), to = stop < 0 ? text.length : stop + end - text.indexOf('#', i);
+    out.push(i, to, STRING);
+    return to;
+  }
+  /* Cypher: labels and relationship types after a colon, which inside { } is a map's */
+  function cypherWord(L, st, text, i, end) {
+    var inMap = st.open[st.open.length - 1] === '{', p = text[i - 1];
+    if (inMap && at(COLON, text, end)) return -1;
+    if (!inMap && (p === ':' || (p === '|' && st.open.length && !/[.(]/.test(text.charAt(end))))) return NAME;
+    return plainWord(L, st, text, i, end);
+  }
+  var REGEX = /^\/(?:[^\\\/\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/;
+  /* A / starts a regular expression after an operator, an opening bracket or return, else it divides */
+  function regexHere(text, i) {
+    var b = i;
+    while (--b >= 0 && /\s/.test(text[b])) { /* go on */ }
+    if (b < 0 || /[(,=:[!&|?{};+*%~^-]/.test(text[b]) || (text[b] === '>' && text[b - 1] === '=')) return true;
+    return /(?:^|[^\w$.])(?:return|typeof|case|in|of|do|else|void|delete)$/.test(text.slice(Math.max(0, b - 10), b + 1));
+  }
+  /* A # starts a comment at the start of a word, not in a#b or a URL */
+  function wordStart(text, i) { return i === 0 || /[\s;|&()]/.test(text[i - 1]); }
+
+  var CLANG = { comment: '//[^\\n]*|' + BLOCK };
+  var IRI = /<(?!\?)[^<>"{}|^`\\\s]*>/.source;
+  var PNAME = '(?:[' + LETTER + '][' + LETTER + '\\d.-]{0,60})?:(?:[' + LETTER + '\\d.%:-]*[' + LETTER + '\\d%:-])?|[' + LETTER + '][' + LETTER + '\\d-]*';
+  var CODE_LANGS = {
+    python: { comment: '#[^\\n]*', name: '^[ \\t]*@[\\w.]+', number: NUM, word: WORD,
+      string: '(?:[fFtT][rR]?|[rR][fFtT])(?:' + FDQ + '|' + FSQ + ')|(?:[rRbBuUfFtT]{1,2})?(?:' + [DQ3, SQ3, DQ, SQ].join('|') + ')',
+      kw: wordSet('False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield'),
+      def: wordSet('def class') },
+    bash: { skip: '\\\\[\\s\\S]|<<<', comment: '#', commentAt: wordStart,
+      string: "\\$'[^'\\\\]*(?:\\\\[\\s\\S][^'\\\\]*)*'|'[^']*'|" + '"[^"\\\\]*(?:\\\\[\\s\\S][^"\\\\]*)*"',
+      inString: new RegExp('\\\\[\\s\\S]|(' + SHREF + ')', 'g'),
+      block: '<<-?[ \\t]*(?:"[A-Za-z_]\\w*"|\'[A-Za-z_]\\w*\'|[A-Za-z_]\\w*)', onBlock: heredoc,
+      ref: SHREF, word: '[' + LETTER + '\\d./:@%+,~=-]+', onWord: shellWord,
+      kw: wordSet('if then elif else fi for while until do done case esac select function time return break continue exit export local readonly declare unset source set shift trap eval exec') },
+    sql: { skip: '::|"[^"\\n]*"?|`[^`\\n]*`?', comment: '--[^\\n]*|' + BLOCK, string: "'[^']*'?", number: NUM,
+      ref: '[:@][A-Za-z_]\\w*|\\$\\w+', word: WORD, anyCase: true, call: CALL,
+      kw: wordSet('select from where and or not in is null like ilike between exists all any distinct as on using join inner left right full outer cross lateral natural group by order having limit offset union intersect except with recursive insert into values update set delete create replace alter drop table view index function procedure trigger schema database temp temporary materialized if primary foreign key references unique check default constraint cascade case when then else end asc desc nulls first last over partition rows range unbounded preceding following current row filter qualify window returning conflict do nothing begin commit rollback transaction explain analyze pragma attach copy to true false returns declare grant revoke truncate add column rename cast fetch interval'),
+      def: wordSet('table view index function procedure trigger schema database') },
+    sparql: { comment: '#[^\\n]*', string: [IRI, DQ3, SQ3, DQ, SQ].join('|'), ref: '[?$][' + LETTER + '\\d]+|_:[\\w.-]+',
+      skip: '@[A-Za-z][\\w-]*', number: NUM, word: PNAME, onWord: rdfWord, anyCase: true, call: SPACED_CALL,
+      kw: wordSet('base prefix select distinct reduced construct describe ask from named where order by asc desc group having limit offset values undef optional graph union minus filter bind as service silent exists not in insert delete data into with using load clear drop create add move copy to default all separator true false') },
+    turtle: { comment: '#[^\\n]*', string: [IRI, DQ3, SQ3, DQ, SQ].join('|'), ref: '_:[\\w.-]+',
+      key: '@(?:prefix|base)\\b', skip: '@(?!(?:prefix|base)\\b)[A-Za-z][\\w-]*', number: NUM, word: PNAME, onWord: rdfWord,
+      anyCase: true, kw: wordSet('prefix base graph true false') },
+    json: { comment: CLANG.comment, string: DQ, stringKey: COLON, number: '-?' + NUM, word: WORD, onWord: valueWord },
+    toml: { comment: '[#;]', commentAt: function (text, i) { return text[i] === '#' ? wordStart(text, i) : i === 0 || text[i - 1] === '\n'; },
+      string: [DQ3, SQ3, DQ, "'[^'\\n]*'"].join('|'), stringKey: EQUALS,
+      name: '^[ \\t]*\\[\\[?[^\\]\\[\\n,]*\\]\\]?(?=[ \\t]*(?:$|[#;]))',
+      word: '[' + LETTER + '\\d.+-]+', onWord: valueWord, keyAfter: EQUALS },
+    yaml: { comment: '#', commentAt: wordStart, string: DQ + "|'[^'\\n]*'", stringKey: /:(?:[ \t]|$)/my,
+      key: '^[ \\t]*(?:-[ \\t]+)*(?!-[ \\t])(?:"[^"\\n]*"|\'[^\'\\n]*\'|[^\\s"\'#\\[\\]{},&*!|>%@`][^\\n#]*?)(?=:(?:[ \\t]|$))',
+      block: '[|>][+-]?\\d?[+-]?[ \\t]*$', onBlock: yamlText,
+      ref: '[&*][A-Za-z][\\w-]*(?=[ \\t,\\]}]|$)', name: '![\\w!/.:-]+', word: '[^\\s"\'#,\\[\\]{}:][^\\s,\\[\\]{}:]*', onWord: valueWord, keyAfter: /:[ \t]/y },
+    js: { skip: '\\.{2,}', comment: CLANG.comment, string: [DQ, SQ, DQ.replace(/"/g, '`').replace(/\\n/g, '')].join('|'),
+      regex: '\\/', number: NUM, word: WORD,
+      kw: wordSet('break case catch class const continue debugger default delete do else export extends false finally for function if import in instanceof let new null return static super switch this throw true try typeof undefined var void while with yield async await of from as type interface enum implements namespace declare readonly abstract satisfies keyof infer private protected public'),
+      notKey: wordSet('default null true false undefined this super'), def: wordSet('class function interface enum namespace type'),
+      soft: { type: /\s+[A-Za-z_$][\w$]*\s*[=<]/y, of: /\s+[^\s:=,)]/y, from: /\s*["'`]/y, as: /\s+[\w{*]/y, async: /\s*(?:\(|[A-Za-z_$])/y } },
+    ifc: { comment: BLOCK, string: "'[^'\\n]*'?|\"[^\"\\n]*\"?", ref: '#\\d+', key: '\\.[A-Za-z_]\\w*\\.',
+      number: '[+-]?\\d+(?:\\.\\d*)?(?:[eE][+-]?\\d+)?', word: '[A-Za-z_][\\w-]*', onWord: stepWord,
+      kw: wordSet('ISO-10303-21 END-ISO-10303-21 HEADER DATA ENDSEC') },
+    cypher: { skip: '`[^`\\n]*`?|\\.{2,}', comment: CLANG.comment, string: DQ + '|' + SQ, ref: '\\$\\w+', number: NUM, punct: '[()\\[\\]{}]',
+      word: WORD, onWord: cypherWord, anyCase: true, call: CALL,
+      kw: wordSet('match optional where return with create merge set delete detach remove unwind as order by skip limit union all distinct and or not xor in starts ends contains is null true false case when then else end call yield on asc desc foreach exists using index constraint for require load csv from headers') },
+    rust: { skip: '\\.{2,}=?', comment: CLANG.comment, number: NUM, word: WORD, ref: "'[A-Za-z_]\\w*", name: '#!?\\[[^\\]\\n]{0,300}\\]',
+      block: 'b?r#+"', onBlock: rawString,
+      string: ['b?r"[^"]*"?',
+        'b?"[^"\\\\]*(?:\\\\[\\s\\S][^"\\\\]*)*"?',
+        "b?'(?:[^'\\\\\\n\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|\\\\(?:u\\{[\\da-fA-F_]*\\}|x[\\da-fA-F]{2}|.))'"].join('|'),
+      kw: wordSet('as async await break const continue crate dyn else enum extern false fn for if impl in let loop macro_rules match mod move mut pub ref return self Self static struct super trait true type unsafe use where while'),
+      def: wordSet('fn struct enum trait mod type macro_rules') }
+  };
+  var CODE_NAMES = { py: 'python', python3: 'python', sh: 'bash', shell: 'bash', zsh: 'bash', rq: 'sparql', ttl: 'turtle', jsonc: 'json',
+    ini: 'toml', yml: 'yaml', javascript: 'js', mjs: 'js', jsx: 'js', ts: 'js', tsx: 'js', typescript: 'js', step: 'ifc', stp: 'ifc', rs: 'rust' };
+  function codeLang(name) {
+    var n = String(name || '').trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(CODE_NAMES, n)) n = CODE_NAMES[n];
+    return Object.prototype.hasOwnProperty.call(CODE_LANGS, n) ? n : '';
+  }
+  /* The coloured pieces of a text as a flat list: start, end, class (an index in CODE), start, end, class, … */
+  function scan(L, text, words) {
+    var re = L.re || grammar(L).re, out = [], st = { def: -1, type: -1, cmd: -1, open: [], words: words }, pos = 0, m;
+    while (pos < text.length) {
+      re.lastIndex = pos; /* set each time: a here-document reads its first line with the same expression */
+      if (!(m = re.exec(text))) break;
+      var i = m.index, end = i + m[0].length, g = 1, c = -1;
+      while (m[g] === undefined) g++;
+      pos = Math.max(end, i + 1);
+      switch (GROUPS[g - 1]) {
+        case 'comment':
+          c = COMMENT;
+          if (!L.commentAt) break;
+          if (!L.commentAt(text, i)) c = -1; /* only now to the end of the line: many # in one word are read once */
+          else { end = text.indexOf('\n', i); if (end < 0) end = text.length; pos = end; }
+          break;
+        case 'string':
+          c = L.stringKey && at(L.stringKey, text, end) ? KEYWORD : STRING;
+          if (L.inString && text[i] === '"') { inString(L, text, i, end, out); c = -1; }
+          break;
+        case 'regex':
+          if (regexHere(text, i) && (m = REGEX.exec(text.slice(i, i + 400)))) { c = STRING; pos = end = i + m[0].length; }
+          break;
+        case 'block': pos = Math.max(pos, L.onBlock(L, st, text, i, end, out)); break;
+        case 'ref': c = REF; break;
+        case 'name': c = NAME; break;
+        case 'key': c = KEYWORD; break;
+        case 'number': c = NUMBER; break;
+        case 'punct': if (/[([{]/.test(m[0])) st.open.push(m[0]); else st.open.pop(); break;
+        case 'word': c = (L.onWord || plainWord)(L, st, text, i, end); break;
+      }
+      if (c < 0) continue;
+      if (c === NAME || c === KEYWORD) i += /^[ \t]*(?:-[ \t]+)*/.exec(m[0])[0].length; /* a line's indent and YAML's dashes */
+      if (i < end) out.push(i, end, c);
+    }
+    return out;
+  }
+  /* A shell string in double quotes, its variables apart */
+  function inString(L, text, i, end, out) {
+    var re = L.inString, s = text.slice(i, end), from = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(s))) {
+      if (!m[1]) continue;
+      if (m.index > from) out.push(i + from, i + m.index, STRING);
+      from = re.lastIndex;
+      out.push(i + m.index, i + from, REF);
+    }
+    if (from < s.length) out.push(i + from, end, STRING);
+  }
+  /* bn.codeTokens: [class, text] of every coloured piece, [] for a language without colours */
+  function codeTokens(lang, text) {
+    var n = codeLang(lang), t = n ? scan(CODE_LANGS[n], text) : [], out = [];
+    for (var k = 0; k < t.length; k += 3) out.push([CODE[t[k + 2]], text.slice(t[k], t[k + 1])]);
+    return out;
+  }
+  window.bn = window.bn || {};
+  window.bn.codeTokens = codeTokens;
+
+  /* Paints the page's code blocks. A block is read when it comes near the window (or the page prints), and again when
+     its nodes change: a comment, a search hit or a change mark splits its text nodes, and a range knows its place only
+     in the nodes it was made for. The change is seen before the next paint, so the colours never flicker. */
+  var IN_LINE = /[ -~](?=[\w ])|\n(?=[\s\S])/g;
+  var MAX_NODE = 20000, MAX_RANGES = 50000; /* what is above stays plain: a text without a place to cut, a class with more pieces on one page */
+  function colourCode(main) {
+    window.bn.paintCode = function () {}; /* paints the blocks no reader has come near yet, for a picture of the whole page */
+    var reg = window.CSS && CSS.highlights;
+    if (!reg || !window.Highlight || !window.StaticRange || !window.IntersectionObserver) return;
+    CODE.forEach(function (c) { reg.delete('bn-code-' + c); }); /* what the build before this one painted */
+    var blocks = new Map(), todo = new Set();
+    [].forEach.call(main.querySelectorAll('pre[data-lang]'), function (pre) {
+      var lang = codeLang(pre.getAttribute('data-lang'));
+      if (lang) blocks.set(pre, { pre: pre, lang: lang, text: null, tokens: [], ranges: null });
+    });
+    if (!blocks.size) return;
+
+    /* Where to cut a long text, 0 for nowhere: at a line's end, else in the line between two ASCII characters, the second
+       a letter, digit or space, so that no emoji, accent or ligature such as => is cut in two */
+    function cutPlace(s) {
+      var nl = s.slice(2000, 6000).indexOf('\n');
+      if (nl >= 0) return 2001 + nl;
+      IN_LINE.lastIndex = 2000;
+      return IN_LINE.test(s) ? IN_LINE.lastIndex : 0;
+    }
+    /* The text as the author wrote it: a deleted word that a change mark shows is no part of the code */
+    function textNodes(pre) {
+      var w = document.createTreeWalker(pre, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+        acceptNode: function (n) {
+          return n.nodeType === 1 && n.matches('.bn-del, [data-bn-ui]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+        }
+      }), list = [], n;
+      while ((n = w.nextNode())) {
+        if (n.nodeType !== 3) continue;
+        /* WebKit paints a range in time that grows with the length of its text node: 12 s for 2,000 lines in one node,
+           0.3 s in pieces */
+        while (n.nodeValue.length > 6000) {
+          var cut = cutPlace(n.nodeValue);
+          if (!cut) break;
+          var rest = n.splitText(cut);
+          list.push(n);
+          w.currentNode = n = rest;
+        }
+        list.push(n);
+      }
+      return list;
+    }
+    function read(b) {
+      var nodes = textNodes(b.pre), text = nodes.map(function (n) { return n.nodeValue; }).join('');
+      if (text !== b.text) {
+        b.text = text;
+        try { b.tokens = scan(CODE_LANGS[b.lang], text); } catch (e) { b.tokens = []; } /* an engine's limit on a freak line */
+      }
+      b.ranges = CODE.map(function () { return []; });
+      var t = b.tokens, k = 0, from = 0;
+      nodes.forEach(function (n) {
+        var to = from + n.nodeValue.length, long = n.nodeValue.length > MAX_NODE;
+        for (; k < t.length && t[k] < to; k += 3) {
+          if (!long) b.ranges[t[k + 2]].push(new StaticRange({ startContainer: n, startOffset: Math.max(t[k], from) - from,
+                                                    endContainer: n, endOffset: Math.min(t[k + 1], to) - from }));
+          if (t[k + 1] > to) break; /* it goes on in the next node */
+        }
+        from = to;
+      });
+    }
+    /* New Highlight objects every time, each made with all its ranges: WebKit's add() compares a range with every one
+       before it, 1.3 s for 50,000, and its delete() is slow too. An engine limits the arguments of a call (WebKit: 65,536). */
+    function paint() {
+      if (!todo.size) return;
+      todo.forEach(read);
+      todo.clear();
+      mo.takeRecords(); /* the cuts made above */
+      CODE.forEach(function (c, i) {
+        var all = [];
+        blocks.forEach(function (b) { if (b.ranges) all = all.concat(b.ranges[i]); });
+        reg.set('bn-code-' + c, Reflect.construct(Highlight, all.slice(0, MAX_RANGES)));
+      });
+    }
+    function near(b) {
+      var r = b.pre.getBoundingClientRect(), h = window.innerHeight;
+      return r.height > 0 && r.bottom > -h && r.top < 2 * h;
+    }
+    var mo = track(new MutationObserver(function (records) {
+      records.forEach(function (r) {
+        var e = r.target.nodeType === 1 ? r.target : r.target.parentNode, b = e && blocks.get(e.closest('pre[data-lang]'));
+        if (b && b.ranges) todo.add(b);
+      });
+      paint();
+    }));
+    var io = track(new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        io.unobserve(e.target);
+        var b = blocks.get(e.target);
+        if (!b.ranges) todo.add(b);
+      });
+      paint();
+    }, { rootMargin: '100% 0px' }));
+    window.bn.paintCode = function () {
+      blocks.forEach(function (b) { if (!b.ranges) todo.add(b); });
+      paint();
+    };
+    listen(window, 'beforeprint', window.bn.paintCode);
+    blocks.forEach(function (b, pre) {
+      mo.observe(pre, { childList: true, characterData: true, subtree: true });
+      io.observe(pre);
+    });
+    /* The blocks in view before the first paint, once the rest of the page is built and its marks are in place */
+    Promise.resolve().then(function () {
+      if (!main.isConnected) return;
+      blocks.forEach(function (b) { if (!b.ranges && near(b)) todo.add(b); });
+      paint();
+    });
+  }
+
   /* One build of the page: chrome, page behaviour and review layer, with what it hangs on window and document in scope */
   var live = null;
   function boot(main) {
@@ -1957,6 +2342,7 @@
       });
       w.appendChild(b);
     });
+    colourCode(main);
 
     /* Collapsible sections: a chevron in the gutter of each outline heading hides what follows it, up to
        the next heading of the same or a higher level. Nothing is wrapped, so comment selectors and the
