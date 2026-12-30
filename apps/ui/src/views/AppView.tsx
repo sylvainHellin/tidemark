@@ -1,6 +1,8 @@
 /* #/app/<url>: a page that is an app of its own (tidemark-kind app, "apps" in GET api/items). It fills the screen under a
-   slim bar with the way back and its title; status, tags, path and the reader's menu belong to pages in the lists. */
-import { useEffect, useState } from 'react'
+   slim bar with the way back and its title; status, tags, path and the reader's menu belong to pages in the lists.
+   The bar's house asks the app first: it sends the app's window a `tidemark:home` event, and an app that has a view of
+   its own to go back to calls preventDefault() and goes there. Only an app at its own start is left for the list. */
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { HouseIcon } from 'lucide-react'
 import { pageUrl } from '@/lib/api'
 import { framePage, navigate, pageHash } from '@/lib/router'
@@ -15,12 +17,21 @@ export function AppView({ url, backHash }: { url: string; backHash: string }) {
   useEffect(() => {
     document.title = title ? `${title} · Tidemark` : 'Tidemark'
   }, [title])
+  const frame = useRef<HTMLIFrameElement>(null)
+  const goHome = (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return // the list in a tab of its own
+    try {
+      if (frame.current?.contentWindow?.dispatchEvent(new CustomEvent('tidemark:home', { cancelable: true })) === false) e.preventDefault()
+    } catch {
+      /* another origin */
+    }
+  }
   return (
     <div className="fixed inset-0 flex flex-col bg-background pt-[var(--safe-top)]">
       <header className="flex h-11 shrink-0 items-center gap-1 border-b bg-card px-1.5 desk:h-10 desk:px-2">
         <IconTip label="Back to the list" side="bottom">
           <Button variant="ghost" size="icon" asChild className="shrink-0 desk:size-7">
-            <a href={backHash} aria-label="Back to the list">
+            <a href={backHash} onClick={goHome} aria-label="Back to the list">
               <HouseIcon className="size-5 desk:size-4" />
             </a>
           </Button>
@@ -28,6 +39,7 @@ export function AppView({ url, backHash }: { url: string; backHash: string }) {
         <span className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.01em] desk:text-[13.5px]">{title}</span>
       </header>
       <iframe
+        ref={frame}
         src={pageUrl({ url })}
         title={title || 'App'}
         allow="clipboard-write"

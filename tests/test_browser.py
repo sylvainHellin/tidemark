@@ -4237,6 +4237,21 @@ class AppApps(InApp):
         self.page.get_by_role("link", name="Back to the list").click()
         self.page.wait_for_url(re.compile("#/unlinked$"))
 
+    def test_the_house_steps_back_inside_the_app_before_it_leaves_it(self):
+        self.page.goto(self.base + "/#/unlinked")
+        self.page.locator("aside").get_by_role("link", name="Stories").click()
+        self.opened()
+        self.page.locator("iframe").element_handle().content_frame().evaluate("""() => {
+            let open = true  // a story is open: the app goes back to its own start first
+            addEventListener('tidemark:home', e => { if (open) { open = false; e.preventDefault(); document.querySelector('h1').textContent = 'All stories' } })
+        }""")
+        house = self.page.get_by_role("link", name="Back to the list")
+        house.click()
+        expect(self.page.frame_locator("iframe").get_by_role("heading", name="All stories")).to_be_visible()
+        self.assertIn(self.HASH, self.page.url)
+        house.click()
+        self.page.wait_for_url(re.compile("#/unlinked$"))
+
     def test_the_phone_header_and_the_palette_offer_it(self):
         self.page.set_viewport_size({"width": 393, "height": 852})
         self.page.goto(self.base + "/#/")

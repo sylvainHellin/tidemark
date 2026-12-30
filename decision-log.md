@@ -526,3 +526,10 @@ Rule: it keeps its URL, permanent link and review record (where it may store its
 Rejected: a stories feature inside Tidemark (one family's content in a general tool; the marker serves any such page); a tag as for the reading list (a tagged page still shows in All pages).
 Source: Sylvain's request in the pi session of 2026-12-26.
 Status: accepted
+
+## 2026-12-30 - The house above an app asks the app first
+Why: the reading stories had two houses on the screen, their own over the picture and the one in Tidemark's bar, which left the app at once; Sylvain wants only the one in the bar.
+Rule: a press on the house in the bar of `#/app/<url>` sends the app's window a cancelable `tidemark:home` event; an app that goes back a step inside itself calls `preventDefault()`, else the house leads to the list. A press with a modifier key opens the list as a link does.
+Rejected: the app hiding its own house with the bar unchanged (a child in the middle of a story would land in the list of reports).
+Source: Sylvain's request in the pi session of 2026-12-30.
+Status: accepted
