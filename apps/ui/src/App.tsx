@@ -12,7 +12,7 @@ import { OfflineBadge } from '@/components/offline'
 import { AppPalette } from '@/components/palette'
 import { AppView } from '@/views/AppView'
 import { ListView } from '@/views/LibraryView'
-import { LessonRedirect, PageView } from '@/views/PageView'
+import { PageView } from '@/views/PageView'
 
 export default function App() {
   const hash = useHash()
@@ -53,7 +53,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (route.name === 'lesson' || route.name === 'page' || route.name === 'app') return // the reader sets the page title
+    if (route.name === 'page' || route.name === 'app') return // the reader sets the page title
     back.current = hash || '#/'
     document.title =
       route.name === 'project'
@@ -83,9 +83,6 @@ export default function App() {
 
   let view: React.ReactNode
   switch (route.name) {
-    case 'lesson':
-      view = <LessonRedirect slug={route.slug} />
-      break
     case 'project':
       view = <ListView scope={{ kind: 'project', id: route.id }} />
       break
@@ -114,7 +111,7 @@ export default function App() {
     <TooltipProvider delayDuration={400} skipDelayDuration={200}>
       <AppShell route={route}>{view}</AppShell>
       <OfflineBadge />
-      <AppPalette off={route.name === 'page' || route.name === 'lesson' || route.name === 'app'} />
+      <AppPalette off={route.name === 'page' || route.name === 'app'} />
       <Toaster
         position={desk ? 'bottom-right' : 'top-center'}
         offset={desk ? { right: 20, bottom: 64 } : undefined}

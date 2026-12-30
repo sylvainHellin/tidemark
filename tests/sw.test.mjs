@@ -1244,6 +1244,16 @@ test('offline, a permanent link to a lesson saved under its old address opens th
   assert.equal(r.headers.get('Location'), SCOPE + '#/r/lessons%2F2026-01-02_x%2F')
 })
 
+test('offline, a link to a folder opens its saved index.html, the query kept', async () => {
+  const w = worker({})
+  await w.put(SW.CACHES.pages, SCOPE + 'documents/lessons/2026-01-02_x/index.html', docPage('2026-01-02_x', 'Lesson.'), '"l"')
+  w.down = true
+  const r = await offlineAt(w, 'documents/lessons/2026-01-02_x/?theme=dark')
+  assert.equal(r.status, 302)
+  assert.equal(r.headers.get('Location'), SCOPE + 'documents/lessons/2026-01-02_x/index.html?theme=dark')
+  assert.notEqual((await offlineAt(w, 'documents/lessons/2026-01-03_y/')).status, 302)
+})
+
 test('offline, a permanent link with no saved page, or the template placeholder id, shows the offline page', async () => {
   const w = worker({})
   await w.put(SW.CACHES.pages, SCOPE + 'documents/a/draft.html', docPage('report-slug'), '"d"')

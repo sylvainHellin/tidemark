@@ -14,8 +14,8 @@
    An ordinary link in the page that takes the frame to another page of the library (a relative link) moves the route
    to that page in place (history.replaceState: the frame's navigation has made the history entry), so the title, the
    bar and Copy link follow it; the frame is made again only for a route it does not show already (a link of the app,
-   a lesson link, Back over a route the app set), so following, Back and Forward load each page once.
-   #/l/<slug>, the old lesson reader's route, goes on to the page (LessonRedirect).
+   Back over a route the app set), so following, Back and Forward load each page once.
+   #/l/<slug>, the old lesson reader's route, is read as #/r/lessons/<slug>/ (router.ts): the server redirects the frame.
    "Download for offline" saves the page with its template files and images in the service worker's cache. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRightIcon, BookmarkMinusIcon, BookmarkPlusIcon, CloudDownloadIcon, HouseIcon, LinkIcon, ListMinusIcon, ListPlusIcon, MoreHorizontalIcon } from 'lucide-react'
@@ -35,7 +35,6 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { IconTip, STATUS_LABEL } from '@/components/bits'
 import { DetailsDialog, StatusMenu, TagsButton } from '@/components/lesson-meta'
-import { NotFound } from '@/components/lessons'
 import { ThemeMenuItem } from '@/components/theme-toggle'
 
 const ICON = {
@@ -393,38 +392,6 @@ function mountBar(d: Document, a: BarActions): boolean {
   add(alone)
   addCommands(d, a)
   return true
-}
-
-/** The page an old lesson link names: by its folder, its data-doc-id or page-<hash>, as the server's Index.lesson. */
-const lessonOf = (pages: Item[], slug: string) => pages.find((p) => p.url.endsWith(`/${slug}/index.html`)) ?? pages.find((p) => p.doc_id === slug || p.slug === slug)
-
-/** #/l/<slug> (old links, lesson-to-lesson links inside a page): the page reader of that lesson. */
-export function LessonRedirect({ slug }: { slug: string }) {
-  const pages = useStore((s) => s.pages)
-  const loaded = useStore((s) => s.pagesLoaded)
-  const loadPages = useStore((s) => s.loadPages)
-  const [retried, setRetried] = useState<{ slug: string; done: boolean } | null>(null)
-  const target = lessonOf(pages, slug)
-  useEffect(() => {
-    if (target) navigate(pageHash(target.url), { replace: true })
-  }, [target])
-  // a lesson written after the list was loaded: load the list once more before "not found"
-  useEffect(() => {
-    if (loaded && !target && retried?.slug !== slug) {
-      setRetried({ slug, done: false })
-      loadPages()
-        .catch(() => {})
-        .finally(() => setRetried({ slug, done: true }))
-    }
-  }, [loaded, target, slug, retried, loadPages])
-  if (loaded && !target && retried?.slug === slug && retried.done) {
-    return (
-      <div className="min-h-dvh">
-        <NotFound what={`No lesson ${slug}.`} />
-      </div>
-    )
-  }
-  return null
 }
 
 /** On a phone the app itself must not zoom (a pinch changes the text size instead). */

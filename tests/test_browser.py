@@ -4323,10 +4323,29 @@ class AppLessons(InApp):
                 self.page.goto(self.base + old)
                 self.page.wait_for_url(reader.format(self.KNOTS))
                 expect(frame.get_by_role("heading", name="How knots hold")).to_be_visible()
+        # the query stays, and the lesson tag is not asked for (How sails pull has none)
+        self.page.goto(self.base + f"/#/l/{self.SAILS}?theme=dark")
+        self.page.wait_for_url(reader.format(self.SAILS) + "%3Ftheme%3Ddark")
+        expect(frame.get_by_role("heading", name="How sails pull")).to_be_visible()
         # and from page to page by the folder, as lessons link to each other
+        self.page.goto(self.base + f"/#/l/{self.KNOTS}")
+        self.page.wait_for_url(reader.format(self.KNOTS))
         frame.get_by_role("link", name="the other one").click()
         self.page.wait_for_url(reader.format(self.SAILS))
         expect(frame.get_by_role("heading", name="How sails pull")).to_be_visible()
+
+    def test_a_link_to_a_folder_named_lessons_elsewhere_goes_there_and_not_to_the_lesson_of_that_name(self):
+        notes = self.dir / "docs" / "notes"
+        there = notes / "lessons" / self.KNOTS / "index.html"
+        there.parent.mkdir(parents=True)
+        there.write_text('<!DOCTYPE html><html data-doc-id="notes-knots"><head><title>Notes</title><script src="/_template/report.js"></script>'
+                         '</head><body><main><h1>Notes on knots</h1></main></body></html>')
+        (notes / "from.html").write_text('<!DOCTYPE html><html data-doc-id="from"><head><title>From</title><script src="/_template/report.js"></script>'
+                                         f'</head><body><main><h1>From</h1><a href="lessons/{self.KNOTS}/">there</a></main></body></html>')
+        self.page.goto(self.base + "/#/r/documents%2Fnotes%2Ffrom.html")
+        frame = self.page.frame_locator("iframe")
+        frame.get_by_role("link", name="there").click()
+        expect(frame.get_by_role("heading", name="Notes on knots")).to_be_visible()
 
     def row(self, title: str):
         return self.page.locator("main").get_by_role("link", name=re.compile(f"^{title}"))

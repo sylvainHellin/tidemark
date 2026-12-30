@@ -568,6 +568,17 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       }).then(function (ks) { return ks.filter(Boolean) })
     }
 
+    /* Offline, the saved index.html of the folder a link names, as the server redirects there, with the link's query;
+       null when none is saved. */
+    function savedIndex(s) {
+      var to = new URL(s.key)
+      if (!to.pathname.endsWith('/')) return Promise.resolve(null)
+      to.pathname += 'index.html'
+      var at = to.href
+      to.search = ''
+      return withCache(s.life, SW.CACHES.pages, function (c) { return c.match(to.href) }).then(function (r) { return r ? at : null })
+    }
+
     function serve(e, s) {
       var req = e.request
       if (s.kind === 'permalink') { // the server's redirect, else the worker's own, to a saved page
@@ -588,7 +599,9 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         return networkFirst(e, s).then(function (res) {
           return s.key === ITEMS ? overlay(res, s.began) : res
         }).catch(function () {
-          if (s.key !== scope || req.mode !== 'navigate') return fail(req)
+          if (s.key !== scope || req.mode !== 'navigate') return savedIndex(s).then(function (at) {
+            return at ? Response.redirect(at, 302) : fail(req)
+          }, function () { return fail(req) })
           return savedShells(s).then(function (saved) { // the root, where a page's house leads: the phone entry point's app
             var app = scope + 'app/'
             return saved.indexOf(app) >= 0 ? Response.redirect(app, 302) : fail(req)

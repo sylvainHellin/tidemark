@@ -320,7 +320,7 @@ function TabBar({ route }: { route: Route }) {
 
 export function AppShell({ route, children }: { route: Route; children: ReactNode }) {
   const refresh = useRefresh()
-  if (route.name === 'lesson' || route.name === 'page' || route.name === 'app') return <>{children}</>
+  if (route.name === 'page' || route.name === 'app') return <>{children}</>
   return (
     <div className="min-h-dvh">
       <Sidebar route={route} refresh={refresh} />

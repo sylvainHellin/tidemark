@@ -6,7 +6,7 @@
      #/tasks            the task list: the pages with the tag task-list
      #/lessons          the lessons: the pages with the tag lesson
      #/reports[?area=a]  the list of one area (first folders under a root); without an area, the whole list
-     #/l/<slug>         an old link to a lesson, by its folder's name, its data-doc-id or page-<hash>; goes on to #/r/<url>
+     #/l/<slug>         an old link to a lesson: read as #/r/ of its old address /lessons/<slug>/, which the server resolves
      #/app/<url>        a page that is an app of its own (tidemark-kind app), under a bar with only its title
      #/r/<url>          read one page in the app, a lesson included (url: its server path, encoded)
    Any other route shows the one list, #/new, #/links, #/jobs and #/add of the old screens too. */
@@ -19,7 +19,6 @@ export type Route =
   | { name: 'unlinked' }
   | { name: 'reading' }
   | { name: 'tasks' }
-  | { name: 'lesson'; slug: string }
   | { name: 'lessons' }
   | { name: 'area'; area: string }
   | { name: 'page'; url: string }
@@ -36,7 +35,7 @@ export function parse(hash: string): Route {
       return s
     }
   }
-  if (parts[0] === 'l' && parts[1]) return { name: 'lesson', slug: dec(parts[1]) }
+  if (parts[0] === 'l' && parts[1]) return { name: 'page', url: `/lessons/${encodeURIComponent(dec(parts[1]))}/${qs ? `?${qs}` : ''}` }
   if (parts[0] === 'p' && parts[1]) return { name: 'project', id: dec(parts[1]) }
   if (parts[0] === 'r' && parts[1]) return { name: 'page', url: '/' + dec(parts[1]) }
   if (parts[0] === 'app' && parts[1]) return { name: 'app', url: '/' + dec(parts[1]) }

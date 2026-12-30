@@ -5788,32 +5788,21 @@
     showRestore();
     if (swept) say('Page revised: cleared ' + swept.slice(0, -1).join(', ') + (swept.length > 1 ? ' and ' : '') + swept[swept.length - 1] + ' from your last export.', 8000);
 
-    /* Links between lessons, for pages shown inside a library reader (an iframe) only; a page opened
-       alone keeps the browser's own link handling. Lessons link to each other as "#/l/<slug>" (the
-       library's old route, which goes on to the page) or "../<slug>/": the reader itself must change lesson, so its bar, title and
-       review state follow. Links to other sites open in a new tab instead of replacing the lesson. */
+    /* In a library reader (an iframe): an old "#/l/<slug>" link between lessons is a route of the app around the page,
+       and a link to another site opens in a new tab instead of replacing the page. Any other link, "../<slug>/"
+       between lessons too, is the browser's: the app follows its frame. */
     if (window.parent !== window) listen(document, 'click', function (e) {
       if (e.defaultPrevented || e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
       var a = e.target.closest && e.target.closest('a[href]');
       if (!a) return;
-      var raw = a.getAttribute('href'), slug = null, m;
-      if ((m = /^#\/l\/([^/?#]+)/.exec(raw))) slug = decodeURIComponent(m[1]);
-      else {
-        var u; try { u = new URL(a.href, location.href); } catch (err) { return; }
-        if (u.origin === location.origin) {
-          if ((m = /\/lessons\/(\d{4}-\d{2}-\d{2}_[a-z0-9-]+)\/(index\.html)?$/.exec(u.pathname))) slug = m[1];
-          else if ((m = /^#\/l\/([^/?#]+)/.exec(u.hash)) && !/\/lessons\//.test(u.pathname)) slug = decodeURIComponent(m[1]);
-        } else if (/^https?:$/.test(u.protocol)) {
-          a.target = '_blank'; a.rel = 'noopener';
-          return;
-        }
+      var raw = a.getAttribute('href');
+      if (/^#\/l\/./.test(raw)) {
+        e.preventDefault();
+        try { window.parent.location.hash = raw; } catch (err) { /* another origin */ }
+        return;
       }
-      if (!slug || slug === document.documentElement.getAttribute('data-doc-id')) return;
-      e.preventDefault();
-      var inReader = false;
-      try { inReader = !!window.parent.location.href; } catch (err) { inReader = false; }
-      if (inReader) window.parent.location.hash = '#/l/' + encodeURIComponent(slug);
-      else location.href = new URL('../' + encodeURIComponent(slug) + '/', location.href).href;
+      var u; try { u = new URL(a.href, location.href); } catch (err) { return; }
+      if (u.origin !== location.origin && /^https?:$/.test(u.protocol)) { a.target = '_blank'; a.rel = 'noopener'; }
     }, true);
 
     var barApi = setupBar();
