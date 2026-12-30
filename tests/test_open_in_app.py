@@ -216,6 +216,19 @@ class Offline(_Served):
                     self.page.goto(self.base + address)
                     self.at_section(self.in_reader("Tall", "documents%2Ftall.html%23far"))
 
+    def test_a_saved_lesson_offline_at_its_old_address(self):
+        saved = LESSON[1:].replace("/", "%2F")
+        self.worker("/", saved)
+        self.ctx.set_offline(True)
+        for address in ("/", "/index.html", ""):
+            with self.subTest(address):
+                self.page.goto("about:blank")
+                self.page.goto(f"{self.base}/lessons/{SLUG}{address}#far")
+                self.at_section(self.in_reader("How knots hold", saved + "%23far"))
+        self.page.goto("about:blank")
+        self.page.goto(self.base + "/lessons/2026-12-01_never-saved/")
+        expect(self.page.frame_locator("iframe").locator("body")).to_contain_text("offline")
+
     def test_a_saved_page_offline_with_only_the_phones_copy_of_the_app(self):
         self.page.set_viewport_size(PHONE)
         self.worker("/app/", "documents%2Ftall.html")

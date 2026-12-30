@@ -20,6 +20,8 @@
      p/<id> (a permanent link)      the server's redirect; without one within 3 s, one of the worker's own to the saved
                                     page whose data-doc-id is id (the newest copy of a page saved under two addresses,
                                     permalinkTarget)
+     lessons/<slug>/ (an old link)  as a page; offline and not saved itself, a redirect to the saved page whose
+                                    data-doc-id is the slug (savedLesson)
      api/items, api/projects        network first as the pages are, so the list shows on a train
      PATCH and POST on api/items/*  the server's, never repeated; a page it changed is written into the saved list before the
                                     app has the answer, and into a list asked for before that and answered after
@@ -574,6 +576,13 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       return withCache(s.life, SW.CACHES.pages, function (c) { return c.match(to.href) }).then(function (r) { return r ? at : null })
     }
 
+    /* Offline, the saved page an old lesson link (/lessons/<slug>/, its index.html) leads to: the one whose data-doc-id
+       is the slug, as the server finds it; null for any other address. */
+    function savedLesson(s) {
+      var slug = /^lessons\/([^/]+)(\/(index\.html)?)?$/.exec(new URL(s.key).pathname.slice(new URL(scope).pathname.length))
+      return slug ? permalinkTarget({ id: decodeURIComponent(slug[1]), key: s.key, life: s.life }) : Promise.resolve(null)
+    }
+
     function serve(e, s) {
       var req = e.request
       if (s.kind === 'into-app') {
@@ -595,7 +604,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         return networkFirst(e, s).then(function (res) {
           return s.key === ITEMS ? overlay(res, s.began) : res
         }).catch(function () {
-          if (s.key !== scope || req.mode !== 'navigate') return savedIndex(s).then(function (at) {
+          if (s.key !== scope || req.mode !== 'navigate') return savedIndex(s).then(function (at) { return at || savedLesson(s) }).then(function (at) {
             return at ? Response.redirect(at, 302) : fail(req)
           }, function () { return fail(req) })
           var app = scope + 'app/' // the root, where a page's address leads: the phone entry point's app
