@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { APP_ROOT, rootUrl } from './api'
 import { AUTO_BUDGET, autoSaver, isInstalled, notSavedCount, readAutoSetting, writeAutoSetting, type AutoReason, type AutoResult } from './auto-save'
+import { READER_CSS } from './reader-page'
 import { askWorker, type Msg } from './worker-ask'
 
 export interface PrefetchResult {
@@ -152,9 +153,10 @@ export function setAutoSave(on: boolean, items: { url: string; status: string; c
 const LISTS = ['api/items', 'api/projects']
 
 /** Everything the app and its page frames loaded before the worker controlled them, so the first visit is saved too,
-    and the lists, whose first requests may still have been on their way when the worker took over. */
+    the lists, whose first requests may still have been on their way when the worker took over, and reader.css, which a
+    frame loading at that moment asks for without the worker, as it does for the page's own files (saved with the page). */
 function loadedUrls(): string[] {
-  const out = new Set<string>([location.href.split('#')[0], ...LISTS.map(rootUrl)])
+  const out = new Set<string>([location.href.split('#')[0], READER_CSS, ...LISTS.map(rootUrl)])
   const add = (w: Window) => {
     try {
       out.add(w.location.href.split('#')[0])

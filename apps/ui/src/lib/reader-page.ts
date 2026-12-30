@@ -13,7 +13,7 @@ import { isInstalled } from './auto-save'
 import { onIos } from './device'
 import { bindPageTheme } from './theme'
 
-const READER_CSS = new URL('reader.css', document.baseURI).href
+export const READER_CSS = new URL('reader.css', document.baseURI).href
 
 /* ---------- text size (shared by every lesson, kept per device) ---------- */
 

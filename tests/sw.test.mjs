@@ -512,6 +512,103 @@ test('after a fresh install, with the network down, the lists the app loads come
   assert.deepEqual(w.fetched.map((f) => f[0]).filter((p) => /api\/(pages|lessons)$/.test(p)), [], 'no request for the lists that are gone')
 })
 
+// A page whose frame was loading when the worker took over: the app names the page alone, and the frame asks for the
+// page's files without the worker.
+test('a page the app loaded before the worker is saved after the files it loads, and those its stylesheets load', async () => {
+  let release
+  const files = {
+    [PAGE]: '<!doctype html><head><link rel="stylesheet" href="/_template/report.css"><script src="/_template/review-sync.js"></script></head><img src="gone.png">',
+    '_template/report.css': '@font-face { src: url(fonts/a.woff2) }',
+    '_template/fonts/a.woff2': { body: 'font', wait: new Promise((r) => { release = r }) },
+    '_template/review-sync.js': 'sync()',
+  }
+  const w = worker(files)
+  const done = w.ask({ type: 'tidemark:warm', urls: [SCOPE + PAGE] })
+  await w.tick(0)
+  assert.ok(!(await w.keys(SW.CACHES.pages)).includes(SCOPE + PAGE), 'the page counts as saved while a file of it is on its way')
+  release()
+  await done
+  assert.deepEqual((await w.keys(SW.CACHES.pages)).sort(), Object.keys(files).map((p) => SCOPE + p).sort())
+})
+
+test('a page the app loaded before the worker waits 3 s in all for its files, which are saved when they come', async () => {
+  const release = []
+  const late = () => new Promise((r) => { release.push(r) })
+  const files = {
+    [PAGE]: '<head><link rel="stylesheet" href="/_template/late.css"><link rel="stylesheet" href="/_template/report.css"><script src="/_template/review-sync.js"></script></head>',
+    '_template/late.css': { body: 'body{}', wait: late() },
+    '_template/report.css': '@font-face { src: url(fonts/a.woff2) } @font-face { src: url(fonts/b.woff2) }',
+    '_template/fonts/a.woff2': { body: 'font', wait: late() },
+    '_template/fonts/b.woff2': 'font',
+    '_template/review-sync.js': 'sync()',
+  }
+  const w = worker(files)
+  const saved = async () => (await w.keys(SW.CACHES.pages)).map((u) => u.slice(SCOPE.length)).sort()
+  const done = w.ask({ type: 'tidemark:warm', urls: [SCOPE + PAGE] })
+  const ready = ['_template/fonts/b.woff2', '_template/report.css', '_template/review-sync.js']
+  await w.tick(SW.WAIT - 1)
+  assert.deepEqual(await saved(), ready, 'a stylesheet does not wait for its fonts, the page does')
+  await w.tick(1)
+  assert.deepEqual(await saved(), [...ready, PAGE].sort())
+  release.forEach((r) => r())
+  await done
+  assert.deepEqual(await saved(), Object.keys(files).sort())
+})
+
+test('a page the app loaded before the worker, opened again in a newer version while its files come, stays the newer one', async () => {
+  let release
+  const w = worker({
+    [PAGE]: { body: '<img src="late.png">version 1', etag: '"1"' },
+    'documents/a/late.png': { body: 'PNG', wait: new Promise((r) => { release = r }) },
+  })
+  const done = w.ask({ type: 'tidemark:warm', urls: [SCOPE + PAGE] })
+  await w.tick(0)
+  w.files[PAGE] = { body: 'version 2', etag: '"2"' }
+  await w.request(SCOPE + PAGE, { mode: 'navigate', cache: 'default' })
+  assert.equal(await w.text(SW.CACHES.pages, SCOPE + PAGE), 'version 2')
+  release()
+  await done
+  assert.equal(await w.text(SW.CACHES.pages, SCOPE + PAGE), 'version 2')
+})
+
+test('a page saved earlier without its files gets the missing ones when the app loaded it before the worker', async () => {
+  const w = worker({
+    [PAGE]: 'on the server',
+    '_template/report.css': 'on the server',
+    '_template/fonts/a.woff2': 'font',
+    '_template/review-sync.js': 'sync()',
+  })
+  await w.put('tidemark-pages-v1', SCOPE + PAGE, '<link rel="stylesheet" href="/_template/report.css"><script src="/_template/review-sync.js"></script>')
+  await w.put('tidemark-pages-v1', SCOPE + '_template/report.css', '@font-face { src: url(fonts/a.woff2) }')
+  await w.activate()
+  await w.ask({ type: 'tidemark:warm', urls: [SCOPE + PAGE] })
+  assert.deepEqual(w.fetched.map((f) => f[0]).sort(), ['_template/fonts/a.woff2', '_template/review-sync.js'], 'only what is missing is asked for')
+  assert.equal(await w.text(SW.CACHES.pages, SCOPE + '_template/fonts/a.woff2'), 'font')
+  assert.equal(await w.text(SW.CACHES.pages, SCOPE + '_template/review-sync.js'), 'sync()')
+  assert.match(await w.text(SW.CACHES.pages, SCOPE + PAGE), /report\.css/, 'the saved copy is not written again')
+})
+
+test('a page saved under another query is not saved a second time when the app loaded it before the worker', async () => {
+  const w = worker({ [PAGE]: 'on the server', 'documents/a/chart.png': 'PNG' })
+  await w.put(SW.CACHES.pages, SCOPE + PAGE + '?from=mail', '<img src="chart.png">')
+  const done = w.ask({ type: 'tidemark:warm', urls: [SCOPE + PAGE] })
+  await w.tick(SW.WAIT)
+  await done
+  assert.deepEqual(await w.keys(SW.CACHES.pages), [SCOPE + PAGE + '?from=mail', SCOPE + 'documents/a/chart.png'])
+})
+
+test('reset: a page the app loaded before the worker, still on its way, is not saved after, nor are its files', async () => {
+  let release
+  const wait = new Promise((r) => { release = r })
+  const w = worker({ [PAGE]: { body: '<script src="/_template/review-sync.js"></script>', wait }, '_template/review-sync.js': 'sync()' })
+  const warm = w.ask({ type: 'tidemark:warm', urls: [SCOPE + PAGE] })
+  await w.tick(0)
+  await w.ask({ type: 'tidemark:reset' })
+  release()
+  await warm
+  assert.deepEqual(w.names(), [])
+})
+
 // Reset offline data: the app sends tidemark:reset; the worker deletes the caches.
 test('reset: a page, an Open page and a Download still on their way do not bring the caches back; a page opened after is saved', async () => {
   let release

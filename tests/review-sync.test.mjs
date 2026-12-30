@@ -71,7 +71,7 @@ function browser({ docId = 'doc-1', path = '/documents/a/page.html', framed = fa
   const ls = (k) => (store.has(k) ? JSON.parse(store.get(k)) : undefined)
   const set = (k, v) => win.localStorage.setItem(k, JSON.stringify(v))
   return {
-    win, ls, set, posts, gets, listeners,
+    win, store, ls, set, posts, gets, listeners,
     server: () => net.server,
     setServer: (s) => { net.server = s },
     settle: async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0)) },
@@ -199,6 +199,27 @@ test('page: opened from the offline cache, it pulls once at load and reloads whe
   assert.deepEqual(b.gets, ['/api/reviews/r1'])
   assert.deepEqual(b.ls('anno:doc-1'), [c('far')])
   assert.equal(b.win.location.reloaded, 1)
+})
+
+test('page: a state sent as the page closed, its answer never noted, reloads nothing when the page is opened from the offline cache', async () => {
+  const net = { server: { updated: 0, data: {} } }
+  const state = { c: [c('mine')], notes: 'n', round: { rev: 'r1' } }
+  const first = browser({ net })
+  first.win.TutorSync.page({ api: '/api/', path: 'reviews/x', state: { updated: 0, data: {} } })
+  first.set('anno:doc-1', state.c)
+  first.set('anno:doc-1:notes', state.notes)
+  first.set('anno:doc-1:round', state.round)
+  await first.fire('pagehide')
+  assert.deepEqual(net.server.data, state)
+  const store = new Map([...first.store].filter(([k]) => !k.startsWith('tl-sync:'))) // closed before the answer came
+  const b = browser({ net, store, controlled: true })
+  b.win.TutorSync.page({ api: '/api/', path: 'reviews/x', state: { updated: 0, data: {} } })
+  await b.settle()
+  assert.equal(b.win.location.reloaded, 0)
+  assert.deepEqual(b.ls('anno:doc-1'), state.c)
+  b.set('anno:doc-1:notes', 'n2') // the server's state is the new base: the next edit is sent, not refused
+  await b.every()
+  assert.equal(net.server.data.notes, 'n2')
 })
 
 test('page: opened from the offline cache and edited before its load-time pull answers, the other device\'s comment survives', async () => {

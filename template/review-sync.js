@@ -135,10 +135,13 @@
     var newer = ((srv && srv.updated) || 0) > (m.at || 0);
     behind[k] = false;
     if (!newer) return dirty ? 'dirty' : 'same';
+    if (same(loc, sd)) { // such as what this device sent while the page closed, before it could note the answer
+      setMeta(k, srv.updated, sd);
+      return 'same';
+    }
     if (!dirty || empty(loc)) {
-      var changed = !same(loc, sd);
       write(k, sd); setMeta(k, srv.updated, sd);
-      return changed ? 'wrote' : 'same';
+      return 'wrote';
     }
     write(k, merge(sd, loc, base(k)));
     setMeta(k, srv.updated, sd); // not yet sent: the next push uploads the merge

@@ -5846,25 +5846,43 @@ class AppOffline(InApp):
         self.assertGreater(took, 2.5, "the server was not asked first")
         self.assertLess(took, 3.5)
 
-    def test_a_page_the_server_sends_after_the_worker_took_over_is_saved_on_the_first_visit(self):
+    def sent_after_the_worker_took_over(self, name: str) -> None:
+        """Open the page in the app for the first time: it is asked for before the worker is there, and sent once the
+        worker controls the app, so its frame loads without the worker. Returns once the page is saved."""
         asked, go = threading.Event(), threading.Event()
         self.addCleanup(go.set)
         get = app.Handler.do_GET
 
-        def held(handler):  # the page is asked for before the worker is there, and sent once it controls the app
+        def held(handler):
             if handler.path == "/sw.js":
                 asked.wait(10)
-            if handler.path == "/documents/plain.html" and not asked.is_set():
+            if handler.path == "/documents/" + name and not asked.is_set():
                 asked.set()
                 go.wait(10)
             get(handler)
 
         with mock.patch.object(app.Handler, "do_GET", held):
-            self.page.goto(self.base + "/#/r/documents%2Fplain.html", wait_until="commit")
+            self.page.goto(self.base + "/#/r/documents%2F" + name, wait_until="commit")
             self.page.wait_for_function("() => !!navigator.serviceWorker.controller", timeout=10000)
             self.wait_cached(self.page, self.base + "/api/items")  # what the app loaded is saved by now
             go.set()
-            self.wait_cached(self.page, self.base + "/documents/plain.html")
+            self.wait_cached(self.page, f"{self.base}/documents/{name}")
+
+    def test_a_page_the_server_sends_after_the_worker_took_over_is_saved_on_the_first_visit(self):
+        self.sent_after_the_worker_took_over("plain.html")
+
+    def test_a_page_saved_on_the_first_visit_opens_from_the_saved_copy_while_the_server_is_silent(self):
+        """Its scripts and stylesheet are saved with it: a script in its head that the server never sends would keep
+        the page blank."""
+        self.addCleanup(live.close_all)
+        self.sent_after_the_worker_took_over("page.html")
+        self.stall()
+        self.page.close()
+        self.page = self.ctx.new_page()
+        self.page.goto(self.base + "/#/r/documents%2Fpage.html", wait_until="commit")
+        self.frame = self.page.frame_locator("iframe")
+        self.frame.locator("main p", has_text="Text.").wait_for(timeout=10000)
+        self.frame.locator(".bn-app-status").wait_for(timeout=5000)  # report.js runs
 
     def test_a_stalled_server_gives_the_saved_page_in_the_app_after_3_s_for_the_app_and_3_s_for_the_page(self):
         self.save_plain()
@@ -5881,6 +5899,16 @@ class AppOffline(InApp):
     def test_a_page_opened_from_the_saved_copy_updates_in_place_once_the_server_answers(self):
         self.addCleanup(live.close_all)
         self.saved("page.html", lambda: self.frame.locator(".bn-app-status").wait_for())
+        self.updates_in_place()
+
+    def test_a_page_saved_on_the_first_visit_updates_in_place_once_the_server_answers(self):
+        """Its frame loaded without the worker, and sends its review state as it closes."""
+        self.addCleanup(live.close_all)
+        self.sent_after_the_worker_took_over("page.html")
+        self.page.frame_locator("iframe").locator(".bn-app-status").wait_for()
+        self.updates_in_place()
+
+    def updates_in_place(self) -> None:
         go = self.stall()
         self.edit_while_closed("page.html", "<p>Text.</p>", "<p>Edited text.</p>")
         self.frame.locator("main p").wait_for(timeout=20000)

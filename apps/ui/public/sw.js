@@ -42,7 +42,8 @@
      {type: 'tidemark:reset'}                    Reset offline data: waits for the writes going on, deletes the caches and
                                                     answers {ok: true}; what was asked for before is not saved after
      {type: 'tidemark:claim'}                    control the app that loaded without it (after a reset)
-     {type: 'tidemark:warm', urls}               what the app loaded before this worker controlled it
+     {type: 'tidemark:warm', urls}               what the app loaded before this worker controlled it, a page after the files it loads
+                                                    (3 s at most), with those missing from a copy saved before
      {type: 'tidemark:cached'}                   the pages that are saved, {urls: [...]}
      {type: 'tidemark:probe'}                    asks the server for healthz, 3 s at most, and answers {online}: sent by the app
                                                     every few seconds while it shows offline, since a request that is never
@@ -319,13 +320,14 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
         })
       })
     }
-    function store(s, res) {
+    function store(s, res, missing) { // missing: only where no copy is saved by now
       if (!cacheable(res)) return Promise.resolve(false)
       var copy = res.clone()
       return copy.clone().blob().then(function () { // the whole file first, so that nothing is deleted while it comes
         return withCache(s.life, s.cache, function (c) {
           if (deleted.get(addressOf(s.key)) > s.began) throw new Error('Deleted since')
-          return c.put(s.key, copy)
+          if (!missing) return c.put(s.key, copy)
+          return c.match(s.key).then(function (there) { return there || c.put(s.key, copy) })
         })
       }).then(function () {
         if (s.notify && !s.shell) post({ type: 'tidemark:saved', url: s.key })
@@ -873,15 +875,34 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
       })
     }
 
-    /* What the app (and its iframe) loaded before this worker took control: cached now, mostly from the HTTP cache. */
+    /* What the app (and its iframe) loaded before this worker took control: cached now, mostly from the HTTP cache, with
+       the files a page loads and those its CSS loads: a frame that was loading when the worker took over asks for them
+       without the worker, and a page opened offline without a script of its head stays blank while the server is silent.
+       So a page is saved after its files, or after SW.WAIT without those still on their way, which are saved when they
+       come. What is saved already stays as it is, and only its missing files are fetched. */
     function warm(urls) {
-      return Promise.all((urls || []).map(function (u) {
+      var born = life
+      function one(u, seen) { // seen: the addresses asked for this one of urls, itself included
+        if (seen.has(u)) return null
+        seen.add(u)
         var s = plan({ url: u, method: 'GET', mode: PAGEISH(u) ? 'navigate' : undefined })
+        s.life = born
         if (s.kind === 'network') return null
         return lookup(s).then(function (hit) {
-          return hit || fetch(s.key, { credentials: 'same-origin' }).then(function (res) { return store(s, res) })
+          return Promise.resolve(hit || fetch(s.key, { credentials: 'same-origin' })).then(function (res) {
+            function save() { return hit ? null : store(s, res, true) }
+            var type = cacheable(res) && /text\/(html|css)/.exec(res.headers.get('Content-Type') || '')
+            if (!type) return save()
+            return res.clone().text().then(function (t) {
+              var css = type[1] === 'css'
+              var files = Promise.all((css ? SW.cssRefs(t, u) : SW.refsOf(t, u)).map(function (r) { return one(r, seen) }))
+              var late = new Promise(function (r) { setTimeout(r, SW.WAIT) })
+              return Promise.all([files, css ? save() : Promise.race([files, late]).then(save)])
+            })
+          })
         }).catch(function () {})
-      }))
+      }
+      return Promise.all((urls || []).map(function (u) { return one(u, new Set()) }))
     }
     function PAGEISH(u) {
       var p = new URL(u).pathname
