@@ -748,7 +748,7 @@ def page_tags(cfg: Config, real: Path, add: list[str], remove: list[str]) -> dic
     and writes the lesson marker into the file for the lesson tag. A tag both added and removed is removed.
     The lesson tag alone needs no server: without one its marker is written into the file here."""
     from .server.library import LESSON_TAG, norm_tags
-    from .server.reports import write_kind
+    from .server.reports import page_kind, write_kind
     url, rid = _rounds_page(cfg, real)
     gone = norm_tags(remove)
     add = [t for t in norm_tags(add) if t not in gone]
@@ -759,6 +759,8 @@ def page_tags(cfg: Config, real: Path, add: list[str], remove: list[str]) -> dic
     except _Unreachable as e:
         if {*add, *gone} != {LESSON_TAG}:
             die(str(e))
+        if page_kind(real.read_text(encoding="utf-8", errors="replace")) == "app":
+            die(f"{real} is an app (its tidemark-kind marker), which has no tags")
         write_kind(real, "lesson" if add else "report")
         print(f"tidemark: the lesson tag is set in the file; its other tags are unknown here: {e}", file=sys.stderr)
         return {"id": rid, "url": url, "tags": add}

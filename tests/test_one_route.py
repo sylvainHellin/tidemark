@@ -405,3 +405,12 @@ class Commands(Folders):
 
 if __name__ == "__main__":
     unittest.main()
+    def test_an_app_gets_no_lesson_tag_without_the_server_either(self):
+        self.cfg.base_url = "http://127.0.0.1:9"
+        page = self.write("area/app.html", LESSON.replace(SLUG, "app").replace('content="lesson"', 'content="app"'))
+        before = page.read_bytes()
+        for option in ("--add", "--remove"):
+            with self.assertRaises(SystemExit):
+                self.cli("tags", str(page), option, "lesson")
+        self.assertEqual(page.read_bytes(), before)
+
