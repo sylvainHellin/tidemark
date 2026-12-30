@@ -359,7 +359,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
                 left -= len(chunk)
 
-    def _not_modified(self, etag: str, cache: str) -> bool:
+    def _not_modified(self, etag: str, cache: str, vary: str | None = None) -> bool:
         """Answer 304 when the client's copy is current: a revalidation then costs a round trip, not the file."""
         tags = [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]
         if etag not in tags and f"W/{etag}" not in tags:
@@ -367,12 +367,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.NOT_MODIFIED)
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", cache)
+        if vary:
+            self.send_header("Vary", vary)
         self.end_headers()
         return True
 
     def _send(self, body: bytes, ctype: str, cache: str = "no-cache", headers: dict | None = None):
         etag = '"%s"' % hashlib.sha1(body).hexdigest()[:20]
-        if self._not_modified(etag, cache):
+        if self._not_modified(etag, cache, (headers or {}).get("Vary")):
             return
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", ctype)

@@ -190,7 +190,9 @@ class ByRequest(_Served):
         self.assertNotIn('id="far"', body)
         self.assertEqual(headers["cache-control"], "no-store")
         self.assertEqual(headers["vary"], "Sec-Fetch-Dest")
-        self.assertEqual(self.ask("/documents/tall.html", "iframe", **{"If-None-Match": etag})[0], 304)
+        status, headers, _ = self.ask("/documents/tall.html", "iframe", **{"If-None-Match": etag})
+        self.assertEqual(status, 304)
+        self.assertEqual(headers.get("vary"), "Sec-Fetch-Dest")
 
 
 class Offline(_Served):
