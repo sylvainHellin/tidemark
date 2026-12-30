@@ -151,10 +151,11 @@ export function viewLink(href: string, from: string): string | null {
 
 /** The url the reader's route names (#/r/<url>) for the page its frame w shows, once an ordinary link in a page has
     taken the frame there: the list's url for a page it has, else the page's path for a page with report.js (one
-    written after the list was loaded). Null for anything else, which leaves the route alone: a document of another
-    origin, outside the app's root or not HTML, the app itself (handToReader), a page neither in the
-    list nor with report.js (the server's error page). The section the frame was opened at stays in the url. */
-export function framePage(w: Window, pages: Pick<Item, 'url'>[]): string | null {
+    written after the list was loaded) and, with any, for every HTML file the server has (a mockup, part of the page that
+    links it). Null for anything else, which leaves the route alone: a document of another origin, outside the app's
+    root or not HTML, the app itself (handToReader), an error page of the server or the offline worker, a permanent
+    link that leads nowhere. The section the frame was opened at stays in the url. */
+export function framePage(w: Window, pages: Pick<Item, 'url'>[], any = false): string | null {
   let u: URL
   try {
     if (w.document.contentType !== 'text/html') return null
@@ -168,7 +169,8 @@ export function framePage(w: Window, pages: Pick<Item, 'url'>[]): string | null 
   if (SHELL.has(rel)) return null
   const known = pages.find((p) => pageKey(pageUrl(p)) === pageKey(href))
   if (known) return known.url + u.hash
-  if (!(w as Window & { bn?: unknown }).bn) return null
+  /* the error pages are known by their titles: WebKit does not tell a page its status */
+  if (!(w as Window & { bn?: unknown }).bn && (!any || rel.startsWith('p/') || ['Error response', 'Offline'].includes(w.document.title))) return null
   return '/' + rel + u.search + u.hash
 }
 

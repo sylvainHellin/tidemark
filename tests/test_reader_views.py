@@ -24,7 +24,8 @@ from tidemark.server import rounds
 
 PARAS = "".join(f"<p>Paragraph {i} of the page.</p>" for i in range(300)) + "<h2>The very end</h2>"
 LINKS = """<p><a id="round" href="?round=1">Round</a> <a id="compare" href="?compare=1">Compare</a>
-<a id="out" href="OUT">Out</a> <a id="mockup" href="mockup.html">Mockup</a> <a id="gone" href="nobody.html">Gone</a></p>"""
+<a id="out" href="OUT">Out</a> <a id="mockup" href="sub/mockup.html">Mockup</a> <a id="gone" href="nobody.html">Gone</a>
+<a id="unknown" href="/p/nobody">Unknown</a></p>"""
 
 
 class _Outside(BaseHTTPRequestHandler):
@@ -52,7 +53,6 @@ class _Views(_InApp):
         self.EXTRA = {
             "a.html": page_of("a-page", "Now", links + PARAS),
             "plain.html": PLAIN.replace("</body>", links + "</body>"),
-            "mockup.html": PLAIN.replace("Plain", "Mockup"),
             "app.html": PLAIN.replace("Plain", "An app").replace("<title>", '<meta name="tidemark-kind" content="app"><title>')
                              .replace("</body>", PARAS + "</body>"),
             "scripted.html": page_of("scripted", "Scripted app", links, '<meta name="tidemark-kind" content="app">'),
@@ -63,6 +63,9 @@ class _Views(_InApp):
         keep.start()
         self.addCleanup(keep.stop)
         super().setUp()
+        mockup = self.dir / "docs" / "sub" / "mockup.html"  # below the page that links it: a part of it, in no list
+        mockup.parent.mkdir()
+        mockup.write_text(PLAIN.replace("Plain", "Mockup"))
 
     def route(self, path: str) -> str:
         return self.base + "/#/r/documents%2F" + path
@@ -143,6 +146,23 @@ class Views(_Views):
         expect(self.page.locator("iframe[data-first]")).to_have_count(0)
         self.shows("a.html%3Fcompare%3D1", "Now", "Changes from round 1")
 
+    def test_the_route_follows_to_a_file_no_list_has(self):
+        self.opened()
+        self.frame.locator("#mockup").click()
+        self.shows("sub%2Fmockup.html", "Mockup")
+        self.back()
+        self.shows("a.html", "Now")
+
+    def test_the_route_stays_on_a_link_to_nothing(self):
+        for link, text in (("#gone", "404"), ("#unknown", "nobody")):
+            with self.subTest(link):
+                self.opened()
+                self.frame.locator(link).click()
+                expect(self.frame.locator("body")).to_contain_text(text)
+                self.page.wait_for_timeout(300)
+                expect(self.page).to_have_url(self.route("a.html"))
+                self.back()
+                self.shows("a.html", "Now")
 
     def test_an_app_page_with_report_js_opens_once(self):
         self.page.goto(self.base + "/#/lessons")

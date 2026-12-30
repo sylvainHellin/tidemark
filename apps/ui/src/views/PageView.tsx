@@ -841,7 +841,7 @@ export function PageView({ url, backHash }: { url: string; backHash: string }) {
               const d = frameRef.current?.contentDocument
               /* an ordinary link took the frame to another page of the library: the route follows it in place */
               const { pages, apps } = useStore.getState()
-              const at = d?.defaultView ? framePage(d.defaultView, [...pages, ...apps]) : null
+              const at = d?.defaultView ? framePage(d.defaultView, [...pages, ...apps], true) : null
               if (at && !showsPage(d?.defaultView, url)) navigate(apps.some((a) => samePage(a.url, at)) ? appHash(at) : pageHash(at), { replace: true })
               const w = d?.defaultView
               if (w) {
