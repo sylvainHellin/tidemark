@@ -285,22 +285,23 @@ class RoundHistory(unittest.TestCase):
         stored = json.loads((self.store(rid) / "rounds.json").read_text())
         self.assertEqual((stored["key"], stored["doc_id"]), (URL, None))
 
-    def test_a_tutor_lesson_keeps_rounds(self):
+    def test_a_lesson_keeps_rounds(self):
         slug = "2026-01-02_round-lesson"
         d = self.cfg.lessons_dir / slug
         d.mkdir()
         (d / "index.html").write_text(ts.page(slug, ts.S_LESSON, "A lesson").replace(f' data-doc-id="{slug}"', ""))
-        (d / "lesson.json").write_text(json.dumps({"title": "A lesson"}))
-        rid = reports.review_id(library.tutor_key(slug))
+        url = f"/documents/lessons/{slug}/index.html"
+        rid = reports.review_id(url)  # no data-doc-id: its URL is its key
+        self.index.scan()
         self.listen(ts.S_LESSON)
         self.assertEqual(self.send("send-0001", rid=rid)[1]["route"], "live")
-        self.assertEqual(self.rounds(rid)["rounds"][0]["url"], f"/lessons/{slug}/")
-        status, text = self.req("GET", f"/lessons/{slug}/?round=1")
+        self.assertEqual(self.rounds(rid)["rounds"][0]["url"], url)
+        status, text = self.req("GET", f"{url}?round=1")
         self.assertEqual(status, 200)
         self.assertIn("Round 1 of 1", text)
         self.assertIn(f'data-doc-id="{rid}~round-1"', text, "a page without data-doc-id gets one of its own")
 
-    def test_a_lesson_the_lesson_route_refuses_keeps_no_round(self):
+    def test_a_lesson_the_page_route_refuses_keeps_no_round(self):
         # its index.html leads out of the lessons folder, or into a hidden folder in it: never served, never copied
         outside = self.home / "private.html"
         outside.write_text(ts.page("private", ts.S_LESSON, "Private"))
@@ -313,30 +314,15 @@ class RoundHistory(unittest.TestCase):
                 d = self.cfg.lessons_dir / slug
                 d.mkdir()
                 (d / "index.html").symlink_to(target)
-                (d / "lesson.json").write_text(json.dumps({"title": slug}))
-                self.assertEqual(self.req("GET", f"/lessons/{slug}/")[0], 404, "the lesson route refuses it")
-                rid = reports.review_id(library.tutor_key(slug))
-                status, body = self.send(f"send-000{i}", rid=rid)
-                self.assertEqual((status, body["route"]), (200, "live"), "the send itself goes through")
+                self.index.scan()
+                url = f"/documents/lessons/{slug}/index.html"
+                self.assertEqual(self.req("GET", url)[0], 404, "the page route refuses it")
+                rid = reports.review_id(url)
+                for new in (False, True):  # a page the server does not serve has nothing to send, to any agent
+                    self.assertEqual(self.send(f"send-000{i}", rid=rid, new=new)[0], 404)
                 self.assertEqual(self.rounds(rid)["count"], 0)
                 self.assertEqual(self.raw(f"/api/rounds/{rid}/1")[0], 404)
                 self.assertFalse(self.store(rid).exists())
-
-    def test_a_lesson_the_lesson_route_refuses_still_starts_a_new_agent_without_a_round(self):
-        outside = self.home / "private.html"
-        outside.write_text(ts.page("private", ts.S_LESSON, "Private"))
-        slug = "2026-01-02_outside"
-        d = self.cfg.lessons_dir / slug
-        d.mkdir()
-        (d / "index.html").symlink_to(outside)
-        (d / "lesson.json").write_text(json.dumps({"title": slug}))
-        rid = reports.review_id(library.tutor_key(slug))
-        status, body = self.send("send-0001", rid=rid, new=True)
-        self.assertEqual((status, body.get("route"), body.get("harness")), (200, "new", "amp"), body)
-        ts.until(lambda: self.req("GET", f"/api/sends?page={rid}")[1]["sends"][0]["state"] == "started",
-                 what="the new thread")
-        self.assertEqual(self.rounds(rid)["count"], 0)
-        self.assertFalse(self.store(rid).exists())
 
     def test_bad_requests(self):
         self.two_rounds()

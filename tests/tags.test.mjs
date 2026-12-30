@@ -34,7 +34,7 @@ test('a page is on the reading list when it carries the tag reading-list', () =>
 
 test('a lesson is a page with the lesson tag, or a tutor lesson by its key', () => {
   assert.equal(isLesson({ key: '/documents/a.html', tags: ['llm', 'lesson'] }), true)
-  assert.equal(isLesson({ key: 'tutor:how-it-works', tags: [] }), true)
+  assert.equal(isLesson({ tags: ['lessons', 'llm'] }), false)
   assert.equal(isLesson({ key: 'tutor-notes', tags: ['lessons', 'Lesson'] }), false, 'only the exact lower-case tag counts')
 })
 

@@ -1,4 +1,4 @@
-/* #/r/<url>: every page inside the app, a lesson (a page with the lesson tag, or a tutor lesson) included.
+/* #/r/<url>: every page inside the app, a lesson (a page with the lesson tag) included.
    The app puts Back and the page's status into the page's own top bar (same origin), and its own items into that
    bar's More menu (Add to or Remove from the reading list and the task list, text size, Hide the bar, Earlier and Later lesson
    on a lesson, Copy link, Download for offline, Open the page alone), so one bar carries the title; a page without that bar (no report.js) gets the app's bar.
@@ -395,13 +395,16 @@ function mountBar(d: Document, a: BarActions): boolean {
   return true
 }
 
+/** The page an old lesson link names: by its folder, its data-doc-id or page-<hash>, as the server's Index.lesson. */
+const lessonOf = (pages: Item[], slug: string) => pages.find((p) => p.url.endsWith(`/${slug}/index.html`)) ?? pages.find((p) => p.doc_id === slug || p.slug === slug)
+
 /** #/l/<slug> (old links, lesson-to-lesson links inside a page): the page reader of that lesson. */
 export function LessonRedirect({ slug }: { slug: string }) {
   const pages = useStore((s) => s.pages)
   const loaded = useStore((s) => s.pagesLoaded)
   const loadPages = useStore((s) => s.loadPages)
   const [retried, setRetried] = useState<{ slug: string; done: boolean } | null>(null)
-  const target = pages.find((p) => p.slug === slug)
+  const target = lessonOf(pages, slug)
   useEffect(() => {
     if (target) navigate(pageHash(target.url), { replace: true })
   }, [target])

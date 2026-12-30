@@ -16,7 +16,7 @@
                                     ETag, so the next open is current; a reload asks the network first
      p/<id> (a permanent link)      the server's redirect; without one within 3 s, one of the worker's own to the app's reader
                                     (#/r/<url>) on the saved page whose data-doc-id is id (the newest copy of a page
-                                    saved under two addresses), or the saved tutor lesson lessons/<id>/
+                                    saved under two addresses)
                                     (permalinkTarget), and with a query string to the page itself, as the server does
                                     (permalinkLanding); the reader of the root's shell, or of /app/ when only the
                                     phone entry point's shell is saved
@@ -529,18 +529,16 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
     }
 
     /* Offline, the page a permanent link (s.id) leads to among the saved pages: the one whose data-doc-id is the id,
-       or the tutor lesson whose slug it is, with the link's query. A page that moved may be saved under its old and
+       with the link's query. A page that moved may be saved under its old and
        new address: the copy the server sent last (its Date header) wins. null when none is saved, when the copies'
        dates cannot tell them apart, and for the template's placeholder id report-slug, which the server refuses. */
     function permalinkTarget(s) {
       if (s.id === 'report-slug') return Promise.resolve(null)
-      var lesson = new URL('lessons/' + s.id + '/', scope).href
       return cachedPages(s.life).then(function (saved) {
         return withCache(s.life, SW.CACHES.pages, function (c) {
           return Promise.all(saved.map(function (k) {
             return c.match(k).then(function (r) {
               var at = r && Date.parse(r.headers.get('Date') || '') || 0
-              if (k === lesson) return { k: k, at: at }
               return (r ? r.text() : Promise.resolve('')).then(function (t) { return SW.docIdOf(t) === s.id ? { k: k, at: at } : null })
             })
           }))

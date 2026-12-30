@@ -1,5 +1,5 @@
 /* Editing a page's metadata (PATCH api/items/<id>): status, tags, projects, topic/title/summary.
-   The lesson tag of a page under a root adds or removes the lesson marker in its file; a tutor lesson keeps it. */
+   The lesson tag adds or removes the lesson marker in the page's file. */
 import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { CheckIcon, ChevronDownIcon, PlusIcon, TagIcon, XIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -84,8 +84,7 @@ function StatusRow({ item }: { item: Item }) {
 
 export const normTag = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase()
 
-/** The tags of a page: × removes one, the field adds one (Enter or comma), Backspace in an empty field takes the last.
-    The lesson tag of a tutor lesson stays. */
+/** The tags of a page: × removes one, the field adds one (Enter or comma), Backspace in an empty field takes the last. */
 export function TagEditor({ item, autoFocus, onKindChange }: { item: Item; autoFocus?: boolean; onKindChange?: () => void }) {
   const editTags = useStore((s) => s.editTags)
   const all = useStore((s) => s.pages)
@@ -93,7 +92,6 @@ export function TagEditor({ item, autoFocus, onKindChange }: { item: Item; autoF
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const known = useMemo(() => [...new Set(all.flatMap((i) => i.tags))].filter((t) => !item.tags.includes(t)).sort(), [all, item.tags])
-  const locked = (t: string) => t === LESSON_TAG && item.origin === 'tutor'
   /* each change applies to the tags the page has when its turn comes (store.editTags), not to those shown now */
   const save = async (edit: (tags: string[]) => string[]) => {
     if (busy) return
@@ -122,7 +120,7 @@ export function TagEditor({ item, autoFocus, onKindChange }: { item: Item; autoF
       e.preventDefault()
       add(text)
     } else if (e.key === 'Backspace' && !text) {
-      const last = [...item.tags].reverse().find((t) => !locked(t))
+      const last = item.tags.at(-1)
       if (last) remove(last)
     }
   }
@@ -133,22 +131,16 @@ export function TagEditor({ item, autoFocus, onKindChange }: { item: Item; autoF
         {item.tags.map((t) => (
           <span key={t} className="inline-flex h-6 items-center gap-1 rounded-md border bg-card pr-1 pl-2 text-xs font-medium text-foreground/85">
             #{t}
-            {locked(t) ? (
-              <span className="px-0.5 text-[10.5px] font-normal text-faint" title="A tutor lesson keeps the lesson tag">
-                fixed
-              </span>
-            ) : (
-              <button
-                type="button"
-                disabled={busy}
-                aria-label={`Remove tag ${t}`}
-                title={t === LESSON_TAG ? 'Remove the lesson tag (and the lesson marker in the file)' : `Remove ${t}`}
-                onClick={() => remove(t)}
-                className="grid size-4 place-items-center rounded-[4px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-              >
-                <XIcon className="size-3" />
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={`Remove tag ${t}`}
+              title={t === LESSON_TAG ? 'Remove the lesson tag (and the lesson marker in the file)' : `Remove ${t}`}
+              onClick={() => remove(t)}
+              className="grid size-4 place-items-center rounded-[4px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+            >
+              <XIcon className="size-3" />
+            </button>
           </span>
         ))}
         {!item.tags.length ? <span className="text-xs text-faint">No tags yet.</span> : null}
@@ -177,7 +169,7 @@ export function TagEditor({ item, autoFocus, onKindChange }: { item: Item; autoF
           ))}
         </datalist>
       </div>
-      {item.origin === 'report' && !item.tags.includes(LESSON_TAG) ? (
+      {!item.tags.includes(LESSON_TAG) ? (
         <button type="button" disabled={busy} onClick={() => save((tags) => (tags.includes(LESSON_TAG) ? tags : [...tags, LESSON_TAG]))} className="self-start text-xs text-muted-foreground underline decoration-border underline-offset-[3px] hover:text-primary">
           Tag as lesson (writes the lesson marker into the page file)
         </button>

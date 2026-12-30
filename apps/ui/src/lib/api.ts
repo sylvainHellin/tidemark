@@ -9,11 +9,11 @@ export const STATUSES: Status[] = ['open', 'sent', 'done', 'archived']
 /** What the reader can pick; sent is set by Send to agent only. */
 export const SETTABLE: Status[] = ['open', 'done', 'archived']
 
-/** One page of the one list (GET api/items): a page under the server's roots or a tutor lesson. */
+/** One page of the one list (GET api/items): a page under the server's roots. */
 export interface Item {
   id: string // its review id: PATCH api/items/<id>
-  key: string // what its status and tags are stored under: data-doc-id, else the URL; tutor:<slug> for a tutor lesson
-  url: string // server path: /documents/loc/x.html, /lessons/<slug>/ for a tutor lesson
+  key: string // what its status and tags are stored under: data-doc-id, else the URL
+  url: string // server path: /documents/loc/x.html
   title: string
   path: string // ~/Documents/loc/x.html
   mtime: number
@@ -21,14 +21,13 @@ export interface Item {
   root: string
   area: string
   status: Status
-  tags: string[] // "lesson" for tutor lessons and pages with the lesson marker
+  tags: string[] // "lesson" for a page with the lesson marker
   projects: string[]
   unknown_projects?: string[]
   topic: string
   summary: string
   sessions: string[]
-  origin: 'report' | 'tutor'
-  /** a lesson's slug (#/l/<slug> goes on to its page): the tutor's folder name, or page-<hash> for a marked page; null for a report */
+  /** page-<hash> for a page with the lesson tag, a name old links (#/l/<slug>) use; else null */
   slug: string | null
   doc_id?: string | null
   created: string // YYYY-MM-DD: the date in the file or folder name, else the file's date
@@ -64,7 +63,7 @@ export function rootUrl(path: string): string {
   return new URL(path, APP_ROOT).href
 }
 
-/** Where a page is served: its own server path (a tutor lesson's is /lessons/<slug>/). */
+/** Where a page is served: its own server path. */
 export const pageUrl = (i: Pick<Item, 'url'>) => rootUrl(i.url.replace(/^\//, ''))
 
 export class ApiError extends Error {}

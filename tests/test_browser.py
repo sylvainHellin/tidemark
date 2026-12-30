@@ -4284,7 +4284,7 @@ class AppApps(InApp):
 
 
 class AppLessons(InApp):
-    """Lessons, at #/lessons: the pages with the lesson tag and the tutor's lessons, from the sidebar's book entry; the
+    """Lessons, at #/lessons: the pages with the lesson tag, from the sidebar's book entry; the
     phone's tab bar offers Pages, Reading list and Task list, and the routes of the screens that are gone show the list."""
 
     DOC_ID = "a-report"
@@ -4292,7 +4292,7 @@ class AppLessons(InApp):
              '<meta name="tidemark-kind" content="lesson"><title>Tide tables</title></head><body><main><h1>Tide tables</h1></main></body></html>'}
 
     def setUp(self):
-        lesson = self.tutor_lesson
+        lesson = self.folder_lesson
         build = app.build
 
         def with_lesson(cfg, *a):  # in place before the server's first scan
@@ -4302,11 +4302,31 @@ class AppLessons(InApp):
         with mock.patch.object(app, "build", with_lesson):
             super().setUp()
 
-    def tutor_lesson(self):
-        d = self.dir / "lessons" / "2026-12-01_how-knots-hold"
-        d.mkdir(parents=True)
-        (d / "index.html").write_text('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>How knots hold</title>'
-                                      '</head><body><main><h1>How knots hold</h1></main></body></html>')
+    KNOTS, SAILS = "2026-12-01_how-knots-hold", "2026-12-02_how-sails-pull"
+
+    def folder_lesson(self):
+        for slug, title, other in ((self.KNOTS, "How knots hold", self.SAILS), (self.SAILS, "How sails pull", self.KNOTS)):
+            page = self.dir / "docs" / "lessons" / slug / "index.html"
+            page.parent.mkdir(parents=True)
+            tag = '<meta name="tidemark-kind" content="lesson">' if slug == self.KNOTS else ""
+            page.write_text(f'<!DOCTYPE html><html lang="en" data-doc-id="{slug}"><head><meta charset="utf-8">{tag}<title>{title}</title>'
+                            '<script src="/_template/report.js"></script></head>'
+                            f'<body><main><h1>{title}</h1><p><a href="../{other}/">the other one</a></p></main></body></html>')
+
+    def test_an_old_lesson_link_opens_the_page_at_its_one_address(self):
+        reader = "**/#/r/documents%2Flessons%2F{}%2Findex.html"
+        frame = self.page.frame_locator("iframe")
+        for old in (f"/#/l/{self.KNOTS}", f"/#/r/lessons%2F{self.KNOTS}%2F",
+                    "/#/l/" + reports.inplace_slug(f"/documents/lessons/{self.KNOTS}/index.html")):
+            with self.subTest(old):
+                self.page.goto("about:blank")
+                self.page.goto(self.base + old)
+                self.page.wait_for_url(reader.format(self.KNOTS))
+                expect(frame.get_by_role("heading", name="How knots hold")).to_be_visible()
+        # and from page to page by the folder, as lessons link to each other
+        frame.get_by_role("link", name="the other one").click()
+        self.page.wait_for_url(reader.format(self.SAILS))
+        expect(frame.get_by_role("heading", name="How sails pull")).to_be_visible()
 
     def row(self, title: str):
         return self.page.locator("main").get_by_role("link", name=re.compile(f"^{title}"))

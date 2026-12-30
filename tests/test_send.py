@@ -965,13 +965,13 @@ class SendToAgent(unittest.TestCase):
                                   {"Origin": "https://evil.example"})[0], 403)
         self.assertEqual(self.req("GET", "/api/sends/nope-0001/markdown")[0], 404)
 
-    def test_a_tutor_lesson_reaches_the_session_its_page_names(self):
+    def test_a_lesson_reaches_the_session_its_page_names(self):
         slug = "2026-01-02_send-lesson"
         d = self.cfg.lessons_dir / slug
         d.mkdir()
         (d / "index.html").write_text(page(slug, S_LESSON, "A lesson").replace(f' data-doc-id="{slug}"', ""))
-        (d / "lesson.json").write_text(json.dumps({"title": "A lesson"}))
-        rid = reports.review_id(library.tutor_key(slug))
+        self.index.scan()
+        rid = reports.review_id(f"/documents/lessons/{slug}/index.html")  # no data-doc-id: its URL is its key
         self.listen(S_LESSON, where="t9")
         body = self.send(rid=rid)[1]
         self.assertEqual((body["route"], body["where"]), ("live", "t9"))
@@ -995,9 +995,10 @@ class SendToAgent(unittest.TestCase):
         slug = "2026-01-02_send-lesson"
         (self.cfg.lessons_dir / slug).mkdir()
         (self.cfg.lessons_dir / slug / "index.html").write_text(page(slug, S_LESSON, "A lesson"))
-        lesson = self.send_boot(f"/lessons/{slug}/")
-        self.assertEqual(lesson["page"], reports.review_id(library.tutor_key(slug)))
-        self.assertEqual(self.item(lesson["page"])["url"], f"/lessons/{slug}/")
+        self.index.scan()
+        url = f"/documents/lessons/{slug}/index.html"
+        self.assertEqual(self.send_boot(url)["page"], reports.review_id(slug))
+        self.assertEqual(self.item(reports.review_id(slug))["url"], url)
         # no amp on PATH: no new agent
         with mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
             self.assertEqual(self.send_boot("/documents/area/page.html")["new"], False)

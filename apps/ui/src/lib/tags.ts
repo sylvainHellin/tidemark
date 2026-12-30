@@ -37,9 +37,8 @@ export function withList(tags: string[], list: TagList, on: boolean): string[] {
 }
 
 export const LESSON_TAG = 'lesson'
-/** A lesson: a page with the lesson tag. A tutor lesson (key tutor:<slug>) counts by its key as well, until the server
-    lists lessons as ordinary pages (plan item S3), when only the tag is left. */
-export const isLesson = (i: { key: string; tags: string[] }) => i.tags.includes(LESSON_TAG) || i.key.startsWith('tutor:')
+/** A lesson: a page with the lesson tag. */
+export const isLesson = (i: { tags: string[] }) => i.tags.includes(LESSON_TAG)
 
 export const READING_TAG = TAG_LISTS.reading.tag
 export const TASK_TAG = TAG_LISTS.tasks.tag

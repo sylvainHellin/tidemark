@@ -1,12 +1,12 @@
 /* Hash routes (kept from the two old front ends):
-     #/                 the one list: every page, the tutor's lessons and the pages under the roots, by status and tag
+     #/                 the one list: every page under the roots, by status and tag
      #/p/<id>           the list of one registry project
      #/unlinked         the list of pages without a project
      #/reading          the reading list: the pages with the tag reading-list
      #/tasks            the task list: the pages with the tag task-list
-     #/lessons          the lessons: the pages with the tag lesson, the tutor's included
+     #/lessons          the lessons: the pages with the tag lesson
      #/reports[?area=a]  the list of one area (first folders under a root); without an area, the whole list
-     #/l/<slug>         a lesson by its slug (a tutor lesson, or a page with the lesson tag: page-<hash>); goes on to #/r/<url>
+     #/l/<slug>         an old link to a lesson, by its folder's name, its data-doc-id or page-<hash>; goes on to #/r/<url>
      #/app/<url>        a page that is an app of its own (tidemark-kind app), under a bar with only its title
      #/r/<url>          read one page in the app, a lesson included (url: its server path, encoded)
    Any other route shows the one list, #/new, #/links, #/jobs and #/add of the old screens too. */

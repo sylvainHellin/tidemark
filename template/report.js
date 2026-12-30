@@ -5790,7 +5790,7 @@
 
     /* Links between lessons, for pages shown inside a library reader (an iframe) only; a page opened
        alone keeps the browser's own link handling. Lessons link to each other as "#/l/<slug>" (the
-       library's route) or "../<slug>/": the reader itself must change lesson, so its bar, title and
+       library's old route, which goes on to the page) or "../<slug>/": the reader itself must change lesson, so its bar, title and
        review state follow. Links to other sites open in a new tab instead of replacing the lesson. */
     if (window.parent !== window) listen(document, 'click', function (e) {
       if (e.defaultPrevented || e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;

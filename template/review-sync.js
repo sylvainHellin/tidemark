@@ -6,7 +6,7 @@
                                 into the page's head, before report.js, so the page starts from the newest state; then
                                 it pushes every 1.5 s, when hidden or left, and pulls (reloading if needed) when it comes
                                 back to the front, and at load when the app's service worker served it (its offline
-                                copy may carry an older state). opts = {api, path: 'reviews/<id>' | 'lessons/<slug>/review',
+                                copy may carry an older state). opts = {api, path: 'reviews/<id>',
                                 state: {updated, data}, shared: [urls of other pages with the same data-doc-id]}
      TutorSync.follows()        whether the page catches up with its file by itself (live reload below runs and
                                 report.js defined bn.liveUpdate); the app offers a reload only for a page that does not

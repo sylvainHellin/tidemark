@@ -1,4 +1,4 @@
-/* App data: the one list of pages (tutor lessons and the pages under the roots), the registry projects, and
+/* App data: the one list of pages (those under the roots), the registry projects, and
    the list's filters (status, tags, search) and view (list or month). Lists are refreshed in place. */
 import { create } from 'zustand'
 import { toast } from 'sonner'

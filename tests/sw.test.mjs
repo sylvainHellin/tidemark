@@ -1149,7 +1149,7 @@ test('the live page never gets a cached compare view', async () => {
 })
 
 // A permanent link (/p/<id>) is the server's 302 to the app's reader (#/r/<url>) on the page whose data-doc-id is id
-// (or the tutor lesson whose slug it is), and with a query string to the page itself. Online it goes to the server as
+// and with a query string to the page itself. Online it goes to the server as
 // before; offline the worker answers that redirect itself from the pages it keeps, to the same landing.
 const docPage = (id, body = 'Text.') => `<!doctype html>\n<html lang="en" data-doc-id="${id}"><head><title>${id}</title></head><body>${body}</body></html>`
 const offlineAt = async (w, path) => w.request(SCOPE + path, { mode: 'navigate', cache: 'default' })
@@ -1235,9 +1235,9 @@ test('offline, a permanent link lands on the reader of the app shell that is sav
   assert.equal((await offlineAt(w, 'p/doc-1')).headers.get('Location'), SCOPE + '#/r/documents%2Fa%2Fpage.html')
 })
 
-test('offline, a permanent link to a saved tutor lesson redirects to it by its slug', async () => {
+test('offline, a permanent link to a lesson saved under its old address opens that copy', async () => {
   const w = worker({})
-  await w.put(SW.CACHES.pages, SCOPE + 'lessons/2026-01-02_x/', '<!doctype html><html><body>Lesson.</body></html>', '"l"')
+  await w.put(SW.CACHES.pages, SCOPE + 'lessons/2026-01-02_x/', docPage('2026-01-02_x', 'Lesson.'), '"l"')
   w.down = true
   const r = await offlineAt(w, 'p/2026-01-02_x')
   assert.equal(r.status, 302)

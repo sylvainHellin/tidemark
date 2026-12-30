@@ -130,9 +130,8 @@ class LiveReload(unittest.TestCase):
         lessons = self.lessons = docs / "lessons"
         (lessons / SLUG).mkdir(parents=True)
         (lessons / SLUG / "index.html").write_text(
-            '<html data-doc-id="%s"><head><script src="../_assets/report.js"></script><title>A lesson</title></head>'
+            '<html data-doc-id="%s"><head><meta name="tidemark-kind" content="lesson"><script src="../_assets/report.js"></script><title>A lesson</title></head>'
             '<main></main></html>' % SLUG)
-        (lessons / SLUG / "lesson.json").write_text(json.dumps({"title": "A lesson"}))
         self.cfg = config.Config(path=home / "config.toml", exists=False, roots={"documents": docs}, lessons_dir=lessons)
         self.srv, self.index = app.build(self.cfg, "127.0.0.1", 0)
         self.port = self.srv.server_address[1]
@@ -228,7 +227,7 @@ class LiveReload(unittest.TestCase):
         self.assertEqual(s.of("change")[-1], {"rev": self.rev("/documents/area/link.html")})
 
     def test_a_lesson_page_streams(self):
-        url = f"/lessons/{SLUG}/"
+        url = f"/documents/lessons/{SLUG}/index.html"
         s = self.stream(url)
         self.assertEqual(self.hello(s), {"rev": self.rev(url)})
         page = self.lessons / SLUG / "index.html"
@@ -255,9 +254,8 @@ class LiveReload(unittest.TestCase):
         slug = "2026-01-03_leaky"
         (self.lessons / slug).mkdir()
         (self.lessons / slug / "index.html").symlink_to(outside / "secret.html")
-        (self.lessons / slug / "lesson.json").write_text(json.dumps({"title": "Leaky"}))
-        self.assertEqual(self.get(f"/lessons/{slug}/")[0], 404)  # the page route refuses it
-        for url in (f"/lessons/{slug}/", f"/lessons/{slug}/index.html"):
+        for url in (f"/lessons/{slug}/", f"/documents/lessons/{slug}/", f"/documents/lessons/{slug}/index.html"):
+            self.assertEqual(self.get(url)[0], 404, url)  # the page route refuses it
             s = self.stream(url)
             s.closed.wait(5)
             self.assertEqual(s.status, 404, url)
