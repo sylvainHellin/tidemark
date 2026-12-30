@@ -2,13 +2,14 @@
 # Every key is optional; an empty file, or none at all, gives the defaults shown here.
 # Paths may start with ~.
 
-# Server address and the base of every link `tidemark url` and `tidemark lesson new` print.
+# Server address and the base of every link `tidemark url` prints.
 # base_url defaults to http://<host>:<port>; set it when a proxy publishes the server elsewhere.
 # host = "127.0.0.1"
 # port = 8320
 # base_url = "https://tidemark.example.com"
 
-# Folder of the lessons (one subfolder per lesson). Default: ~/.local/share/tidemark/lessons
+# Folder new lessons go to (one subfolder per lesson); pages in it get lesson_theme. In no root below, it is served as
+# the root `lessons`. Default: ~/.local/share/tidemark/lessons
 # lessons_dir = "~/lessons"
 
 # Folder of the server's state: comments, answers, statuses, tags, sends and rounds. No file in it is listed or
@@ -34,8 +35,8 @@
 # figure_backend = "matplotlib"
 # texfig_dir = "~/code/tex-fig"
 
-# Obsidian vault whose open notes in 01-projects/ and 02-areas/ are the projects lessons belong to.
-# Unset: lessons have no projects.
+# Obsidian vault whose open notes in 01-projects/ and 02-areas/ are the projects pages belong to.
+# Unset: pages have no projects.
 # vault = "~/notes"
 
 # Folders that held an older copy of the template: the server answers links into them with the files of

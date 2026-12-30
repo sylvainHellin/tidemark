@@ -14,7 +14,7 @@ A page is an HTML file whose `<main>` holds only content; the shared template ad
 - Anything beyond a short chat answer: explanations with figures, audits, comparisons, research syntheses, plans, dashboards, and any batch of more than two questions for the reader.
 - Markdown stays right for short records and for files another program reads; a document that leaves as a PDF belongs in a typeset format.
 - A page that teaches a topic until the reader can explain it is a lesson: use the `tutor` skill.
-- A page that teaches a concept, a method or how a system works carries `<meta name="tidemark-kind" content="lesson">` in its `<head>`, right after `<meta charset="utf-8">`, whichever skill writes it, so the app lists it with the lessons; a report that answers a question, plans, reviews or decides does not.
+- A page that teaches a concept, a method or how a system works carries `<meta name="tidemark-kind" content="lesson">` in its `<head>`, right after `<meta charset="utf-8">`, whichever skill writes it and wherever the page lives (`tidemark tags <path> --add lesson` writes the line), so the reader finds it under the tag `lesson`; a report that answers a question, plans, reviews or decides does not.
 - A self-contained web app the reader uses again and again (not a report) carries `content="app"` in the same line instead: it leaves every list and gets its own entry in the app's sidebar, named by its `<title>`; only on the reader's request.
 - A follow-up on the same topic revises the existing page in place instead of starting a second one; the page marks what changed since the reader's last visit.
 

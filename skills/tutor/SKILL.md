@@ -24,12 +24,14 @@ A lesson is a page of the `tidemark` skill: read its `SKILL.md`, `figures.md` an
 
 ## 3. Write the lesson page
 
-- `tidemark lesson new <slug> --title "..." --topic "<subject area>" --summary "<one line>"` creates `<lessons_dir>/YYYY-MM-DD_<slug>/` with `index.html`, `lesson.json` and `figures/`, and prints the folder and the link.
-  `--topic` is the subject area the library groups by (`LLM inference`, `Computer vision`), not a restated title; reuse an existing one, listed by `jq -r .topic <lessons_dir>/*/lesson.json | sort -u`.
-  With a `vault` in the config, `--project <note name>` (repeatable) links the lesson to a project, guessed from the working directory when omitted; `--no-project` for a general topic.
+- A lesson is an ordinary page with the tag `lesson`, made with the same commands (`tidemark config` prints `lessons_dir`):
+  1. `tidemark new <lessons_dir>/YYYY-MM-DD_<slug>/index.html --title "..."` writes the page in the lesson theme; its figures go into `figures/` beside it.
+  2. `tidemark tags <path> --add lesson` tags it, through the running server.
+  3. `tidemark meta <path> --topic "<subject area>" --summary "<one line>"` sets what the library shows, through the running server.
+     The topic is the subject area (`LLM inference`, `Computer vision`), not a restated title.
+     With a `vault` in the config, `--project <note name>` (repeatable) links the lesson to a project.
 - The title names the subject in eight words at most (`How KV caching works`), as the `tidemark` skill says for every page.
-- Write the lead paragraph yourself, and keep `title`, `topic` and `summary` in `lesson.json` in step with the page.
-  Its `status` is `open` (what `lesson new` writes), `done` or `archived`, the statuses the library app shows; older lessons may still say `learning` or `understood`, which read as open and done.
+- Write the lead paragraph yourself, and run `tidemark meta` again when a revision changes the topic or the summary; the library takes the title from the page's `<title>`.
 - The first page reads in ten minutes: at most five sections and three figures; depth comes in later rounds.
 - Lesson-specific markup (recall cards, graded answers, links between lessons) is in `components.md` next to this file.
 - Teach in the style of the FastAPI tutorial:
@@ -52,11 +54,11 @@ A lesson is a page of the `tidemark` skill: read its `SKILL.md`, `figures.md` an
 
 ## 4. Hand over and the round trip
 
-- Give the link `tidemark lesson new` printed, which opens the lesson in the library app.
+- Give the link `tidemark url <path>` prints, which opens the lesson in the library app.
   Export writes to the clipboard only over HTTPS or on localhost; elsewhere it downloads a file.
 - Tell the user how to use it:
   select an unclear passage and comment on it, answer the recall cards without scrolling back, press Export and paste the result into the chat; after a revision, reload the same link.
 - When the export comes back, grade each recall answer in the chat as right, partly right or wrong, with one sentence on what was missing, and put the same grades into the page as graded-answer callouts, since the user rereads the page later without the chat.
 - Feedback sent from the library app on a phone ("Send to tutor") arrives as a message naming a feedback file and a job id: grade inside the page only, then run the job-done command the message gives.
 - Revise the same page in place: rewrite the sections behind wrong answers and comments, replace the answered recall cards with two new ones on the weakest point, and hand the link back.
-- Stop once the answers are right: set `"status": "done"` in `lesson.json`, and offer a short summary the user can keep in their own notes.
+- Stop once the answers are right: run `tidemark meta <path> --status done`, and offer a short summary the user can keep in their own notes.

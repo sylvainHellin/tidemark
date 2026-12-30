@@ -15,7 +15,7 @@ Three cards on the first page, each asking to explain, predict or apply; a revis
 
 ## Links between lessons
 
-`<a href="../YYYY-MM-DD_<slug>/">` links a related lesson; inside the library app, `report.js` turns such a link into a lesson switch, so the app's bar and review state follow.
+`<a href="../YYYY-MM-DD_<slug>/">` links a related lesson in the lessons folder, as any relative link to a page does; inside the library app the bar and the comments follow to the page it opens.
 Links to other sites open in a new tab.
 
 ## Graded answers (revision rounds)

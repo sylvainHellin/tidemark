@@ -6,7 +6,7 @@ Its default look is the Basenord palette (Palette D) with Inter and Inter Displa
 A page carries only content.
 All styling lives in `report.css` (fonts embedded) and one theme stylesheet, and `report.js` builds the top bar, outline, search, question controls and comment panel when the page loads.
 Report pages link these files by absolute `file://` path to this folder, so they open from disk in a Chrome-engine browser on the machine that holds the repo with no build step and no network access; Safari does not load those links for a page opened from disk and needs the server or the bundled copy; the server rewrites those links for the browsers it serves, and `bundle.py` makes a self-contained copy for anyone else.
-Lesson pages link them as `../_assets/`, a symlink in the lessons folder to this folder, which the server also serves at `/lessons/_assets/`.
+Older lesson pages link them as `../_assets/`, a symlink in the lessons folder to this folder, which the server answers at that address too.
 
 This README is the reference for the template itself; how an agent writes a good page (when to write one, structure, question cards, figures, the round trip) is the skill in `../skills/tidemark/`.
 
@@ -16,13 +16,13 @@ This README is the reference for the template itself; how an agent writes a good
 
 ## Files
 
-- `report.html`: the skeleton `tidemark new` copies, about 50 lines; `lesson.html`: the skeleton `tidemark lesson new` copies.
-  Both link the assets relatively, so they render in this folder as they are, and the commands point the links at the template and the configured theme.
+- `report.html`: the skeleton `tidemark new` copies, for a lesson too, about 50 lines.
+  It links the assets relatively, so it renders in this folder as it is, and the command points the links at the template and the configured theme.
 - `themes/`: `plain.css` (the look report.css defines, no overrides), `tum.css` (TUM corporate design), `basenord.css` (the Basenord brand, pinned).
 - `report.css`: tokens, components, print styles and the embedded woff2 fonts (about 250 KB, almost all fonts).
 - `report.js`: all behaviour, attached on `DOMContentLoaded` to plain semantic markup.
   The page loads it from `<head>` without `defer`, so the stored light or dark mode applies before the first paint.
-- `review-sync.js`: mirrors a lesson's answers, comments and notes to the server, so they follow the reader between devices; the library app loads it.
+- `review-sync.js`: mirrors a page's answers, comments and notes to the server, so they follow the reader between devices; the server adds it to every page it serves.
 - `rounds.js`: the Earlier rounds item of the More menu, which the server adds to a page that keeps rounds; it shows once the page has a round and lists each one with links to its read-only view (`?round=N`), its changes from the round before (`?round=N&compare=N-1`) and its export; it links to the changes since the latest round on the live page (`?compare=N`), compares two rounds picked in its From and To lists, and searches every round of the page for words, listing each hit with a snippet (main README, "Round history").
   In a compare view the server adds round N's page as the JSON block `#bn-compare-base`, and `report.js` marks the changes against it instead of the stored copy, without storing anything; there the marks start on and Mark as read is in neither the bar, the More menu nor the palette.
 - `bundle.py`: inlines report.css, the theme and report.js into one page for sharing, with the favicon, fonts and local images as data URIs, and optionally prints it to PDF.
@@ -36,7 +36,7 @@ Verify a change to `report.js` in a Chrome-engine browser (Ardia, Chrome) and in
 ## Themes
 
 A theme is a stylesheet linked after `report.css` that overrides its tokens (colours, `--heading`, `--font`, `--font-display`, `--font-features`) and nothing else; `themes/tum.css` is the model for a new one.
-`tidemark new` and `tidemark lesson new` link the theme the config names (`theme`, `lesson_theme`): a name from `themes/` or a path to any `.css` file; `tidemark new --theme <name>` overrides it for one page.
+`tidemark new` links the theme the config names (`theme`, or `lesson_theme` for a page in `lessons_dir`): a name from `themes/` or a path to any `.css` file; `tidemark new --theme <name>` overrides it for one page.
 To switch an existing page, change its theme `<link>` line.
 
 ## Make a page
@@ -60,7 +60,7 @@ Headings get ids from their text, tables get their frame, and code blocks get a 
 ## Content conventions
 
 - A page that teaches a concept, a method or how a system works carries `<meta name="tidemark-kind" content="lesson">` right after `<meta charset="utf-8">`; the library app shows it with the tag `lesson`, wherever it lives under the server's folders, and opens it in the same page reader as any other page, with Earlier and Later lesson in its More menu.
-  Without the line, or with another `content`, the page is a report; `lesson.html` carries it, `report.html` does not, and adding or removing the `lesson` tag in the app writes or removes the line.
+  Without the line, or with another `content`, the page is a report; `report.html` does not carry it, and adding or removing the `lesson` tag, in the app or with `tidemark tags`, writes or removes the line.
 - Start with `p.eyebrow` (project and kind of report), the `h1` naming the subject, `p.lede` whose first sentence states the finding, and `p.meta` holding `<span>` items such as the date and the sources.
 - Use `h2` for sections and `h3` for subsections; the outline is built from them.
   Headings inside callouts, cards, figures, key-figure cards, question cards and `details` stay out of the outline, as does any heading with class `bn-notoc`.
@@ -353,7 +353,7 @@ Cmd+K while focus is in the app, outside the page, opens the page's palette as w
 
 A small Vim mode works in the comment box, the general notes and the answer boxes of question cards (free text, Other and the comments on options).
 It is on by default with a mouse or trackpad and off by default on a touch screen (`pointer: coarse`).
-With `vim_default = false` in the config, `tidemark new` and `tidemark lesson new` write `data-vim-default="off"` on the `<html>` element, which turns the default off on every device.
+With `vim_default = false` in the config, `tidemark new` writes `data-vim-default="off"` on the `<html>` element, which turns the default off on every device.
 The Vim keys item of the More menu, ticked while on, switches it; the browser remembers the setting for every page, and it wins over the default.
 A comment box opens in insert mode, Esc switches to normal mode, and a tag on the line below the text box shows the mode.
 A box that regains focus always starts in insert mode, so letters typed into a box left in normal mode never run as commands (IME input such as Hangul bypasses the key handler and would otherwise mix with them).

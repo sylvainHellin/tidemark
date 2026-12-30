@@ -31,7 +31,7 @@ Status: accepted
 ## 2026-12-22 - Tidemark's data folder is one setting, and nothing in it is a page
 Why: the audit found round copies in `_data` listed as second pages and served as documents, which broke Send for the original page.
 Rule: the config key `data_dir` (default `<lessons_dir>/_data`) names the folder for items, comments, rounds and sends; every reader and writer uses it.
-Rule: the page walk and every document route skip that folder by folder identity, so other spellings and symlinks are caught too, and `/lessons/` refuses any `_data` segment in any case.
+Rule: the page walk and every document route skip that folder by folder identity, so other spellings and symlinks are caught too.
 Rule: a `data_dir` equal to or above a page root or `lessons_dir` is a config error.
 Rejected: moving the folder out of the lessons tree now (later units move data; this one only stops serving it).
 Source: Tidemark audit 2026-12-22, unit S0, approved plan.
@@ -149,7 +149,7 @@ Rule: ports 15443 and 16443 redirect to the same path and query on the new addre
 Rule: on the old ports /sw.js answers 200 with a worker that deletes the old origin's caches, unregisters itself and sends open windows to the same path on the new address, since a browser's update check of the app's offline worker cannot follow a redirect and the old worker would go on serving stale pages whose API calls fail across origins (source beside the Caddyfile in dotfiles, 2026-12-09).
 Rule: `tidemark page` addresses a section by an id the CLI writes from the heading text on first touch and keeps through renames, a question card by its data-id and an item by its data-item-id; a write checks a short content hash of the part it replaces.
 Rule: pages stay HTML files; the CLI, live reload, round history and permanent links add to the server and CLI without a rewrite.
-Rule: each stored Send to agent keeps a numbered round of its own, the page file's exact bytes at Send time and its export, under the id Send uses in `_data/rounds` (a permanent-link `data-doc-id`, a tutor lesson's, else the URL-derived id), with identical bytes stored once; earlier rounds are listed under Earlier rounds in the More menu and by `tidemark rounds`, and shown read-only at `?round=N` under a CSP sandbox that runs no script.
+Rule: each stored Send to agent keeps a numbered round of its own, the page file's exact bytes at Send time and its export, under the id Send uses in `_data/rounds` (a permanent-link `data-doc-id`, else the URL-derived id), with identical bytes stored once; earlier rounds are listed under Earlier rounds in the More menu and by `tidemark rounds`, and shown read-only at `?round=N` under a CSP sandbox that runs no script.
 Rule: the compare view of two rounds, or of a round and the live page (`?round=M&compare=N`, `?compare=N`), reuses report.js's change marks and runs only the template's report.js by a nonce new on each response, in a sandbox without same-origin and with `connect-src 'none'`, so it stores and sends nothing; the round search matches case-folded parts of words.
 Rule: live reload rebuilds the open page around the new `<main>` (`bn.liveUpdate` in `report.js`): it saves the reader's state, takes the old build down, builds the page again and restores the state with the scroll last; no DOM morph library, because `report.js` decorates `<main>` and keeps its state in closures and localStorage.
 Rejected: a public address with a login (the server trusts whoever reaches it and Send to agent starts agents); a Tailscale Services name (needs a tagged host); an extra Tailscale node (keeps the tail2702a7 name); headings whose address changes with their text.
@@ -264,25 +264,15 @@ Why: pages.json is keyed by URL while items.json is keyed by data-doc-id, so the
 Rule: `tidemark migrate-items`, run by hand, copies the fields of each pages.json URL that names an indexed page into that page's items.json entry (understood -> done, learning -> open), never over a field the entry already has.
 Rule: migrate-items runs once with the server stopped, since it is its own process and the items.json lock holds only within one process.
 Rule: a URL with no page now, or whose data-doc-id several pages share, is printed and dropped; pages.json is then renamed pages.json.migrated, so a second run does nothing; the server never runs the migration at start.
-Rule: lesson.json stays a live fallback for tutor lessons, since the tutor skill keeps writing it.
 Rejected: keeping the read-time fallback (it loses fields on a move); migrating at server start (an invisible write to Sylvain's data).
 Source: review of 8ed9c1c..one-list, dispatch brief from Sylvain's session, 2026-11-22.
-Status: accepted
-
-## 2026-11-18 - The /lessons/ route refuses dot files, dot segments and anything that resolves into _data
-Why: the route checked only that the resolved file stayed inside the lessons folder and refused _data by the raw request string, so /lessons/<lesson>/.env, /lessons/./_data/state.json and /lessons/<lesson>/../_data/state.json were served; a review of 0884177 found it.
-Rule: a /lessons/ request with a . or .. segment or a hidden() segment is refused before any route below it, _assets included.
-Rule: a lesson file is served only when its resolved path, relative to the resolved lessons folder, has no hidden() segment and no _data segment, so a symlink into _data is refused too.
-Rule: lesson pages, their figures and audio, and /lessons/_assets/ (the repo template) keep working; browsers send ../_assets/ already resolved to /lessons/_assets/.
-Rejected: a second hidden rule for lessons (hidden() from reports.py is the one rule).
-Source: dispatch brief from Sylvain's session, 2026-11-18.
 Status: accepted
 
 ## 2026-11-18 - What is served is decided by the file a path resolves to, after every symlink
 Why: the hidden-folder check read only the requested path, so a harmless-looking link (notes/link.html -> ../.git/config, a folder link notes/g -> ../.git, a link out of every root) served private content; a review found it on 60550a8 and its parent.
 Rule: a file is served only when its resolved path is inside a resolved root with no hidden() segment below it; reports.servable() is the one check for pages, assets, the listing and tidemark url and open.
 Rule: a link to a servable page keeps working at the link's URL and is listed once, under the target's own URL, so the target's comments keep syncing.
-Rule: the lessons folder's _assets link into the repo template keeps working through the template route, which runs before this check.
+Rule: the lessons folder's _assets link into the repo template keeps working, at its path under the root and at /lessons/_assets/, through the template route, which runs before this check.
 Rejected: refusing every symlink (links between servable folders are legitimate); following links only inside one root (a link to a servable file in another root is harmless).
 Source: dispatch brief from Sylvain's session, 2026-11-18.
 Status: accepted
@@ -316,8 +306,8 @@ Source: chat with Sylvain, 2026-11-15.
 Status: accepted
 
 ## 2026-11-11 - Lessons live in one central folder, ~/Documents/perso/03-resources/lessons, and the tutor skill writes there
-Why: the app indexes one folder; Syncthing already mirrors ~/Documents between the Mac and the home server.
-Rejected: keeping each lesson next to its topic and indexing all of ~/Documents (more code, slower index).
+Why: one place for the tutor's lessons and their figures; Syncthing already mirrors ~/Documents between the Mac and the home server.
+Rule: the folder is a habit of the tutor skill, not a condition: the lesson tag marks a lesson wherever the page lives (2026-12-30).
 Source: report comment export on 2026-11-10_tutor-library-review.html.
 Status: accepted
 
@@ -398,9 +388,9 @@ Status: accepted
 
 ## 2026-11-11 - A page carries the lesson tag by a marker line in its head, wherever it lives
 Why: many pages written outside the tutor skill teach a concept and belong with the lessons, and a marker inside the file travels with it through moves and Syncthing.
-Rule: `<meta name="tidemark-kind" content="lesson">` makes a page under the server's roots an in-place lesson; absent or any other value, it is a report.
-Rule: an in-place lesson has the slug page-<first 12 hex of the SHA-1 of its server URL>, and its status, projects, tags, topic, summary and title override live in <lessons_dir>/_data/items.json under the page's data-doc-id (else its URL), never in the page file (2026-11-22: the older URL-keyed pages.json is migrated once by tidemark migrate-items).
-Rule: the line is the page's lesson tag: adding or removing the tag lesson in the app writes or removes it (PATCH /api/items); pages in the lessons folder and tutor lessons keep their lesson tag.
+Rule: `<meta name="tidemark-kind" content="lesson">` gives a page under the server's roots the tag lesson; absent or any other value, it is a report.
+Rule: a lesson's status, projects, tags, topic, summary and title override live in <lessons_dir>/_data/items.json under the page's data-doc-id (else its URL), never in the page file (2026-11-22: the older URL-keyed pages.json is migrated once by tidemark migrate-items).
+Rule: the line is the page's lesson tag: adding or removing the tag lesson in the app writes or removes it (PATCH /api/items), for a page in the lessons folder too.
 Rejected: moving pages into the lessons folder (links into repos break, the page leaves its work); guessing the kind from headings (wrong both ways, the eyebrows are free text).
 Source: chat with Sylvain, 2026-11-11.
 Status: accepted
@@ -419,7 +409,7 @@ Status: accepted
 Why: Sylvain screens what still waits on him and what waits on an agent in one place; lessons and reports were two lists only because two older tools were merged on 2026-11-11.
 Rule: the app opens on the Open pages, newest change first, with the month board one tap away; tags are free and editable on every page, and lesson is one of them.
 Rule: Sent is set when Send to agent starts delivering the export; a Sent page goes back to Open when its file changes after that, ignoring writes the server made itself.
-Rule: tutor lessons map learning to Open and understood to Done; the status lives in items.json, never in the page file.
+Rule: the status lives in items.json, never in the page file.
 Rejected: keeping two kinds with a move between them; a Lesson switch as a special control (Sylvain asked for a general function, so it is a tag); naming the first status To review (Sylvain chose Open).
 Source: report comment export on 2026-11-21_agent-pages-next-steps.html.
 Status: accepted
@@ -454,7 +444,7 @@ Status: accepted
 
 ## 2026-11-25 - Every page opens in one reader, the page reader, and lesson is only a tag
 Why: the one list (2026-11-22) made lesson a tag, but a lesson still opened in its own reader with a second app bar above the page's bar, the title twice and two More menus.
-Decision: `#/r/<url>` reads every page, tutor lessons included; `#/l/<slug>` only goes on to it; text size, Hide the bar, Earlier and Later lesson and Copy link join the page's More menu; the lesson reader, its review bar, the app's copy of the review sync and the reader's revise-job state are removed (the page runs its own review sync, nothing in the app starts a revise job since Send to tutor went).
+Decision: `#/r/<url>` reads every page, lessons included; `#/l/<slug>` only goes on to it; text size, Hide the bar, Earlier and Later lesson and Copy link join the page's More menu; the lesson reader, its review bar, the app's copy of the review sync and the reader's revise-job state are removed (the page runs its own review sync, nothing in the app starts a revise job since Send to tutor went).
 Rejected: keeping two readers and only folding the lesson reader's bar into the page's bar, since the hidden split between lessons and other pages would stay.
 Status: accepted
 
@@ -470,7 +460,7 @@ Status: accepted
 ## 2026-11-26 - A page belongs to the project whose folders hold it, the folders named in the vault note
 Why: a project's page listed only the pages linked by hand, so the 27 pages in the OCDI repo's .sync showed under the tum/ocdi folder and one lesson under the project.
 Rule: a project's folders are its note's `repo:` and the paths under `pages:`; a page under one of them, or under a folder a symlink directly inside one points to (a repo's .sync and .agents), belongs to that project, the deepest folder winning.
-Rule: projects set by hand in the app (an entry with `projects` in items.json) replace the folder's, so unlinking a page keeps it out; `tidemark lesson new` guesses by the same folders.
+Rule: projects set by hand in the app (an entry with `projects` in items.json) replace the folder's, so unlinking a page keeps it out.
 Rejected: a `[projects]` table in config.toml (a project described in two places, against the vault as the source of truth for projects).
 Source: chat with Sylvain, 2026-11-26.
 Status: accepted
@@ -532,4 +522,15 @@ Why: the reading stories had two houses on the screen, their own over the pictur
 Rule: a press on the house in the bar of `#/app/<url>` sends the app's window a cancelable `tidemark:home` event; an app that goes back a step inside itself calls `preventDefault()`, else the house leads to the list. A press with a modifier key opens the list as a link does. The frame carries `data-tidemark-home`, by which an app knows that it is asked and can leave out its own home button; an older Tidemark still open on a device lacks it.
 Rejected: the app hiding its own house with the bar unchanged (a child in the middle of a story would land in the list of reports).
 Source: Sylvain's request in the pi session of 2026-12-30.
+Status: accepted
+
+## 2026-12-30 - A lesson is a page like any other, with one address, one id, one entry and one comment record
+Why: lessons had their own address, their own keys and a lesson.json beside the page, so every feature had a second branch for them, and a page that became a lesson lost sight of its comments; Sylvain wants one single way of serving pages, with lesson only a tag to find them.
+Rule: a page has one URL (its path under a root), one id (its data-doc-id, else its URL), one entry in items.json and one record in review/pages/; nothing in the server or the CLI asks whether it is a lesson, except to filter the list by the tag, for the lesson jobs, and for the lesson_theme of a page `tidemark new` writes in lessons_dir.
+Rule: a lessons_dir that lies in no root is served as the root `lessons`.
+Rule: `/lessons/<slug>/...`, `/lessons/page-<hash>` and `#/l/<slug>` only redirect to the page, the query kept, and `/api/lessons/<slug>/review` is another name of the page's comment record, for tabs open during the deploy; nothing writes these addresses any more.
+Rule: `tidemark new`, `tidemark tags --add lesson` and `tidemark meta` make a lesson; `tidemark lesson new` and lesson.json are gone.
+Rule: the migrate step lessons-are-pages moves the old entries, comments, rounds and sends to the page's own id; where an old and a new record both exist, it keeps both and names them.
+Rejected: keeping /lessons/ as a second address of the same page (two addresses split links, offline copies and history); reading lesson.json as a fallback (two places for one field, and rules for which of them wins).
+Source: Sylvain's instruction in the pi session of 2026-12-30; plan of 2026-12-22, decision 1.
 Status: accepted

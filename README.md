@@ -4,8 +4,8 @@
 
 HTML pages an agent writes for a person to read and comment on.
 A page is a report, for an answer too long for the chat, or a lesson, which teaches a topic.
-The app shows every page in one list, each with one status (open, sent, done, archived) and free tags; a lesson carries the tag `lesson`.
-A page under the server's roots carries it when its head has `<meta name="tidemark-kind" content="lesson">`, so the tag travels with the file, and the tutor's lessons always carry it.
+The app shows every page in one list, each with one status (open, sent, done, archived) and free tags; a lesson is a page with the tag `lesson`, which only filters the list.
+A page carries that tag when its head has `<meta name="tidemark-kind" content="lesson">`, so the tag travels with the file.
 A page with `<meta name="tidemark-kind" content="app">` is an app of its own: it is in no list, and has an entry in the sidebar and the phone's header menu that opens it under a bar with only its title.
 The frame carries `data-tidemark-home`, and the house in that bar first sends the app's window a `tidemark:home` event; an app that shows more than its start goes back a step itself and calls `preventDefault()`, else the house leads to the list.
 `<meta name="tidemark-icon" content="book-open">` gives that entry an open book instead of the window; further names go into `APP_ICONS` in `apps/ui/src/components/shell.tsx`.
@@ -20,10 +20,10 @@ Sylvain Hellin built the page template, the `tidemark` CLI and the skills.
 
 ## Parts
 
-- `template/`: `report.css`, `report.js`, the page and lesson skeletons, `themes/` (plain, tum, basenord) and `review-sync.js`; its README documents every component and what the reader can do.
+- `template/`: `report.css`, `report.js`, the page skeleton, `themes/` (plain, tum, basenord) and `review-sync.js`; its README documents every component and what the reader can do.
 - `skills/tidemark/`, `skills/tutor/`: the agent skills for report pages and for lessons.
 - `src/tidemark/`: the `tidemark` CLI and its config module (stdlib and PyYAML).
-- `src/tidemark/server/`: the standard-library HTTP server behind `tidemark serve` (`app.py`), the page index (`reports.py`), the one list with its status and tag store (`library.py`) and the link inbox and agent jobs (`jobs.py`); it serves `template/` at `/_template/` and `/lessons/_assets/`, and the app theme's tokens for the app at `/api/theme.css` (`theme.py`).
+- `src/tidemark/server/`: the standard-library HTTP server behind `tidemark serve` (`app.py`), the page index (`reports.py`), the one list with its status and tag store (`library.py`) and the link inbox and agent jobs (`jobs.py`); it serves `template/` at `/_template/` and at the `_assets/` of the lessons folder, and the app theme's tokens for the app at `/api/theme.css` (`theme.py`).
 - `apps/ui/`: the React app, one build laid out for desktop and phone, in the colours and fonts of the app theme and in the light or dark mode the pages use; `dist/` is built on the machine that serves it.
 - `scripts/job_done.py`: the agent reports a finished job; `scripts/migrate_template_links.py`: points pages at `template/` instead of an old template folder (the report-html folder, or the repo before its rename).
 
@@ -50,17 +50,17 @@ tidemark config      # prints the effective configuration
 The config is `~/.config/tidemark/config.toml` (`TIDEMARK_CONFIG` overrides the path); every key has a default, so an empty file works on localhost, and `config.example.toml` explains each key.
 The keys a new machine usually sets:
 
-- `lessons_dir`: the folder that holds the lessons.
+- `lessons_dir`: the folder new lessons go to, whose pages get `lesson_theme`; when it lies in no root, the server publishes it as the root `lessons`.
 - `data_dir`: the folder of the server's state (comments, statuses, sends, rounds), by default `<lessons_dir>/_data`; it may lie in a root or in `lessons_dir`, but not be or hold one; to change it, stop the server and move the old folder there.
 - `theme`, `lesson_theme` and `app_theme`: `plain`, `tum`, `basenord`, or the path to any stylesheet that overrides the template's tokens; `app_theme` gives the library app its colours and fonts and defaults to `lesson_theme`.
 - `figure_backend`: `matplotlib`, `texfig` (with `texfig_dir`), or `none`.
 - `[roots]` and `base_url`: the folders the server publishes and the address it is reached at, for the links `tidemark url` prints.
-- `vault`: an Obsidian vault whose open project notes group the lessons; unset, lessons have no projects.
+- `vault`: an Obsidian vault whose open project and area notes group the pages; unset, pages have no projects.
 
 ## Use
 
 ```bash
-tidemark new <path.html> [--title T] [--id slug] [--theme T]   # report page from template/report.html
+tidemark new <path.html> [--title T] [--id slug] [--theme T]   # page from template/report.html, a lesson too
 tidemark session <path> [--add [ID]]                           # agent sessions that wrote a page (add the current one)
 tidemark open <path>                                           # open the server's copy (Mac), or queue it for the Mac
 tidemark url <path> [--direct]                                 # permanent server link of a page under a configured root
@@ -68,6 +68,7 @@ tidemark rounds <path> [--json]                                # the page's earl
 tidemark rounds <path> --diff N[..M]                           # text diff of round N-1 to N, N to M, or N to the page now (N..)
 tidemark rounds <path> --grep WORDS [--json]                   # rounds whose page or export holds every word, with a snippet
 tidemark tags <path> [--add TAG]... [--remove TAG]... [--json]  # the page's tags, changed first through the running server
+tidemark meta <path> [--title T] [--topic T] [--summary S] [--project ID]... [--status S] [--json]   # its fields in the library, through the running server
 tidemark shot <path> [--mode light|dark|both] [--width PX] [--full] [--out DIR] [--timeout S]   # PNG pictures of the loaded page, paths printed
 tidemark page outline <path> [--depth N] [--find TEXT|/RE/] [--json]   # sections, question cards and items with address, hash, size
 tidemark page get <path> <address>                             # a part's hash, then its exact source (sec:id, q:id, item:id)
@@ -80,7 +81,6 @@ tidemark page move <path> <address> --before|--after ADDR --if-hash H   # move a
 tidemark page move <path> <address> --into ADDR --first|--last --if-hash H   # move a part inside another
 tidemark page patch <path> <address> --if-hash H --old S --new S        # replace the one S found in the part
 tidemark drain                                                 # Mac LaunchAgent: open the queued pages
-tidemark lesson new <slug> --title T [--project ID] [...]      # lesson folder in lessons_dir
 tidemark fig build <file.tex|file.py>                          # figure via tex-fig or matplotlib
 tidemark config                                                # effective configuration
 tidemark migrate-items                                         # once, with the server stopped: _data/pages.json into _data/items.json
@@ -88,6 +88,8 @@ tidemark migrate [--list]                                      # run (or list) t
 ```
 
 New pages link `template/` by `file://` path, with the theme and the Vim keys default from the config, so they open from disk with no server.
+The page's id is its file name, or its folder's name for an `index.html`, unless `--id` gives one; a page in `lessons_dir` gets the `lesson_theme`.
+A lesson is made in two steps: `tidemark new <lessons_dir>/<YYYY-MM-DD>_<slug>/index.html --title T`, then `tidemark tags <path> --add lesson`.
 They record the id of the agent session that wrote them (`$TIDEMARK_SESSION`, else pi's `$PI_SESSION_ID`, else Amp's `$AMP_CURRENT_THREAD_ID`) in `<meta name="tidemark-session">`, and the comment export repeats it, so an agent in a later session can look up the conversation behind the page.
 The line lists the sessions oldest first; `session --add` of a session the line already names moves it to the end, so the last id is the newest.
 A pi-subagents child never records its own session: the bash of a child has the child's `$PI_SESSION_ID`, so `tidemark` follows its session file's `parentSession` header to the first session that is no subagent (the one that dispatched it), and records nothing when that chain breaks.
@@ -109,30 +111,31 @@ The browser tests (`tests/test_browser.py`) open pages in headless Chromium and 
 
 ## Where things live
 
-- Lessons: `<lessons_dir>/<YYYY-MM-DD>_<slug>/` with `index.html`, `lesson.json` and `figures/`; `<lessons_dir>/_assets` is a symlink to `template/` (`tidemark lesson new` creates it).
+- Lessons: `<lessons_dir>/<YYYY-MM-DD>_<slug>/index.html` with its figures beside it, though a page anywhere under a root can carry the lesson tag.
+  Older lessons link the template as `../_assets/`, a symlink in `lessons_dir` to `template/`; the server answers that address with the template although the link leaves the root.
 - Server state (review sync, inbox, jobs, statuses and tags, Send to agent): the configured `data_dir`, by default `<lessons_dir>/_data/` and written `_data/` below; no file in it is listed or served, whichever symlink or root leads there.
 - Send to agent: `_data/agents/<session>.json`, one per pi registered with the server; `_data/sends/<send id>.json` with the export beside it as `<send id>.md`.
 - Round history: `_data/rounds/<page id>/`, one folder per page under the id Send to agent uses, with `rounds.json` (number, time, send ids, hash, size, URL and path of each round), `pages/<sha256>.html` (the page file's exact bytes, once per distinct content) and `exports/<n>.md` (the export round n sent).
-- Status, tags, projects, topic and summary of every page: `_data/items.json`, keyed by the page's `data-doc-id` (its URL when it has none, `tutor:<slug>` for a tutor lesson), so a page that keeps its id keeps them through a move; the lesson tag of a page under a root is its marker, in the file.
-  Only a change through the server's `PATCH api/items` writes it, from the app or from `tidemark tags`, and only the fields it sets.
+- Status, tags, projects, topic and summary of every page: `_data/items.json`, keyed by the page's `data-doc-id` (its URL when it has none), so a page that keeps its id keeps them through a move; the lesson tag is the marker in the page's file.
+  Only a change through the server's `PATCH api/items` writes it, from the app, `tidemark tags` or `tidemark meta`, and only the fields it sets.
   `tags` replaces a page's tags; `add_tags` and `remove_tags` change only the tags they name, on the tags stored when the server writes, so a tag set elsewhere meanwhile stays (`tidemark tags` and the app's Add to reading list and Add to task list send these).
-  Every other field of a tutor lesson comes from its `lesson.json` (status `open`, `done` or `archived`; `learning` and `understood` still read as open and done), which the server reads and never writes.
+  A `lesson.json` beside an older lesson is no longer read: `tidemark migrate` copied its fields into `items.json`.
   The older URL-keyed `_data/pages.json` is not read for the list: `tidemark migrate-items`, run once by hand with the server stopped (its `items.json` lock holds only within one process), copies the entry of each URL that names a page today into `items.json` under that page's key (`understood` becomes `done`, `learning` becomes `open`, a field `items.json` already has stays), prints and drops the URLs with no page now, and renames the file `pages.json.migrated`.
-  A `lesson.json` the tutor rewrites after a change in the app wins for each field whose value it changed.
-  A field the tutor changes and later changes back to its value at that change in the app, with no app change between, shows the app's older value again, since it looks like a rewrite that left the field alone.
-- Comments, answers and notes of every page the server serves: `_data/review/` (lessons by slug, report pages under `pages/` by their `data-doc-id`); a page opened as a file keeps them in that browser only.
+- Comments, answers and notes of every page the server serves: `_data/review/pages/`, one file per page under its `data-doc-id`, or an id made from its URL when it has none; a page opened as a file keeps them in that browser only.
 - Projects: the open notes in `<vault>/02-areas/` and `<vault>/01-projects/`; the id is the note name.
-  A note's folders are its `repo:` and the paths under `pages:` (one path or a list); a page under one of them, or under a folder a symlink directly inside one points to (a repo's `.sync` and `.agents`), belongs to that project, the deepest folder winning, and `tidemark lesson new` run inside one links the lesson to it.
+  A note's folders are its `repo:` and the paths under `pages:` (one path or a list); a page under one of them, or under a folder a symlink directly inside one points to (a repo's `.sync` and `.agents`), belongs to that project, the deepest folder winning.
   Links set in the app replace the folder's: unlinking a page keeps it out of the project.
 
 ## Serve
 
-The server publishes the configured roots, the lessons and the library app (the one list of pages); it has no login.
+The server publishes the configured roots and the library app (the one list of pages); it has no login.
+Every page, a lesson included, has one address, its path under its root: `/<root>/<path>`.
+Links from when lessons had addresses of their own still work: `/lessons/<slug>/`, a file below it and `/lessons/page-<hash>` answer with a permanent redirect to the page or file, the query kept, and the app's `#/l/<slug>` goes on to the page.
 Under a root it serves pages and the files they link, never hidden folders (`.git`, `.agents`, dotfiles) or build folders (`node_modules`, `dist`, ...), with one exception: a repo's `.sync/`, where agents save the pages a person reads.
 An HTML file that a listed page links, in a folder below that page's folder at any depth, is part of the page: served but not listed; a file linked only from such a file stays listed.
 A symlink is judged by the file it resolves to, so a link into a hidden folder or out of every root is refused, and a link to a servable page is listed once, under the target's own URL.
 
-`/p/<id>` is a page's permanent link: a 302, never cached, to the page whose `data-doc-id` is `<id>`, or to the tutor lesson whose slug it is, opened in the app's reader (`/#/r/<url>`) under the app's bar, as a link from the list opens it.
+`/p/<id>` is a page's permanent link: a 302, never cached, to the page whose `data-doc-id` is `<id>`, opened in the app's reader (`/#/r/<url>`) under the app's bar, as a link from the list opens it.
 With a query string (`?round=N`, `?theme=`) it goes to the page itself, the query kept.
 A permanent link clicked in a page open in the app's reader opens its page in that same reader, online and offline: the app the redirect loads into the reader's frame hands its route to the reader around it and does not start.
 An ordinary link in such a page to another page of the library (a relative link) moves the reader's route to that page once the frame has loaded it, without loading it again or adding a history entry, so the app's title, the status in the page's bar and Copy link follow it, and Back and Forward move the route with the frame.
@@ -198,7 +201,7 @@ The template's files, images and fonts, and the app's theme, come from the saved
 Download for offline in a page's More menu saves the page with the images it references.
 Installed on the Home Screen or as a desktop app, and not in a browser tab, it also downloads every Open page with what it references, the pages changed last first and up to 150 MB, when the list loads and again on reconnecting or returning to the app, at most every 30 minutes; the Save Open pages offline switch (sidebar, or the phone's header menu) turns that off, for instance on a cellular-heavy day.
 A page that leaves the Open list or no longer fits the 150 MB is removed again, unless it was opened or saved with Download for offline.
-Offline, a permanent link `/p/<id>` still opens: the worker redirects it, as the server would, to the app's reader on the saved page whose `data-doc-id` is `<id>`, or on the saved tutor lesson with that slug, and with a query string to that page itself.
+Offline, a permanent link `/p/<id>` still opens: the worker redirects it, as the server would, to the app's reader on the saved page whose `data-doc-id` is `<id>`, and with a query string to that page itself.
 That reader is the one at `/app/` when the worker saved only the phone entry point's app, as on a Web Clip, and the root's otherwise.
 In that case the root itself, where the house of a page opened alone leads, goes to `/app/` too.
 A page that moved and was saved under both addresses opens at the one the server sent last, and so does an id two live pages share, where the server would answer 409; the worker shows its offline notice when no saved page has the id, when the saved copies' dates cannot tell them apart, and for the template's placeholder id `report-slug`.
@@ -261,7 +264,7 @@ The Paseo command lines are the config's `[harness.paseo]` keys, Amp's is `[harn
 Each send the server stores keeps a numbered, timed round of its own: the page file's exact bytes when the reader clicked Send and the export it sent, under `_data/rounds/<page id>/`.
 That includes a send that later ends as `failed`, or as `confirm` when no agent turns up after the start grace; a send answered at once with `confirm` keeps no round.
 The same send id asked again (an HTTP retry) returns its round instead of adding one, and rounds with the same bytes share one stored copy, named by its sha256.
-The page id is the one Send to agent uses: a `data-doc-id` fit for a permanent link, a tutor lesson's, or else the id derived from the page's URL, whose rounds stay behind if the page moves.
+The page id is the one Send to agent uses: a `data-doc-id` fit for a permanent link, or else the id derived from the page's URL, whose rounds stay behind if the page moves.
 `GET /api/rounds?page=<page id>` lists the rounds, newest first; `GET /api/rounds/<page id>/<n>` answers round n's page file as plain text and `GET /api/rounds/<page id>/<n>/export` its export.
 `<page url>?round=N` shows round N read-only: a banner from the server reads "Round N of M" with its date and links to the live page, the rounds before and after it and the export.
 The view is inert: it comes with a Content-Security-Policy sandbox that runs no script, so the archived page keeps no answers, sends nothing and writes nothing, and the service worker never caches it.

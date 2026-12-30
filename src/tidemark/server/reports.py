@@ -9,8 +9,8 @@ rewrites them to its own URLs on the way out.
 A page carries the lesson tag when its head has <meta name="tidemark-kind" content="lesson"> (KIND_META).
 The index lists unmarked pages in `pages` (/index.json); `entries` holds every listed page with its storage key, which
 the library (library.py) turns into the one list of GET /api/items, a marked page with a `slug` (inplace_slug(url)) for
-the lesson jobs. set_kind() adds or removes
-the marker line in a page's text and write_kind() writes it to the file (the lesson tag in PATCH /api/items).
+the lesson jobs. set_kind() adds or removes the marker line in a page's text and write_kind() writes it to the file
+(the lesson tag in PATCH /api/items).
 
 A page marked <meta name="tidemark-kind" content="app"> is an app of its own (the "apps" of GET /api/items): in
 neither list, with a sidebar entry in the library app; its review record stays, so it can store its state there.
