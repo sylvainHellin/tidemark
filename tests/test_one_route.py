@@ -10,6 +10,8 @@ import http.client
 import io
 import json
 import os
+import re
+import shutil
 import tempfile
 import threading
 import unittest
@@ -128,8 +130,6 @@ class LessonsArePages(Folders):
         self.assertEqual((status, headers["Location"]), (302, "index.html"))
         self.assertEqual(self.ask("/lessons/_assets/report.css")[0], 200)
 
-
-class OldAddresses(Folders):
     def test_lessons_in_a_folder_that_their_root_hides_get_a_root_of_their_own_too(self):
         hidden = self.docs / ".lessons"
         self.lessons.rename(hidden)
@@ -143,6 +143,8 @@ class OldAddresses(Folders):
         self.assertEqual(self.ask(url)[0], 200)
         self.assertIn(f'href="{url}"', self.ask("/documents/area/from.html")[2].decode())
 
+
+class OldAddresses(Folders):
     """Links to lessons from before they were ordinary pages."""
 
     def follow(self, path: str) -> str:
@@ -314,14 +316,146 @@ class Migration(Folders):
         self.assertEqual([(r["n"], r["url"]) for r in found], [(1, URL)])
         self.assertEqual(self.read(f"rounds/{self.rid}/rounds.json")["doc_id"], SLUG)
 
-    def test_two_comment_records_are_both_kept_and_named(self):
-        shown = self.put(f"review/{SLUG}.json", {"updated": 5, "data": {"notes": "shown"}}).read_bytes()
-        beside = self.put(f"review/pages/{self.rid}.json", {"updated": 9, "data": {"notes": "other"}}).read_bytes()
+    def state(self) -> dict[str, bytes]:
+        return {str(p.relative_to(self.docs)): p.read_bytes() for p in self.docs.rglob("*")
+                if p.is_file() and p.name != "migrations.json"}
+
+    def refused(self, *named: str):
+        """The step does not start: both --list and the run say why, and no file changes."""
+        before = self.state()
+        for argv in (["migrate", "--list", "--json"], ["migrate"]):
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(config, "load", return_value=self.cfg), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+                cli.main(argv)
+            for text in named:
+                self.assertIn(text, err.getvalue())
+        self.assertEqual(self.state(), before)
+        self.assertFalse((self.data / "migrations.json").exists())
+
+    def rounds_of(self, rid: str, key: str, note: str = "") -> Path:
+        return self.put(f"rounds/{rid}/rounds.json", {"page": rid, "key": key, "doc_id": None, "note": note, "rounds": [
+            {"n": 1, "at": 5, "sends": ["s1"], "sha256": "ab", "url": f"/lessons/{SLUG}/"}]})
+
+    def test_everything_ambiguous_is_listed_at_once_and_no_file_is_touched(self):
+        self.page.write_text(LESSON.replace('<meta name="tidemark-kind" content="lesson">\n', ""))  # a marker to write
+        self.put("items.json", {self.former: {"status": "done", "tags": ["old"], "updated": 1},
+                                SLUG: {"status": "archived", "tags": ["old"], "updated": 2}})
+        self.put(f"review/{SLUG}.json", {"updated": 5, "data": {"notes": "old"}})
+        self.put(f"review/pages/{self.rid}.json", {"updated": 9, "data": {"notes": "new"}})
+        self.rounds_of(self.former_rid, self.former)
+        self.rounds_of(self.rid, SLUG)
+        self.refused("status", f"review/{SLUG}.json", f"rounds/{self.former_rid}")
+
+    def test_an_unreadable_file_stops_the_step(self):
+        for rel in ("items.json", f"review/{SLUG}.json", f"review/pages/{self.rid}.json", f"rounds/{self.former_rid}/rounds.json",
+                    "sends/s1.json", f"../{SLUG}/lesson.json"):
+            with self.subTest(rel):
+                self.put(f"review/{SLUG}.json", {"updated": 5, "data": {}})
+                path = self.put(rel, {})
+                path.write_text('{"updated": 5, "da')
+                self.refused(path.name)
+                path.unlink()
+
+    def test_an_id_that_several_pages_have_stops_the_step(self):
+        self.put(f"review/{SLUG}.json", {"updated": 5, "data": {}})
+        self.write("area/copy.html", LESSON)
+        self.refused(SLUG, "/documents/area/copy.html")
+        (self.data / "review" / f"{SLUG}.json").unlink()
+        self.page.unlink()
+        self.write("area/other.html", LESSON)
+        self.put(f"review/{reports.inplace_slug('/documents/area/copy.html')}.json", {"updated": 5, "data": {}})
+        self.refused("/documents/area/other.html", "/documents/area/copy.html")
+
+    def test_a_lesson_whose_id_is_not_its_folders_name_keeps_its_records_unless_another_page_has_that_name(self):
+        self.page.write_text(LESSON.replace(f'data-doc-id="{SLUG}"', 'data-doc-id="rows"'))
+        self.put(f"review/{SLUG}.json", {"updated": 5, "data": {}})
+        other = self.write("area/other.html", LESSON)
+        self.refused(URL, "/documents/area/other.html")
+        other.unlink()
+        self.migrate()
+        self.assertTrue((self.data / f"review/pages/{reports.review_id('rows')}.json").exists())
+
+    def test_equal_records_and_entries_are_one(self):
+        same = {"updated": 5, "data": {"notes": "same"}}
+        self.put("items.json", {self.former: {"status": "done", "updated": 1}, SLUG: {"status": "done", "topic": "T", "updated": 2}})
+        self.put(f"review/{SLUG}.json", same)
+        self.put(f"review/pages/{self.rid}.json", same)
+        self.migrate()
+        self.assertEqual(self.read("items.json"), {SLUG: {"projects": [], "status": "done", "topic": "T", "updated": 2}})
+        self.assertEqual(self.read(f"review/pages/{self.rid}.json"), same)
+        self.assertFalse((self.data / "review" / f"{SLUG}.json").exists())
+
+    def test_a_lesson_that_moved_or_is_part_of_another_page_takes_its_state_along(self):
+        def moved():
+            self.page.rename(self.docs / "moved.html")
+
+        def part():
+            self.write("lessons/index.html", f'<html data-doc-id="all"><body><a href="{SLUG}/index.html">one</a></body></html>')
+        for change in (part, moved):
+            with self.subTest(change.__name__):
+                self.put("items.json", {self.former: {"status": "done", "updated": 1}})
+                self.put(f"review/{SLUG}.json", {"updated": 5, "data": {}})
+                self.rounds_of(self.former_rid, self.former)
+                change()
+                self.migrate()
+                self.assertEqual(self.read("items.json")[SLUG]["status"], "done")
+                self.assertTrue((self.data / f"review/pages/{self.rid}.json").exists())
+                self.assertEqual(self.read(f"rounds/{self.rid}/rounds.json")["key"], SLUG)
+                shutil.rmtree(self.data)
+
+    def test_records_whose_page_is_gone_stay_and_are_listed(self):
+        gone = "2026-01-02_gone"
+        self.put("items.json", {f"tutor:{gone}": {"status": "done", "updated": 1}})
+        self.put(f"review/{gone}.json", {"updated": 5, "data": {}})
+        self.rounds_of(reports.review_id(f"tutor:{gone}"), f"tutor:{gone}")
+        before = self.state()
         out = self.migrate()
-        pages = self.data / "review" / "pages"
-        self.assertEqual((pages / f"{self.rid}.json").read_bytes(), shown)
-        self.assertEqual((pages / f"{self.rid}.json.before-lessons-are-pages").read_bytes(), beside)
-        self.assertIn("two records of one page", out)
+        self.assertEqual({k: v for k, v in self.state().items() if k in before and k != "lessons/_data/items.json"},
+                         {k: v for k, v in before.items() if k != "lessons/_data/items.json"})
+        self.assertEqual(self.read("items.json")[f"tutor:{gone}"], {"status": "done", "updated": 1})
+        for named in ("items.json", f"review/{gone}.json", f"rounds/{reports.review_id(f'tutor:{gone}')}"):
+            self.assertRegex(out, f"left.*{re.escape(named)}")
+
+    def test_a_run_cut_off_after_any_write_is_finished_by_the_next(self):
+        self.page.write_text(LESSON.replace('<meta name="tidemark-kind" content="lesson">\n', ""))
+        self.lesson_json(topic="T", title="Old title")
+        self.write("area/marked.html", LESSON.replace(SLUG, "marked"))
+        # the title is the page's own, so it is not kept: a rerun must not take lesson.json's older one instead
+        self.put("items.json", {self.former: {"status": "done", "title": "A lesson", "updated": 2000,
+                                              "lesson": {"topic": "T", "title": "Old title"}}})
+        self.put(f"review/{SLUG}.json", {"updated": 5, "data": {"notes": "n"}})
+        self.put(f"review/{reports.inplace_slug('/documents/area/marked.html')}.json", {"updated": 6, "data": {}})
+        self.rounds_of(self.former_rid, self.former)
+        self.put("sends/s1.json", {"key": self.former, "page": self.former_rid, "url": f"/lessons/{SLUG}/"})
+        start = self.home / "start"
+        shutil.copytree(self.docs, start, symlinks=True)
+        self.migrate()
+        done = self.state()
+        self.assertNotIn("title", self.read("items.json")[SLUG])
+        real, cuts = os.replace, 0
+        while True:
+            shutil.rmtree(self.docs)
+            shutil.copytree(start, self.docs, symlinks=True)
+            left = cuts + 1
+
+            def replace(path, to):
+                nonlocal left
+                result = real(path, to)
+                left -= 1
+                if left == 0:
+                    raise KeyboardInterrupt
+                return result
+            try:
+                with mock.patch.object(os, "replace", replace):
+                    self.migrate()
+                break  # fewer writes than that
+            except KeyboardInterrupt:
+                cuts += 1
+            (self.data / "migrations.json").unlink(missing_ok=True)
+            self.migrate()
+            self.assertEqual(self.state(), done, f"cut after write {cuts}")
+        self.assertGreaterEqual(cuts, 7, "the marker, items, two reviews, the rounds folder and its index, a send")
 
     def test_a_marked_page_elsewhere_keeps_its_comments_under_its_own_id(self):
         self.write("area/marked.html", LESSON.replace(SLUG, "marked"))
@@ -329,13 +463,11 @@ class Migration(Folders):
         marked, plain, gone = (reports.inplace_slug(f"/documents/area/{n}.html") for n in ("marked", "plain", "gone"))
         for slug in (marked, plain, gone):
             self.put(f"review/{slug}.json", {"updated": 1, "data": {"notes": slug}})
-        newer = self.put(f"review/pages/{reports.review_id('plain')}.json", {"updated": 2, "data": {}}).read_bytes()
         out = self.migrate()
-        self.assertEqual(self.read(f"review/pages/{reports.review_id('marked')}.json")["data"], {"notes": marked})
-        self.assertEqual((self.data / "review" / "pages" / f"{reports.review_id('plain')}.json").read_bytes(), newer)
-        for slug in (plain, gone):
-            self.assertTrue((self.data / "review" / f"{slug}.json").exists())
-            self.assertIn(slug, out)
+        for name, slug in (("marked", marked), ("plain", plain)):
+            self.assertEqual(self.read(f"review/pages/{reports.review_id(name)}.json")["data"], {"notes": slug})
+        self.assertTrue((self.data / "review" / f"{gone}.json").exists())
+        self.assertIn(gone, out)
 
     def test_an_unmarked_lesson_gets_the_marker_is_announced_and_keeps_its_date(self):
         self.page.write_text(LESSON.replace('<meta name="tidemark-kind" content="lesson">\n', ""))
@@ -402,9 +534,6 @@ class Commands(Folders):
         with self.assertRaises(SystemExit):
             self.cli("tags", str(page), "--add", "task-list")
 
-
-if __name__ == "__main__":
-    unittest.main()
     def test_an_app_gets_no_lesson_tag_without_the_server_either(self):
         self.cfg.base_url = "http://127.0.0.1:9"
         page = self.write("area/app.html", LESSON.replace(SLUG, "app").replace('content="lesson"', 'content="app"'))
@@ -414,3 +543,6 @@ if __name__ == "__main__":
                 self.cli("tags", str(page), option, "lesson")
         self.assertEqual(page.read_bytes(), before)
 
+
+if __name__ == "__main__":
+    unittest.main()

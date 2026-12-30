@@ -13,7 +13,7 @@ import re
 import sys
 import traceback
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import Config
@@ -26,12 +26,15 @@ class Step:
     title: str
     files: Callable[[Config], list[Path]]  # every file `run` would write or create outside data_dir, saved whole
     run: Callable[[Config], None]
+    # raises when `run` could not finish, and writes nothing: --list calls it, so a deploy stops before activation
+    check: Callable[[Config], object] = lambda cfg: None
 
 
 # ---------- lessons-are-pages: a lesson had its own URL (/lessons/<slug>/), its own key (tutor:<slug>), a lesson.json
 # ---------- and comments in review/<slug>.json; a marked page elsewhere had its comments in review/page-<hash>.json
 
 LESSON_DIR = re.compile(r"\d{4}-\d{2}-\d{2}_[a-z0-9][a-z0-9-]{0,80}")
+FORMER = "tutor:"
 
 
 def _json(path: Path) -> dict:
@@ -71,102 +74,170 @@ def _former_entry(folder: Path, stored: dict) -> dict:
     seen = seen if isinstance(seen, dict) else {}
     newer = path.exists() and path.stat().st_mtime > float(stored.get("updated") or 0)
     wins = {k: v for k, v in lesson.items() if k in stored and (k not in seen or seen[k] != v)} if newer else {}
-    entry = {"projects": [], **lesson, **stored, **wins}
+    entry = {**lesson, **stored, **wins}
     if "status" in wins:
         entry.pop("sent_at", None)
     return entry
 
 
-def _move_review(old: Path, new: Path, lesson: bool) -> None:
-    """Put a lesson's comments where every page has them. Two records: the one the page showed until now is the page's
-    (the old one, unless the page is no lesson any more), and the other stays beside it, named in the report."""
-    if not old.exists():
-        return
-    if new.exists():
-        if not lesson:
-            print(f"  kept {old}: its page is no lesson now and has comments of its own in {new}")
-            return
-        aside = new.with_name(new.name + ".before-lessons-are-pages")
-        if aside.exists():
-            raise ValueError(f"{old}, {new} and {aside} all exist")
-        new.replace(aside)
-        print(f"  two records of one page: {old.name} is now {new}, whose former content is in {aside}")
-    new.parent.mkdir(parents=True, exist_ok=True)
-    old.replace(new)
+@dataclass
+class Plan:
+    """What the step does, worked out before its first write."""
+    unmarked: list[Path]
+    items: dict | None = None  # the new items.json, None when it stays
+    reviews: list[tuple[Path, Path]] = field(default_factory=list)  # (old, new)
+    rounds: list[tuple[Path, Path, dict]] = field(default_factory=list)  # (old folder, new folder, new index)
+    sends: list[tuple[Path, dict]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
-def _move_rounds(old: Path, new: Path, fields: dict, former_url: str) -> None:
-    if not (old / "rounds.json").exists():
-        return
-    if new.exists():
-        print(f"  kept {old}: the page has rounds of its own in {new}")
-        return
-    index = {**_json(old / "rounds.json"), **{k: fields[k] for k in ("page", "key", "doc_id")}}
-    for r in index.get("rounds", []):
-        if r.get("url") == former_url:
-            r["url"] = fields["url"]
-    _write(old / "rounds.json", index, 1)
-    old.replace(new)
+def _plan(cfg: Config) -> Plan:
+    """Read every record of a former lesson and name the page it belongs to; ValueError with the whole list when a
+    file cannot be read or two records of one page differ, since only a person can say which one counts.
 
-
-def _lessons_are_pages(cfg: Config) -> None:
+    Each record tells by its own name or key that it is an old one, whatever the others say, so a run after a
+    cut-off plans exactly the writes that are missing."""
     from .server import app, library, reports
 
     library.configure(cfg.vault, cfg.data_dir)
-    for page in _unmarked(cfg):
-        reports.write_kind(page.resolve(), "lesson")
-        print(f"  lesson marker written: {page}")
+    plan, problems = Plan(_unmarked(cfg)), []
     index = app.scanned_index(cfg)
-    entries = {e["file"]: e for e in index.all_entries()}
-    review = cfg.data_dir / "review"
-    items = _json(library.ITEMS)
-    moved = {}  # former key -> what its rounds and sends name now
-    for folder in _lesson_folders(cfg):
-        e = entries.get((folder / "index.html").resolve())
-        if e is None:
-            print(f"  not served, so left as it is: {folder}")
+    pages: dict[str, dict | None] = {}
+
+    def read(path: Path) -> dict | None:
+        """The file, None when it is unreadable."""
+        try:
+            return _json(path)
+        except (OSError, ValueError) as e:
+            problems.append(f"{path} cannot be read: {e}")
+            return None
+
+    def page(slug: str) -> dict | None:
+        """The page of a former lesson: the one in its folder, whose comments these were whatever id it has, else the
+        one its old links lead to."""
+        if slug not in pages:
+            own = (cfg.lessons_dir / slug / "index.html").resolve()
+            linked = index.lesson(slug)
+            e = next((e for e in index.served if e["file"] == own), linked)
+            same = [s["url"] for s in index.served if s["key"] == (e["key"] if e else slug)]
+            if len(same) > 1:
+                problems.append(f"{slug}: several pages have its data-doc-id: {', '.join(same)}")
+            elif linked and e["file"] != linked["file"]:
+                problems.append(f"{slug}: the lesson is {e['url']}, but the data-doc-id {slug} is that of {linked['url']}")
+            pages[slug] = e
+        return pages[slug]
+
+    for p in plan.unmarked:
+        try:
+            reports.set_kind(p.read_text(encoding="utf-8", errors="replace"), "lesson")
+        except ValueError as e:
+            problems.append(f"{p}: {e}")
+
+    # items.json
+    items = read(library.ITEMS)
+    for slug in sorted({k.removeprefix(FORMER) for k in items or {} if k.startswith(FORMER)}
+                       | {d.name for d in _lesson_folders(cfg)}):
+        former, e, folder = FORMER + slug, page(slug), cfg.lessons_dir / slug
+        meta = read(folder / "lesson.json")
+        if items is None or meta is None:
             continue
-        former, key, rid = f"tutor:{folder.name}", e["key"], reports.review_id(e["key"])
-        if len(index.urls_of(key)) > 1:
-            print(f"  data-doc-id {key!r} is used by several pages, so they share one entry: {index.urls_of(key)}")
-        has = items.get(key) or {}
-        if former in items:
-            entry = _former_entry(folder, items.pop(former))
-            lost = {k: v for k, v in has.items() if k in entry and entry[k] != v}
-            if lost:
-                print(f"  {key}: replaced by the lesson's own values: {json.dumps(lost, ensure_ascii=False)}")
-            entry = {**has, **entry}
-        else:  # never changed in the app, or done by a run that was cut off: the entry's own fields stay
-            entry = {**_former_entry(folder, {}), **has}
+        if e is None:
+            plan.notes.append(f"left, no served page: {former} in {library.ITEMS}" if former in items else
+                              f"left, not served: {folder}")
+            continue
+        has = items.get(e["key"])
+        if former not in items and has is not None:
+            if meta:  # as after a run that was cut off, which had put lesson.json's fields there
+                plan.notes.append(f"{e['key']} has an entry in {library.ITEMS}, so {folder / 'lesson.json'} was not read")
+            continue
+        entry, has = _former_entry(folder, items.pop(former, {})), has or {}
+        differ = [k for k in entry if k != "updated" and k in has and has[k] != entry[k]]
+        if differ:
+            problems.append(f"{library.ITEMS}: {former} and {e['key']} are one page and differ in {', '.join(differ)}")
+        updated = max(entry.get("updated") or 0, has.get("updated") or 0)
+        entry = {"projects": [], **has, **entry, **({"updated": updated} if updated else {})}
         if entry.get("title") == e["title"]:
             del entry["title"]
-        items[key] = entry
-        created = str(_json(folder / "lesson.json").get("created") or folder.name[:10])
-        if created != folder.name[:10]:
-            print(f"  {folder.name}: its lesson.json says created {created}; the list shows the folder's date")
-        moved[former] = {"page": rid, "key": key, "url": e["url"], "doc_id": e["doc_id"]}
-        _move_review(review / f"{folder.name}.json", review / "pages" / f"{rid}.json", True)
-        _move_rounds(cfg.data_dir / "rounds" / reports.review_id(former), cfg.data_dir / "rounds" / rid, moved[former],
-                     f"/lessons/{folder.name}/")
-    if items:
-        _write(library.ITEMS, items)
-    for f in sorted((cfg.data_dir / "sends").glob("*.json")):
-        send = _json(f)
-        if send.get("key") in moved:
-            to = moved[send["key"]]
-            _write(f, {**send, "page": to["page"], "key": to["key"], "url": to["url"]})
-    slugs = {reports.inplace_slug(e["url"]): e for e in entries.values()}
-    for f in sorted(review.glob("page-*.json")):
-        e = slugs.get(f.stem)
-        if e is not None:
-            _move_review(f, review / "pages" / f"{reports.review_id(e['key'])}.json", e["kind"] == "lesson")
+        items[e["key"]] = entry
+        plan.items = items
+        created = str(meta.get("created") or slug[:10])
+        if created != slug[:10]:
+            plan.notes.append(f"{slug}: its lesson.json says created {created}; the list shows the folder's date")
+
+    # comments
+    review, taken = cfg.data_dir / "review", {}
     for f in sorted(review.glob("*.json")):
-        print(f"  comments of no page now, left where they are: {f}")
+        old = LESSON_DIR.fullmatch(f.stem) or f.stem.startswith(reports.INPLACE_PREFIX)
+        e, data = page(f.stem) if old else None, read(f)
+        if e is None:
+            plan.notes.append(f"left, no served page: {f}")
+            continue
+        to = review / "pages" / f"{reports.review_id(e['key'])}.json"
+        other = taken.get(to, to)
+        if other.exists():
+            beside = read(other)
+            if None not in (data, beside) and data != beside:
+                problems.append(f"{f} and {other} are comments of one page, {e['url']}, and differ")
+        taken[to] = f
+        plan.reviews.append((f, to))
+
+    # rounds and sends
+    for f in sorted((cfg.data_dir / "rounds").glob("*/rounds.json")):
+        data = read(f)
+        if data is None or not str(data.get("key")).startswith(FORMER):
+            continue
+        slug = data["key"].removeprefix(FORMER)
+        e = page(slug)
+        if e is None:
+            plan.notes.append(f"left, no served page: {f}")
+            continue
+        rid = reports.review_id(e["key"])
+        to = f.parent.with_name(rid)
+        if to != f.parent and to.exists():
+            problems.append(f"{f.parent} and {to} are both rounds of {e['url']}")
+        for r in data.get("rounds", []):
+            if r.get("url") == f"/lessons/{slug}/":
+                r["url"] = e["url"]
+        plan.rounds.append((f.parent, to, {**data, "page": rid, "key": e["key"], "doc_id": e["doc_id"]}))
+    for f in sorted((cfg.data_dir / "sends").glob("*.json")):
+        data = read(f)
+        if data is None or not str(data.get("key")).startswith(FORMER):
+            continue
+        e = page(data["key"].removeprefix(FORMER))
+        if e is None:
+            plan.notes.append(f"left, no served page: {f}")
+        else:
+            plan.sends.append((f, {**data, "page": reports.review_id(e["key"]), "key": e["key"], "url": e["url"]}))
+    if problems:
+        raise ValueError("nothing was changed; settle these by hand first:\n  " + "\n  ".join(problems))
+    return plan
+
+
+def _lessons_are_pages(cfg: Config) -> None:
+    from .server import library, reports
+
+    plan = _plan(cfg)
+    for page in plan.unmarked:
+        reports.write_kind(page.resolve(), "lesson")
+        print(f"  lesson marker written: {page}")
+    if plan.items is not None:
+        _write(library.ITEMS, plan.items)
+    for old, new in plan.reviews:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        old.replace(new)
+    for old, new, data in plan.rounds:
+        if old != new:
+            old.replace(new)
+        _write(new / "rounds.json", data, 1)  # last: its old key is what names a folder a cut-off run had moved
+    for f, data in plan.sends:
+        _write(f, data)
+    for note in plan.notes:
+        print(f"  {note}")
 
 
 STEPS: list[Step] = [  # in the order they run; a new step goes last
     Step("lessons-are-pages", "one address, id, entry and comment record for a lesson, as for any page", _unmarked,
-         _lessons_are_pages),
+         _lessons_are_pages, check=_plan),
 ]
 
 
@@ -197,6 +268,11 @@ def _run(cfg: Config, args) -> None:
     ids = {d["id"] for d in done}
     pending = [s for s in STEPS if s.id not in ids]
     if args.list:
+        for s in pending:
+            try:
+                s.check(cfg)
+            except Exception as e:
+                raise RuntimeError(f"step {s.id} cannot run: {e}") from e
         steps = [{"id": s.id, "title": s.title, "files": [str(f.resolve()) for f in s.files(cfg)]} for s in pending]
         if args.json:
             served = [str(p.resolve()) for p in cfg.roots.values()]

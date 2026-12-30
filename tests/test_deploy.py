@@ -644,6 +644,17 @@ class Deploy(unittest.TestCase):
                 self.assertEqual(self.happened(), [])
                 self.assertFalse((self.state / "backups").exists())
 
+    def test_a_step_whose_check_fails_ends_the_deploy_before_the_stop(self):
+        self.release("v2", step="pass")
+        steps = self.dev / "steps.py"
+        steps.write_text(steps.read_text().replace("files, run)]", 'files, run, check=lambda cfg: [][0])]'))
+        self.sh("git", "-C", self.dev, "commit", "-qam", "steps")
+        self.sh("git", "-C", self.dev, "push", "-q", "origin", "HEAD:main")
+        ran = self.deploy()
+        self.assert_as_before(ran)
+        self.assertIn("step fake cannot run", ran.stderr)
+        self.assertEqual(self.happened(), [])
+
     def test_a_state_folder_that_syncthing_carries_is_refused_before_any_write(self):
         self.release("v2", step="pass")
         self.folders["documents"]["paused"] = True
