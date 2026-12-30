@@ -80,7 +80,7 @@ check_state_folder() {  # a backup in a folder that Syncthing carries would be s
 }
 
 list_conflicts() {
-  jq -r '.roots[], .data_dir' <<<"$plan" | while read -r dir; do find "$dir/" -name '*.sync-conflict-*' 2>/dev/null || true; done | sort -u
+  jq -r '.roots[], .data_dir' <<<"$plan" | while read -r dir; do find "$dir/" -name '*.sync-conflict-*' 2>/dev/null || true; done | LC_ALL=C sort -u
 }
 
 pause_syncthing() {  # the folders that hold, or lie in, a served root, _data or a file to write
@@ -121,7 +121,7 @@ resume_syncthing() {  # then wait for the folders to settle, and name the confli
     done
   done <<<"$(sort -u "$PAUSED")"
   if [[ ! -s $PAUSED ]]; then unlink "$PAUSED"; fi
-  new=$(comm -13 <(echo "$conflicts") <(list_conflicts))
+  new=$(LC_ALL=C comm -13 <(echo "$conflicts") <(list_conflicts))  # comm rejects what sort -u orders by the locale
   if [[ -n $new ]]; then say "NEW SYNC CONFLICTS:"; echo "$new"; fi
 }
 
