@@ -32,7 +32,7 @@ A lesson is a page of the `tidemark` skill: read its `SKILL.md`, `figures.md` an
      With a `vault` in the config, `--project <note name>` (repeatable) links the lesson to a project.
 - The title names the subject in eight words at most (`How KV caching works`), as the `tidemark` skill says for every page.
 - Write the lead paragraph yourself, and run `tidemark meta` again when a revision changes the topic or the summary; the library takes the title from the page's `<title>`.
-- The first page reads in ten minutes: at most five sections and three figures; depth comes in later rounds.
+- The first page reads in ten minutes: at most five sections; depth comes in later rounds.
 - Lesson-specific markup (recall cards, graded answers, links between lessons) is in `components.md` next to this file.
 - Teach in the style of the FastAPI tutorial:
   - open with a question or a puzzle from the user's world that the topic answers, so they are curious before the first definition;
