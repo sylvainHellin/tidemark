@@ -130,6 +130,19 @@ class LessonsArePages(Folders):
 
 
 class OldAddresses(Folders):
+    def test_lessons_in_a_folder_that_their_root_hides_get_a_root_of_their_own_too(self):
+        hidden = self.docs / ".lessons"
+        self.lessons.rename(hidden)
+        self.write("area/from.html", f'<html data-doc-id="from"><body><a href="file://{hidden}/{SLUG}/index.html">it</a></body></html>')
+        conf = self.home / "own.toml"
+        conf.write_text(f'lessons_dir = "{hidden}"\n[roots]\ndocuments = "{self.docs}"\n')
+        self.cfg = config.load(conf)
+        self.serve()
+        url = f"/lessons/{SLUG}/index.html"
+        self.assertEqual(set(self.items()), {"/documents/area/from.html", url})
+        self.assertEqual(self.ask(url)[0], 200)
+        self.assertIn(f'href="{url}"', self.ask("/documents/area/from.html")[2].decode())
+
     """Links to lessons from before they were ordinary pages."""
 
     def follow(self, path: str) -> str:

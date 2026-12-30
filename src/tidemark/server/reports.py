@@ -287,11 +287,15 @@ class Site:
         t = self.template_file(path)
         if t is not None:
             return "/_template/" + quote(t.relative_to(self.template).as_posix())
+        url = None
         for name, root in self.roots.items():
             rel = _under(path, root)
             if rel is not None:
-                return f"/{name}/" + quote(rel.as_posix())
-        return None
+                here = f"/{name}/" + quote(rel.as_posix())
+                if not hidden(rel.parts):
+                    return here
+                url = url or here  # a later root may lie in the folder this one hides
+        return url
 
     def rewrite(self, text: str) -> str:
         """Replace the file:// links of a page by server URLs where the server publishes the target."""
