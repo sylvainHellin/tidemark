@@ -6959,6 +6959,11 @@ class HomeByName(InApp):
 class HomeFromDisk(Browser):
     """A page opened from disk has no server, so no home to go to."""
 
+    def test_a_page_from_disk_has_no_house_in_its_bar(self):
+        self.open(self.write("<p>Alpha.</p>", "home-disk-bar"))
+        expect(self.page.locator(".bn-bar")).to_be_visible()
+        expect(self.page.locator(".bn-bar").get_by_role("link", name="All pages")).to_have_count(0)
+
     def test_a_page_from_disk_offers_no_home(self):
         self.open(self.write("<p>Alpha.</p>", "home-disk"))
         self.assertFalse(self.page.evaluate("(c => !!c && c.when())(bn.commands.find(c => c.id === 'home'))"))
