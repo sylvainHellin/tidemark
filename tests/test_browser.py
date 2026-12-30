@@ -4245,6 +4245,7 @@ class AppApps(InApp):
             let open = true  // a story is open: the app goes back to its own start first
             addEventListener('tidemark:home', e => { if (open) { open = false; e.preventDefault(); document.querySelector('h1').textContent = 'All stories' } })
         }""")
+        self.assertTrue(self.page.locator("iframe").element_handle().content_frame().evaluate("frameElement.hasAttribute('data-tidemark-home')"))
         house = self.page.get_by_role("link", name="Back to the list")
         house.click()
         expect(self.page.frame_locator("iframe").get_by_role("heading", name="All stories")).to_be_visible()

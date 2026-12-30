@@ -7,7 +7,7 @@ A page is a report, for an answer too long for the chat, or a lesson, which teac
 The app shows every page in one list, each with one status (open, sent, done, archived) and free tags; a lesson carries the tag `lesson`.
 A page under the server's roots carries it when its head has `<meta name="tidemark-kind" content="lesson">`, so the tag travels with the file, and the tutor's lessons always carry it.
 A page with `<meta name="tidemark-kind" content="app">` is an app of its own: it is in no list, and has an entry in the sidebar and the phone's header menu that opens it under a bar with only its title.
-The house in that bar first sends the app's window a `tidemark:home` event; an app that shows more than its start goes back a step itself and calls `preventDefault()`, else the house leads to the list.
+The frame carries `data-tidemark-home`, and the house in that bar first sends the app's window a `tidemark:home` event; an app that shows more than its start goes back a step itself and calls `preventDefault()`, else the house leads to the list.
 `<meta name="tidemark-icon" content="book-open">` gives that entry an open book instead of the window; further names go into `APP_ICONS` in `apps/ui/src/components/shell.tsx`.
 The reader comments on the page, answers its questions and pastes the export back to the agent, from a desktop browser or a phone.
 The repo holds the page template with its themes, the `tidemark` CLI, the server with the library app that lists every page, the figure backends, and two agent skills that teach an agent to write reports and lessons.

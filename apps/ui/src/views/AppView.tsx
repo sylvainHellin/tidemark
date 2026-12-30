@@ -40,6 +40,7 @@ export function AppView({ url, backHash }: { url: string; backHash: string }) {
       </header>
       <iframe
         ref={frame}
+        data-tidemark-home="" /* tells the app that the bar's house asks it, so it can leave out a house of its own */
         src={pageUrl({ url })}
         title={title || 'App'}
         allow="clipboard-write"

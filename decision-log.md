@@ -529,7 +529,7 @@ Status: accepted
 
 ## 2026-12-30 - The house above an app asks the app first
 Why: the reading stories had two houses on the screen, their own over the picture and the one in Tidemark's bar, which left the app at once; Sylvain wants only the one in the bar.
-Rule: a press on the house in the bar of `#/app/<url>` sends the app's window a cancelable `tidemark:home` event; an app that goes back a step inside itself calls `preventDefault()`, else the house leads to the list. A press with a modifier key opens the list as a link does.
+Rule: a press on the house in the bar of `#/app/<url>` sends the app's window a cancelable `tidemark:home` event; an app that goes back a step inside itself calls `preventDefault()`, else the house leads to the list. A press with a modifier key opens the list as a link does. The frame carries `data-tidemark-home`, by which an app knows that it is asked and can leave out its own home button; an older Tidemark still open on a device lacks it.
 Rejected: the app hiding its own house with the bar unchanged (a child in the middle of a story would land in the list of reports).
 Source: Sylvain's request in the pi session of 2026-12-30.
 Status: accepted
