@@ -150,18 +150,18 @@ class Permalink(unittest.TestCase):
         self.assertIn("/documents/area/other.html", notes[0])
 
     def test_a_lesson_under_a_root_gets_its_permanent_link(self):
-        """The server sends /p/<slug> of a lesson to /lessons/<slug>/, though the lesson also lies under a root."""
+        """The server sends /p/<slug> of a lesson to its page under the root, as for any page."""
         slug = "2026-01-02_topic"
         lessons = self.home / "docs" / "lessons"
-        self.cfg.lessons_dir = lessons
         self.page = lessons / slug / "index.html"
         self.page.parent.mkdir(parents=True)
         self.write(slug)
-        self.assertEqual(self.link((302, f"../#/r/lessons%2F{slug}%2F")), (BASE + f"/p/{slug}", []))
-        self.assertIsNone(self.link((302, "../#/r/lessons%2F2026-01-02_other%2F"))[0])
+        to = f"../#/r/documents%2Flessons%2F{slug}%2Findex.html"
+        self.assertEqual(self.link((302, to)), (BASE + f"/p/{slug}", []))
+        self.assertIsNone(self.link((302, "../#/r/documents%2Flessons%2F2026-01-02_other%2Findex.html"))[0])
         self.page = lessons / slug / "extra.html"  # another page in the lesson's folder is not the lesson
         self.write(slug)
-        self.assertIsNone(self.link((302, f"../#/r/lessons%2F{slug}%2F"))[0])
+        self.assertIsNone(self.link((302, to))[0])
 
     def test_no_own_id_asks_nothing(self):
         for doc_id in (None, "", "report-slug", "has space", "a/b", "../x", "%41"):
