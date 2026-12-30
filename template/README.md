@@ -303,7 +303,7 @@ Without a stored choice, the defaults follow the screen:
 
 The More menu lists the actions left off the bar in the same order: Search, Changes and Pick when the screen leaves them off, then General notes, Send to agent, Export Markdown, Download Markdown and Clear all.
 Restore cleared round (while there is a cleared round to restore) and Earlier rounds (on a page the server serves, once it has a round) follow Clear all wherever it sits, then come Previous change, Next change, Mark as read, Dark mode and Vim keys.
-When the app shows the page, it puts Back before the outline button and its status before the More button, and adds its own menu items after Vim keys (Tags and projects, Text size, Hide the bar, Copy link, Download for offline, Open the page alone); none of them is in the dialog.
+When the app shows the page, it puts Back before the outline button and its status before the More button, and adds its own menu items after Vim keys (Tags and projects, Text size, Hide the bar, Copy link, Download for offline, Print); none of them is in the dialog.
 Customize bar... is the last item.
 
 ### Shortcuts
@@ -346,7 +346,7 @@ Up and Down or Ctrl+N and Ctrl+P move (with Vim keys also Ctrl+J and Ctrl+K), En
 `bn.addCommand({ id, name, run, when, help, keys, leader, order })` adds a command from outside the page to the same list, so the palette and `bn.commands` show it like the page's own; only `id`, `name` and `run` are required.
 The same id replaces an entry, and the returned function removes it.
 A `leader` the page's own commands already use stays theirs: the added command keeps its place in the palette but not the Space sequence.
-The app adds its page-bar actions this way: Back to the list, Copy link, Larger and Smaller text, Earlier and Later lesson, Download for offline, Open the page alone, Status: Open, Done or Archived, which sets the status through the app's own API, Add to reading list and Add to task list (`apps/ui/src/lib/page-commands.ts`).
+The app adds its page-bar actions this way: Back to the list, Copy link, Larger and Smaller text, Earlier and Later lesson, Download for offline, Print, Status: Open, Done or Archived, which sets the status through the app's own API, Add to reading list and Add to task list (`apps/ui/src/lib/page-commands.ts`).
 Cmd+K while focus is in the app, outside the page, opens the page's palette as well.
 
 ### Vim keys
