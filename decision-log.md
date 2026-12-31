@@ -92,6 +92,7 @@ Rule: Customize bar, the last item of the More menu and the command `bar.customi
 Rule: localStorage `bn-bar` holds the order and the actions on the bar for the browser; unknown ids are dropped and new actions join the end of the menu.
 Rule: without a stored choice, a phone (short side under 600 px) gets Highlight and the Comments panel on the bar, a tablet (under 1100 px wide or a touch screen) Search, Changes, Highlight and the Comments panel, a desktop Search, Changes, Pick, Highlight and the Comments panel.
 Rule: while the chosen actions do not fit, the last ones move into the More menu and the title shortens to a minimum, measured again on every resize, so the More button stays on screen at every width.
+Rule: in the app on a phone the bar is one row of icons (`reader.css`): equal distances up to 420 px wide, where the title is hidden, and up to 560 px one colour and a 12 px status dot, which keeps its status colour; the bar holds the same actions at every text size.
 Rule: the change marks start off, with the count still on the Changes action; the toggle and `d` are remembered for every page in localStorage `bn-chg-on`, and `[` and `]` show the marks without storing that choice.
 Rule: the app's own bar and menu items (Back, the status, Tags and projects, Text size, Copy link and the rest) stay where the app puts them and are not in the dialog.
 Rejected: a fixed bar with the change arrows (it overflows on the iPad and holds buttons Sylvain never uses); syncing the bar settings through the server (each device needs its own bar).

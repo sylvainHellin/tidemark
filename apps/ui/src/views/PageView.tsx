@@ -74,7 +74,7 @@ async function downloadForOffline(url: string) {
 /* the status dot of the page bar, drawn with the page's own tokens */
 const DOT: Record<Status, string> = {
   open: 'border:1.5px solid var(--accent, currentColor)',
-  sent: 'border:1.5px solid var(--primary, currentColor);background:radial-gradient(var(--primary, currentColor) 0 1px,transparent 1.5px)',
+  sent: 'border:1.5px solid var(--primary, currentColor);background:radial-gradient(closest-side,var(--primary, currentColor) 45%,transparent 65%)',
   done: 'background:var(--primary, currentColor)',
   archived: 'background:var(--muted, #999);opacity:.6',
 }

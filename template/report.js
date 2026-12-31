@@ -1482,7 +1482,9 @@
       if (!same) nodes.forEach(function (n) { parent.insertBefore(n, ref || null); });
     }
     function overflows() {
-      var r = inner.getBoundingClientRect(), pad = parseFloat(getComputedStyle(inner).paddingRight) || 0;
+      /* the app zooms the bar against the text size: the padding is in the bar's own px, the rects in the screen's */
+      var r = inner.getBoundingClientRect(), zoom = r.width / inner.offsetWidth || 1;
+      var pad = (parseFloat(getComputedStyle(inner).paddingRight) || 0) * zoom;
       return moreWrap.getBoundingClientRect().right > r.right - pad + 0.5;
     }
     var placed = [];

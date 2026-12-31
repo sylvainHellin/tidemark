@@ -29,6 +29,16 @@
 @media (max-width: 420px) {
   html.tl-app .bn-doc { display: none; }
   html.tl-app .bn-bar-in { justify-content: space-between; }
+  /* the page's actions join the row one by one, not as a group with narrower gaps inside */
+  html.tl-app .bn-acts { display: contents; }
+}
+
+/* The search is a button and the status its dot alone here: one row of icons, alike in colour and near in size */
+@media (max-width: 560px) {
+  html.tl-app .bn-bar .bn-app-back, html.tl-app .bn-bar .bn-more, html.tl-app .bn-chg-step, html.tl-app .bn-chg-read,
+  html.tl-app .bn-search:not(.has-q):not(:focus-within) { color: var(--ink); }
+  html.tl-app .bn-app-status .bn-app-dot { width: calc(12px * var(--tl-fs, 1)); height: calc(12px * var(--tl-fs, 1));
+    border-width: calc(1.5px * var(--tl-fs, 1)) !important; /* over the dot's inline border */ }
 }
 
 /* A pinch is ours (pinch-zoom of the page itself would push lines off the screen); scrolling stays native. */

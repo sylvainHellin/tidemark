@@ -3641,6 +3641,57 @@ class AppReaderCss(InApp):
           / parseFloat(getComputedStyle(document.documentElement).fontSize)""")
         self.assertAlmostEqual(size, 0.82, places=2, msg="a table's text takes reader.css's phone size")
 
+    # what the bar shows, left to right: each button's icon (the status dot for the status button)
+    BAR_ICONS = """() => [...document.querySelectorAll('.bn-bar-in .bn-btn, .bn-bar-in .bn-search')]
+      .filter(b => b.getClientRects().length && !b.parentElement.closest('.bn-search'))
+      .map(b => { const i = b.querySelector('.bn-app-dot, svg.i'), r = i.getBoundingClientRect();
+        return {id: b.id || b.className, x: r.left + r.width / 2, w: r.width, right: r.right, color: getComputedStyle(b).color}; })"""
+
+    def test_the_bar_on_a_phone_is_one_even_row(self):
+        """The icons sit at equal distances, the default bar and a chosen one alike, in one colour, and the status dot
+        is near the icons in size."""
+        self.page.goto(self.base + "/#/r/documents%2Fpage.html")
+        chosen = {"order": ["search", "highlight", "panel", "notes"], "bar": ["search", "highlight", "panel", "notes"]}
+        for bar, count in ((None, 6), (chosen, 8)):
+            for width in (393, 375):
+                with self.subTest(bar="chosen" if bar else "default", width=width):
+                    self.page.set_viewport_size({"width": width, "height": 852})
+                    self.page.evaluate("b => b ? localStorage.setItem('bn-bar', JSON.stringify(b)) : localStorage.removeItem('bn-bar')", bar)
+                    self.page.reload()
+                    self.page.frame_locator("iframe").locator(".bn-app-status").wait_for()
+                    self.page.wait_for_timeout(200)
+                    frame = next(f for f in self.page.frames if f.url.endswith("/page.html"))
+                    icons = frame.evaluate(self.BAR_ICONS)
+                    self.assertEqual(len(icons), count, icons)
+                    gaps = [round(b["x"] - a["x"], 1) for a, b in zip(icons, icons[1:])]
+                    self.assertLessEqual(max(gaps) - min(gaps), 6, f"gaps between the icons: {gaps}")
+                    self.assertLessEqual(icons[-1]["right"], width - 8, "the More button stays on the screen")
+                    self.assertEqual(len({i["color"] for i in icons}), 1, icons)
+                    dot = next(i for i in icons if "bn-app-status" in i["id"])
+                    self.assertGreaterEqual(dot["w"], 11, "the status dot reads as one of the icons")
+
+    def test_the_bar_keeps_its_actions_at_every_text_size(self):
+        """The bar keeps its size when the text grows or shrinks, so the same actions stay on it."""
+        for width in (393, 820):
+            self.page.set_viewport_size({"width": width, "height": 852})
+            self.open_app()
+            frame = next(f for f in self.page.frames if f.url.endswith("/page.html"))
+            self.page.wait_for_timeout(200)
+            want = frame.evaluate(self.BAR_ICONS)
+            self.assertIn("bn-hl", [i["id"] for i in want])
+            for size in (0.8, 1.1, 2):
+                with self.subTest(width=width, size=size):
+                    frame.evaluate("""s => { const h = document.documentElement.style;
+                      h.setProperty('--tl-fs', s); h.setProperty('--tl-fs-inv', +(1 / s).toFixed(4));
+                      window.dispatchEvent(new Event('resize')); }""", size)
+                    self.page.wait_for_timeout(200)
+                    got = frame.evaluate(self.BAR_ICONS)
+                    self.assertEqual([i["id"] for i in got], [i["id"] for i in want])
+                    if width == 393:
+                        for a, b in zip(got, want):
+                            self.assertAlmostEqual(a["x"], b["x"], delta=1.5, msg=a["id"])
+                            self.assertAlmostEqual(a["w"], b["w"], delta=0.5, msg=a["id"])
+
 
 class AppStatusMenu(InApp):
     """The status button the app puts into a page's bar."""
