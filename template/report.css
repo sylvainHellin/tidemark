@@ -139,6 +139,10 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .bn-btn[aria-pressed="true"] .n { color: inherit; }
 .bn-pick[aria-pressed="true"], .bn-hl[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); }
 .bn-toc-btn { display: none; }
+/* Reading progress: a track and, from twelve o'clock, the part behind the reader */
+svg.i .bn-ring, svg.i .bn-ring-bg { stroke-width: 3.25; stroke-linecap: butt; }
+svg.i .bn-ring-bg { opacity: .25; }
+svg.i .bn-ring { transform: rotate(-90deg); transform-origin: 12px 12px; }
 /* More menu: actions used once per round and settings */
 .bn-more-wrap { position: relative; flex: none; display: inline-flex; }
 .bn-more { color: var(--muted); padding: 0 .4rem; }
@@ -925,7 +929,7 @@ body.bn-hl-drag .bn-main { -webkit-user-select: none; user-select: none; -webkit
 @media (max-width: 720px) {
   :root { --bar-h: 3.25rem; }
   .bn-bar-in { padding: 0 .75rem; gap: .35rem; }
-  .bn-search kbd, .bn-bar .lbl, .bn-mi kbd { display: none; }
+  .bn-search kbd, .bn-mi kbd { display: none; }
   .bn-bar .bn-btn { padding: 0 .4rem; }
   .bn-doc { flex: 0 1 auto; max-width: 32vw; }
   .bn-doc-title { font-size: .9rem; }

@@ -648,6 +648,9 @@
 
   var ICON = {
     toc: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></svg>',
+    /* the reading progress: setupProgress fills the ring; 35 % where it stands for the action (Customize bar) */
+    progress: '<svg class="i" viewBox="0 0 24 24"><circle class="bn-ring-bg" cx="12" cy="12" r="9"/>' +
+      '<circle class="bn-ring" cx="12" cy="12" r="9" pathLength="100" stroke-dasharray="35 100"/></svg>',
     search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
     up: '<svg class="i" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>',
     down: '<svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
@@ -1296,6 +1299,7 @@
       '<div class="bn-doc"><a class="bn-doc-title" id="bn-doc-title" href="#top" title="Back to top"></a></div>' +
       /* The actions: setupBar shows each one here or in the More menu, as the Customize bar dialog sets it. */
       '<span class="bn-acts" id="bn-acts">' +
+      '<button class="bn-btn" id="bn-progress" type="button" aria-label="Reading progress" title="Reading progress">' + ICON.progress + '</button>' +
       '<div class="bn-search" id="bn-search" role="search">' + ICON.search +
       '<input id="bn-q" type="search" placeholder="Search this page" autocomplete="off" spellcheck="false" aria-label="Search this page">' +
       '<kbd>/</kbd><span class="bn-q-ctl"><span class="bn-count" id="bn-count" aria-live="polite"></span>' +
@@ -1309,8 +1313,8 @@
       '<button class="bn-btn bn-chg-step" id="bn-chg-prev" type="button" hidden title="Previous change ([)" aria-label="Previous change">' + ICON.up + '</button>' +
       '<button class="bn-btn bn-chg-step" id="bn-chg-next" type="button" hidden title="Next change (])" aria-label="Next change">' + ICON.down + '</button>' +
       '<button class="bn-btn bn-chg-read" id="bn-chg-read" type="button" hidden title="Mark this version as read: the marks go away and the next revision is compared against this one" aria-label="Mark as read">' + ICON.read + '</button>' +
-      '<button class="bn-btn bn-pick" id="bn-pick" type="button" aria-pressed="false" title="Comment on an element (Cmd+Shift+E)">' + ICON.pick + '<span class="lbl">Pick</span></button>' +
-      '<button class="bn-btn bn-hl" id="bn-hl" type="button" aria-pressed="false" title="Highlight: drag over text with the pen or the mouse to comment on it; a finger still scrolls">' + ICON.highlight + '<span class="lbl">Highlight</span></button>' +
+      '<button class="bn-btn bn-pick" id="bn-pick" type="button" aria-pressed="false" aria-label="Pick" title="Pick: comment on an element (Cmd+Shift+E)">' + ICON.pick + '</button>' +
+      '<button class="bn-btn bn-hl" id="bn-hl" type="button" aria-pressed="false" aria-label="Highlight" title="Highlight: drag over text with the pen or the mouse to comment on it; a finger still scrolls">' + ICON.highlight + '</button>' +
       /* The panel button: the comment symbol, or on a page with question cards the answered count in its place. */
       '<button class="bn-btn bn-comments" id="bn-comments" type="button" aria-pressed="false" title="Questions and comments (c)"><span class="bn-cicon">' + ICON.comment + '</span><span class="bn-qcount" id="bn-q-wrap" hidden>' + ICON.question + '<span class="n" id="bn-q-n">0/0</span></span></button>' +
       '</span>' +
@@ -1355,6 +1359,7 @@
      the ticked actions in order; while they do not fit, the last ones move into the menu, so More stays on screen.
      An action whose control is hidden (Send without a server, Changes without a baseline) is in neither place. */
   var BAR_ITEMS = [
+    { id: 'progress', name: 'Reading progress', bar: 'bn-progress', icon: 'progress' },
     { id: 'search', name: 'Search', bar: 'bn-search', icon: 'search' },
     { id: 'changes', name: 'Changes', bar: 'bn-chg', act: 'bn-chg-tog', icon: 'diff' },
     { id: 'pick', name: 'Pick', bar: 'bn-pick', icon: 'pick' },
@@ -1377,9 +1382,9 @@
   function barDefault() {
     var sw = (window.screen && screen.width) || innerWidth, sh = (window.screen && screen.height) || innerHeight;
     var coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
-    if (Math.min(sw, sh) < 600) return ['highlight', 'panel'];
-    if (sw < 1100 || coarse) return ['search', 'changes', 'highlight', 'panel'];
-    return ['search', 'changes', 'pick', 'highlight', 'panel'];
+    if (Math.min(sw, sh) < 600) return ['progress', 'highlight', 'panel'];
+    if (sw < 1100 || coarse) return ['progress', 'search', 'changes', 'highlight', 'panel'];
+    return ['progress', 'search', 'changes', 'pick', 'highlight', 'panel'];
   }
   function setupBar() {
     var KEY = 'bn-bar', inner = document.querySelector('.bn-bar-in'), acts = $('bn-acts'), menu = $('bn-menu');
@@ -1450,7 +1455,8 @@
     });
     mo.observe($('bn-chg-n'), { childList: true, characterData: true, subtree: true });
 
-    /* Settings: the stored order with unknown ids dropped and new ones appended (to the menu), else the defaults */
+    /* Settings: the stored order with unknown ids dropped and new ones appended (to the menu), else the defaults. The
+       reading progress is only of use in sight, so a choice stored before it existed gets it first on the bar. */
     var order, onBar;
     function load() {
       var s = null;
@@ -1461,6 +1467,11 @@
         ids.forEach(function (id) { if (order.indexOf(id) === -1) order.push(id); });
         onBar = {};
         s.bar.forEach(function (id) { if (byId[id]) onBar[id] = true; });
+        if (s.order.indexOf('progress') === -1) {
+          order.splice(order.indexOf('progress'), 1);
+          order.unshift('progress');
+          onBar.progress = true;
+        }
       } else {
         order = ids;
         onBar = {};
@@ -1618,6 +1629,55 @@
       open: function () { return !!openCustomize(); },
       layout: layout
     };
+  }
+
+  /* ================= Reading progress: a ring on the bar, filled as far as the screen's lower edge has come ================= */
+  /* The ring counts what has come into view, so it is full at the end of the page, and its fill at the top already tells a
+     short page from a long one. The time left is that share of the page's visible words at 200 a minute; a press says it
+     in the toast. The label is not the title: a changing title would lay the bar out again on every scroll. */
+  function setupProgress(main, say) {
+    var btn = $('bn-progress'), words = -1, queued = false;
+    var vv = window.visualViewport; // a pinch or the on-screen keyboard shrinks only this one
+    function read() {
+      var r = main.getBoundingClientRect(), edge = vv ? vv.offsetTop + vv.height : window.innerHeight;
+      var end = r.bottom - edge < 2, part = end || !r.height ? 1 : (edge - r.top) / r.height; // 2 px: rounded scroll places
+      if (words < 0) words = (main.innerText.match(/\S+/g) || []).length;
+      part = Math.min(1, Math.max(0, part));
+      var pct = end ? 100 : Math.min(99, Math.round(part * 100)), min = Math.round(words * (1 - part) / 200);
+      return { pct: pct, left: end ? '' : min ? 'about ' + min + ' min left' : 'less than a minute left' };
+    }
+    function show() {
+      queued = false;
+      var p = read(), dash = p.pct + ' 100';
+      [].forEach.call(document.querySelectorAll('.bn-bar .bn-ring'), function (c) {
+        if (c.getAttribute('stroke-dasharray') !== dash) c.setAttribute('stroke-dasharray', dash);
+      });
+      btn.setAttribute('aria-label', 'Reading progress: ' + p.pct + ' %' + (p.left ? ', ' + p.left : ''));
+    }
+    function queue() {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(show);
+    }
+    function tell() {
+      var p = read();
+      say(p.left ? p.left.charAt(0).toUpperCase() + p.left.slice(1) + ', ' + p.pct + ' % read' : 'You are at the end of the page');
+    }
+    btn.addEventListener('click', tell);
+    command({ id: 'progress', name: 'Reading progress', help: 'Say how much of the page is left to read', run: tell });
+    listen(window, 'scroll', queue, { passive: true });
+    listen(window, 'resize', queue);
+    if (vv) { listen(vv, 'scroll', queue); listen(vv, 'resize', queue); }
+    /* a section folded or opened, an image loaded: another length and other words in view; the root as well, for what
+       moves the page without resizing it (the app's text size), and toggle for a fold that leaves it as long */
+    function recount() { words = -1; queue(); }
+    listen(main, 'toggle', recount, true);
+    if (window.ResizeObserver) {
+      var ro = track(new ResizeObserver(recount));
+      ro.observe(main);
+      ro.observe(document.documentElement);
+    }
+    queue();
   }
 
   /* ================= Changes since the last read: block and word diff against a stored baseline ================= */
@@ -4315,6 +4375,7 @@
       toast.hidden = false;
       setTimeout(function () { if (toast.textContent === msg) toast.hidden = true; }, ms || 3000);
     }
+    setupProgress(main, say);
     function answeredCount() {
       return questions.filter(function (q) { return isAnswered(answers[q.id]); }).length;
     }

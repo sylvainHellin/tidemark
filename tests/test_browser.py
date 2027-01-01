@@ -1842,7 +1842,7 @@ class BarConfig(Browser):
     that follow the screen; what does not fit moves into the More menu, which stays on screen at every width. The
     change marks start off and the toggle is remembered for every page."""
 
-    ALL = ["search", "changes", "changes.prev", "changes.next", "changes.read", "pick", "highlight", "panel", "notes",
+    ALL = ["progress", "search", "changes", "changes.prev", "changes.next", "changes.read", "pick", "highlight", "panel", "notes",
            "send", "export", "download", "clear", "theme", "vim"]
 
     def use(self, width: int, height: int, bar: dict | None = None) -> None:
@@ -1981,13 +1981,14 @@ class BarConfig(Browser):
         self.assertTrue(self.page.evaluate("document.querySelector('.bn-modal').contains(document.activeElement)"),
                         "Tab stays in the dialog")
         dlg.get_by_role("button", name="Reset to default").click()
-        self.assertEqual(self.state()["bar"], ["search", "changes", "pick", "highlight", "panel"])
+        self.assertEqual(self.state()["bar"], ["progress", "search", "changes", "pick", "highlight", "panel"])
         dlg.get_by_role("button", name="Done").click()
         self.assertEqual(self.page.get_by_role("dialog").count(), 0)
 
     def test_defaults_follow_the_screen(self):
-        expect_bar = {390: ["highlight", "panel"], 820: ["search", "changes", "highlight", "panel"],
-                      1180: ["search", "changes", "pick", "highlight", "panel"]}
+        expect_bar = {390: ["progress", "highlight", "panel"],
+                      820: ["progress", "search", "changes", "highlight", "panel"],
+                      1180: ["progress", "search", "changes", "pick", "highlight", "panel"]}
         for w, h in ((390, 844), (820, 1180), (1180, 820)):
             with self.subTest(width=w):
                 self.use(w, h)
@@ -2071,7 +2072,7 @@ class BarConfig(Browser):
         self.open(self.write("<p>Alpha one.</p>", "bar-proto"))
         self.assertEqual(self.page.evaluate("typeof (window.bn && window.bn.bar)"), "object", "the page set up")
         s = self.state()
-        self.assertEqual(s["bar"], ["search"])
+        self.assertEqual(s["bar"], ["progress", "search"])
         self.assertNotIn("constructor", s["order"] + s["menu"])
         self.assertTrue(self.page.locator('.bn-bar-in [data-bar-item="search"]').is_visible())
 
@@ -2111,11 +2112,123 @@ class BarConfig(Browser):
         self.assertEqual(self.page.evaluate("window.__moves"), 0, "the layout does not oscillate")
         self.assertEqual(self.state()["bar"], after)
 
+    def test_bar_buttons_show_their_icon_without_their_name(self):
+        """At every width the bar has icons only (a count may stand beside one); the name is the button's label for a
+        screen reader, and the More menu writes it out."""
+        for w in (1180, 800):
+            with self.subTest(width=w):
+                self.use(w, 820, {"order": self.ALL, "bar": ["changes", "pick", "highlight", "panel"]})
+                self.full_page(f"bar-icons-{w}")
+                got = self.page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('#bn-acts [data-bar-item]')]
+                  .filter(b => b.getClientRects().length).map(b => [b.dataset.barItem, b.innerText.trim()]))""")
+                self.assertEqual({k: got.get(k) for k in ("changes", "pick", "highlight", "panel")},
+                                 {"changes": "2", "pick": "", "highlight": "", "panel": ""})
+                for name in ("Pick", "Highlight"):
+                    self.assertTrue(self.page.get_by_role("button", name=name, exact=True).is_visible(), name)
+
+    def progress(self) -> tuple[int, str]:
+        """The ring on the bar: how much of it is filled, in percent, and the button's label."""
+        self.frames(3)
+        fill = self.page.evaluate("parseFloat(document.querySelector('#bn-progress .bn-ring').getAttribute('stroke-dasharray'))")
+        return fill, self.page.get_attribute("#bn-progress", "aria-label")
+
+    def scroll(self, part: float) -> None:
+        self.page.evaluate("p => scrollTo({top: p * (document.documentElement.scrollHeight - innerHeight), behavior: 'instant'})", part)
+
+    def press_ring(self) -> None:
+        """A click where the ring is: Playwright's own click scrolls the page first to bring the sticky bar into view."""
+        r = self.page.locator("#bn-progress").bounding_box()
+        self.page.mouse.click(r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+
+    def test_the_ring_shows_how_much_of_the_page_is_behind_the_reader(self):
+        """3000 words are 15 minutes at 200 words a minute: nearly all of it is left at the top, half in the middle."""
+        self.use(390, 844)
+        self.open(self.write("".join(f"<p>{'word ' * 100}</p>" for _ in range(30)), "ring-long"))
+        self.assertTrue(self.page.locator("#bn-progress").is_visible(), "on the bar by default")
+        fill, label = self.progress()
+        self.assertTrue(0 < fill < 15, fill)
+        self.assertRegex(label, r"about 1[345] min left")
+        self.scroll(0.5)
+        fill, label = self.progress()
+        self.assertTrue(45 <= fill <= 58, fill)
+        self.assertRegex(label, r"about [78] min left")
+        self.press_ring()
+        self.assertRegex(self.page.inner_text(".bn-toast:visible"), r"^About [78] min left, \d\d % read$")
+        self.scroll(1)
+        fill, label = self.progress()
+        self.assertEqual(fill, 100)
+        self.press_ring()
+        self.assertEqual(self.page.inner_text(".bn-toast:visible"), "You are at the end of the page")
+        self.scroll(0)
+        self.assertLess(self.progress()[0], 15, "the ring follows the place on the page, back up too")
+
+    def test_the_ring_is_full_when_the_whole_page_is_on_the_screen(self):
+        self.open(self.write("<p>Alpha one.</p>", "ring-short"))
+        self.assertEqual(self.progress()[0], 100)
+
+    def test_the_ring_follows_a_page_that_grows(self):
+        self.open(self.write("<p>Alpha one.</p><details><summary>More</summary>" + f"<p>{'word ' * 400}</p>" * 10
+                             + "</details>", "ring-fold"))
+        self.assertEqual(self.progress()[0], 100)
+        self.page.evaluate("document.querySelector('main details').open = true")
+        self.page.wait_for_timeout(100)
+        fill, label = self.progress()
+        self.assertLess(fill, 60)
+        self.assertRegex(label, r"about 1\d min left", "the words that came into view count")
+
+    def test_the_ring_is_full_only_at_the_end(self):
+        """20 px short of the end of a 10000 px page rounds to 100 %, and is not the end."""
+        self.open(self.write('<div style="height:10000px"></div><p>Last line.</p>', "ring-almost"))
+        self.page.evaluate("""() => { const r = document.querySelector('main').getBoundingClientRect();
+          scrollTo({top: scrollY + r.bottom - innerHeight - 20, behavior: 'instant'}) }""")
+        fill, label = self.progress()
+        self.assertEqual(fill, 99)
+        self.assertIn("less than a minute left", label)
+
+    def test_the_minutes_follow_a_fold_that_leaves_the_page_as_long(self):
+        box = '<details{}><summary>{}</summary><div style="height:3000px;overflow:hidden">{}</div></details>'
+        self.open(self.write(box.format(" open", "Short", "word " * 200) + box.format("", "Long", "word " * 3000), "ring-swap"))
+        self.assertRegex(self.progress()[1], r"about 1 min left|less than a minute left")
+        self.page.evaluate("""() => { const d = document.querySelectorAll('main details'); d[0].open = false; d[1].open = true }""")
+        self.page.wait_for_timeout(100)
+        self.assertRegex(self.progress()[1], r"about 1\d min left")
+
+    def test_the_ring_follows_a_page_that_moves_without_growing(self):
+        """The app's text size changes the space above a page whose own content keeps its size."""
+        self.open(self.write('<div style="height:3000px"></div>', "ring-moved"))
+        before = self.progress()[0]
+        self.page.evaluate("document.querySelector('main').style.marginTop = '300px'")
+        self.page.wait_for_timeout(100)
+        self.assertLess(self.progress()[0], before - 5)
+
+    def test_the_ring_counts_to_the_lower_edge_of_a_pinched_screen(self):
+        self.use(390, 844)
+        self.open(self.write('<div style="height:3000px"></div>', "ring-pinch"))
+        before = self.progress()[0]
+        self.page.context.new_cdp_session(self.page).send("Emulation.setPageScaleFactor", {"pageScaleFactor": 2})
+        self.page.wait_for_timeout(200)
+        self.assertEqual(self.page.evaluate("visualViewport.scale"), 2)
+        self.assertLess(self.progress()[0], before * 0.6)
+
+    def test_a_bar_chosen_before_the_ring_existed_gets_it_first_and_can_drop_it(self):
+        p = self.write("<p>Alpha one.</p>", "ring-stored")
+        self.open(p)
+        self.page.evaluate("""localStorage.setItem('bn-bar', JSON.stringify({order: ['highlight', 'panel'], bar: ['highlight']}))""")
+        self.reopen(p)
+        self.assertEqual(self.state()["bar"], ["progress", "highlight"])
+        self.page.evaluate("bn.bar.open()")
+        self.page.get_by_role("checkbox", name="Reading progress on the bar").uncheck()
+        self.reopen(p)
+        self.assertEqual(self.state()["bar"], ["highlight"], "taken off the bar, it stays off")
+        self.page.click("#bn-more")
+        self.page.click('#bn-menu [data-menu-item="progress"]')
+        self.assertEqual(self.page.inner_text(".bn-toast:visible"), "You are at the end of the page")
+
     def test_every_command_is_listed_wherever_its_button_sits(self):
         self.full_page("bar-commands")
         ids = self.page.evaluate("bn.commands.map(c => c.id)")
         for i in ("bar.customize", "changes.next", "changes.prev", "changes.toggle", "changes.read", "pick",
-                  "highlight", "panel", "notes", "send", "export", "download", "clear", "theme", "vim", "search"):
+                  "highlight", "panel", "notes", "send", "export", "download", "clear", "theme", "vim", "search", "progress"):
             self.assertIn(i, ids)
 
 
@@ -3652,7 +3765,7 @@ class AppReaderCss(InApp):
         is near the icons in size."""
         self.page.goto(self.base + "/#/r/documents%2Fpage.html")
         chosen = {"order": ["search", "highlight", "panel", "notes"], "bar": ["search", "highlight", "panel", "notes"]}
-        for bar, count in ((None, 6), (chosen, 8)):
+        for bar, count in ((None, 7), (chosen, 9)):
             for width in (393, 375):
                 with self.subTest(bar="chosen" if bar else "default", width=width):
                     self.page.set_viewport_size({"width": width, "height": 852})
@@ -3733,6 +3846,15 @@ class AppStatusMenu(InApp):
         self.frame.locator("#bn-menu").get_by_role("menuitem", name="Tags and projects…").click()
         expect(self.page.get_by_role("dialog", name="Status and tags")).to_be_visible()
 
+    def test_the_status_button_is_its_dot_alone_and_as_big_at_every_width(self):
+        for w in (390, 700, 1180):
+            with self.subTest(width=w):
+                self.page.set_viewport_size({"width": w, "height": 820})
+                self.open_app()
+                self.assertEqual(self.status.inner_text().strip(), "")
+                self.assertEqual(self.status.locator(".bn-app-dot").bounding_box()["width"], 12)
+                self.assertEqual(self.status.get_attribute("title"), "Status: Open. Change it, tags and projects")
+
     def test_status_menu_works_from_the_keyboard(self):
         self.open_app()
         focused = "() => document.querySelector('iframe').contentDocument.activeElement?.textContent.trim()"
@@ -3743,7 +3865,8 @@ class AppStatusMenu(InApp):
         self.assertEqual(self.page.evaluate(focused), "Tags and projects…", "up from the first item wraps to the last")
         self.page.keyboard.press("Escape")
         self.assertEqual(self.status.get_attribute("aria-expanded"), "false")
-        self.assertEqual(self.page.evaluate(focused), "Open", "Esc gives the focus back to the button")
+        expect(self.status).to_be_focused()  # Esc gives the focus back to the button
+        expect(self.status).to_have_attribute("aria-label", "Status: Open")
         self.assertFalse(self.page.evaluate("document.querySelector('iframe').contentDocument.documentElement"
                                             ".classList.contains('tl-focus')"), "Esc in the menu leaves the bar shown")
         self.page.keyboard.press("Enter")
@@ -3754,7 +3877,7 @@ class AppStatusMenu(InApp):
         self.page.keyboard.press("ArrowDown")
         self.page.keyboard.press("Enter")
         expect(self.status).to_have_attribute("aria-label", "Status: Done")
-        self.assertEqual(self.page.evaluate(focused), "Done", "the focus stays on the status button")
+        expect(self.status).to_be_focused()  # the focus stays on the status button
 
     def test_status_menu_closes_when_the_focus_leaves_it(self):
         self.open_app()

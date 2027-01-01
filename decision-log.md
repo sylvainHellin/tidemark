@@ -1,5 +1,14 @@
 # Decision log
 
+## 2027-01-01 - The page bar shows icons without names, and a ring shows how much of the page is left
+Why: the names of Pick and Highlight and the status word took room on the iPad and the iPhone, and Sylvain could not tell, without scrolling down, whether a page was nearly finished or better continued later.
+Rule: an action on the bar is its icon alone at every width, with its name as its label and tooltip; the More menu and the Customize bar dialog write the names. The Changes count stays, and the search is a field where there is room. The status is its 12 px dot alone.
+Rule: Reading progress (`progress`) is a ring, the first action on every default bar; it fills with the share of the page above the screen's lower edge, follows the reader back up, and a press on it says the minutes left (the visible words at 200 a minute) and the percentage in the toast.
+Rule: a bar choice stored before the ring existed gets it first on the bar; every other new action still joins the end of the menu.
+Rejected: a number beside the ring (it takes the room the names gave back); the furthest point ever reached (a jump to the end through the outline would count the page as read).
+Source: chat with Sylvain, 2027-01-01.
+Status: accepted
+
 ## 2026-12-30 - Every address of a page opens it in the app
 Why: Sylvain opened a lesson by its bare address and got it without the app's bar; he wants one way of serving pages, the same for everyone.
 Rule: a browser tab that asks for a page's address (`Sec-Fetch-Dest: document`) gets a small document that calls `location.replace` with the app's reader route on that address, query and section kept; the reader's frame, fetches and clients without the header get the page itself, and so does every tab while the app is not built.
@@ -90,9 +99,9 @@ Why: on the iPad the bar overflowed and pushed the More button off the screen, s
 Rule: the outline button and the title sit at the left and the More button at the right end; every other action (Search, Changes, Pick, Highlight, Comments panel, General notes, Send to agent, Export Markdown, Download Markdown, Clear all, Previous change, Next change, Mark as read, Dark mode, Vim keys) sits either on the bar or in the More menu, in one order, and an action the page does not offer is in neither.
 Rule: Customize bar, the last item of the More menu and the command `bar.customize`, opens a centred dialog with one row per action: its icon and name, an "On the bar" checkbox, Up and Down buttons, Reset to default and Done; changes apply at once.
 Rule: localStorage `bn-bar` holds the order and the actions on the bar for the browser; unknown ids are dropped and new actions join the end of the menu.
-Rule: without a stored choice, a phone (short side under 600 px) gets Highlight and the Comments panel on the bar, a tablet (under 1100 px wide or a touch screen) Search, Changes, Highlight and the Comments panel, a desktop Search, Changes, Pick, Highlight and the Comments panel.
+Rule: without a stored choice, a phone (short side under 600 px) gets Reading progress, Highlight and the Comments panel on the bar, a tablet (under 1100 px wide or a touch screen) Reading progress, Search, Changes, Highlight and the Comments panel, a desktop Reading progress, Search, Changes, Pick, Highlight and the Comments panel.
 Rule: while the chosen actions do not fit, the last ones move into the More menu and the title shortens to a minimum, measured again on every resize, so the More button stays on screen at every width.
-Rule: in the app on a phone the bar is one row of icons (`reader.css`): equal distances up to 420 px wide, where the title is hidden, and up to 560 px one colour and a 12 px status dot, which keeps its status colour; the bar holds the same actions at every text size.
+Rule: in the app on a phone the bar is one row of icons (`reader.css`): equal distances up to 420 px wide, where the title is hidden, and up to 560 px one colour, except the status dot, which keeps its status colour; the bar holds the same actions at every text size.
 Rule: the change marks start off, with the count still on the Changes action; the toggle and `d` are remembered for every page in localStorage `bn-chg-on`, and `[` and `]` show the marks without storing that choice.
 Rule: the app's own bar and menu items (Back, the status, Tags and projects, Text size, Copy link and the rest) stay where the app puts them and are not in the dialog.
 Rejected: a fixed bar with the change arrows (it overflows on the iPad and holds buttons Sylvain never uses); syncing the bar settings through the server (each device needs its own bar).

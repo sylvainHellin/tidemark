@@ -69,7 +69,7 @@ CHROME_IDS = frozenset({
     "bn-prev", "bn-next", "bn-filter", "bn-chg", "bn-chg-tog", "bn-chg-n", "bn-chg-prev", "bn-chg-next",
     "bn-chg-read", "bn-pick", "bn-hl", "bn-comments", "bn-q-wrap", "bn-q-n", "bn-more-wrap", "bn-more",
     "bn-menu", "bn-open-notes", "bn-send", "bn-export", "bn-download", "bn-restore", "bn-clear", "bn-theme",
-    "bn-vim", "bn-menu-app", "bn-customize"})
+    "bn-vim", "bn-menu-app", "bn-customize", "bn-progress"})
 # report.js keeps its used ids in a plain object, so a name Object.prototype has counts as used ("Constructor"
 # becomes constructor-2); only the all-lowercase ones can be slugs, the rest are listed to match it exactly.
 JS_PROTO_NAMES = frozenset({

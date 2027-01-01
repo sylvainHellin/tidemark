@@ -13,6 +13,9 @@
   /* icons are sized in px: grow them as much as the zoom shrinks them */
   html.tl-app .bn-bar svg.i { width: calc(18px * var(--tl-fs, 1)); height: calc(18px * var(--tl-fs, 1)); }
   html.tl-app .bn-bar .bn-search .bn-btn svg.i { width: calc(16px * var(--tl-fs, 1)); height: calc(16px * var(--tl-fs, 1)); }
+  /* the status is its dot alone, near the icons in size */
+  html.tl-app .bn-app-status .bn-app-dot { width: calc(12px * var(--tl-fs, 1)); height: calc(12px * var(--tl-fs, 1));
+    border-width: calc(1.5px * var(--tl-fs, 1)) !important; /* over the dot's inline border */ }
   html.tl-app .bn-main { overflow-wrap: break-word; }
   html.tl-app .bn-main img, html.tl-app .bn-main video, html.tl-app .bn-main canvas, html.tl-app .bn-main iframe { max-width: 100%; }
   html.tl-app .bn-main img, html.tl-app .bn-main video { height: auto; }
@@ -33,12 +36,10 @@
   html.tl-app .bn-acts { display: contents; }
 }
 
-/* The search is a button and the status its dot alone here: one row of icons, alike in colour and near in size */
+/* The search is a button here: one row of icons, alike in colour */
 @media (max-width: 560px) {
   html.tl-app .bn-bar .bn-app-back, html.tl-app .bn-bar .bn-more, html.tl-app .bn-chg-step, html.tl-app .bn-chg-read,
   html.tl-app .bn-search:not(.has-q):not(:focus-within) { color: var(--ink); }
-  html.tl-app .bn-app-status .bn-app-dot { width: calc(12px * var(--tl-fs, 1)); height: calc(12px * var(--tl-fs, 1));
-    border-width: calc(1.5px * var(--tl-fs, 1)) !important; /* over the dot's inline border */ }
 }
 
 /* A pinch is ours (pinch-zoom of the page itself would push lines off the screen); scrolling stays native. */

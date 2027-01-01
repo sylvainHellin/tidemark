@@ -84,7 +84,6 @@ const BAR_CSS = `
 .bn-app-back:hover { color: var(--ink); }
 .bn-app-sep { flex: none; width: 1px; height: 1.25rem; margin: 0 .15rem; background: var(--line); }
 a.bn-btn { text-decoration: none; }
-.bn-app-status { gap: .4rem; font-size: .8rem; }
 .bn-app-status[aria-expanded="true"] { background: var(--surface-2); border-color: var(--line); }
 .bn-app-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; box-sizing: border-box; }
 .bn-app-st-wrap { position: relative; flex: none; display: inline-flex; }
@@ -144,8 +143,8 @@ function mountStatus(d: Document, cur: Status, set: (s: Status) => void, details
   st.setAttribute('aria-haspopup', 'menu')
   st.setAttribute('aria-expanded', 'false')
   st.setAttribute('aria-controls', 'bn-app-st-menu')
-  st.title = 'Status, tags and projects'
-  st.innerHTML = `<span class="bn-app-dot" style="${DOT[cur]}"></span><span class="lbl">${STATUS_LABEL[cur]}</span>`
+  st.title = `Status: ${STATUS_LABEL[cur]}. Change it, tags and projects`
+  st.innerHTML = `<span class="bn-app-dot" style="${DOT[cur]}"></span>`
   const menu = d.createElement('div')
   menu.className = 'bn-menu bn-app-st-menu'
   menu.id = 'bn-app-st-menu'

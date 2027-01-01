@@ -282,8 +282,10 @@ Tab stays inside the dialog, page shortcuts are off while it is open, and it nev
 
 ### The top bar
 
-The actions are Search, Changes (the change marks toggle with the count of changes), Pick, Highlight, Comments panel, General notes, Send to agent, Export Markdown, Download Markdown, Clear all, Previous change, Next change, Mark as read, Dark mode and Vim keys.
-Each one sits either on the bar as an icon button or in the More menu, both in one order.
+The actions are Reading progress, Search, Changes (the change marks toggle with the count of changes), Pick, Highlight, Comments panel, General notes, Send to agent, Export Markdown, Download Markdown, Clear all, Previous change, Next change, Mark as read, Dark mode and Vim keys.
+Each one sits either on the bar or in the More menu, both in one order: on the bar it is its icon alone (Search is a field where there is room, Changes has its count), and the menu writes its name beside the icon.
+Reading progress is a ring filled as far down the page as the screen's lower edge has come, so it is full at the end, and at the top of a page its fill tells a short page from a long one; it goes back when the reader scrolls up.
+A press on it says the rest in the toast, such as "About 6 min left, 38 % read": the page's visible words at 200 a minute, times the share of the page still below the screen.
 An action the page does not offer is in neither place: Send to agent on a page opened from disk, and Changes, Previous change, Next change and Mark as read on a page without changes since the last read.
 With Search off the bar, `/` and the palette still search, and the Search item of the menu opens the search field over the bar.
 While the actions on the bar do not fit, the last ones in the order move into the More menu, and the title shortens down to a minimum width; the bar measures itself again on every resize and orientation change, so the More button never leaves the screen.
@@ -293,13 +295,13 @@ A row shows the action's icon and name, an "On the bar" checkbox, and Up and Dow
 Every change applies at once, and Reset to default goes back to the defaults for the screen.
 Tab moves through the rows, Space ticks a box, and Done, Esc or a click on the backdrop close the dialog and give the focus back; on a touch screen every control is at least 40 px.
 The browser keeps the choice for every page in localStorage `bn-bar` (the order and the actions on the bar), so an iPad, a phone and a desktop each keep their own.
-A stored id the page no longer knows is dropped, and an action added later joins the end of the menu.
+A stored id the page no longer knows is dropped, and an action added later joins the end of the menu, except Reading progress, which joins the bar as its first action.
 
 Without a stored choice, the defaults follow the screen:
 
-- A phone (the screen's short side under 600 px) has Highlight and the Comments panel on the bar.
-- A tablet (a screen under 1100 px wide, or a touch screen) has Search, Changes, Highlight and the Comments panel.
-- A desktop has Search, Changes, Pick, Highlight and the Comments panel.
+- A phone (the screen's short side under 600 px) has Reading progress, Highlight and the Comments panel on the bar.
+- A tablet (a screen under 1100 px wide, or a touch screen) has Reading progress, Search, Changes, Highlight and the Comments panel.
+- A desktop has Reading progress, Search, Changes, Pick, Highlight and the Comments panel.
 
 The More menu lists the actions left off the bar in the same order: Search, Changes and Pick when the screen leaves them off, then General notes, Send to agent, Export Markdown, Download Markdown and Clear all.
 Restore cleared round (while there is a cleared round to restore) and Earlier rounds (on a page the server serves, once it has a round) follow Clear all wherever it sits, then come Previous change, Next change, Mark as read, Dark mode and Vim keys.
